@@ -12,6 +12,7 @@ import { clearNetError, netState } from '@/utils/netErrors'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 
 const route = useRoute()
+const inWorkspace = computed(() => route.matched.length > 1)
 const auth = useAuthStore()
 const PulseAssistant = defineAsyncComponent(() => import('@/components/PulseAssistant.vue'))
 // 登录页的天空由北京时间驱动，不再提供手动昼夜切换
@@ -19,20 +20,21 @@ const showToggle = computed(() => route.path !== '/login' && route.matched.lengt
 </script>
 
 <template>
+  <transition name="net-fade" :css="!inWorkspace">
+    <div v-if="netState.message" class="net-banner" :class="{ 'in-workspace': inWorkspace }" role="alert">
+      <span class="net-dot"></span>
+      <div class="net-info">
+        <span class="net-text">{{ netState.message }}</span>
+        <span v-if="netState.traceId" class="net-trace">编号 {{ netState.traceId }}</span>
+      </div>
+      <el-button link size="small" class="net-btn" aria-label="关闭网络提示" @click="clearNetError">关闭</el-button>
+    </div>
+  </transition>
   <router-view />
-  <PulseAssistant v-if="auth.isLoggedIn && route.matched.length > 1" :key="auth.userId" />
+  <PulseAssistant v-if="auth.isLoggedIn && inWorkspace" :key="auth.userId" />
 
   <!-- 左下角弯月：切换亮/暗主题（登录页不显示，那里的天空由时间决定） -->
   <ThemeToggle v-if="showToggle" />
-
-  <transition name="net-fade">
-    <div v-if="netState.message" class="net-banner" role="alert">
-      <span class="net-dot"></span>
-      <span class="net-text">{{ netState.message }}</span>
-      <span v-if="netState.traceId" class="net-trace">编号 {{ netState.traceId }}</span>
-      <el-button link size="small" class="net-btn" @click="clearNetError">关闭</el-button>
-    </div>
-  </transition>
 </template>
 
 <style scoped>
@@ -56,6 +58,7 @@ const showToggle = computed(() => route.path !== '/login' && route.matched.lengt
   color: #8a2b2f;
 }
 
+.net-info { display:contents }
 .net-dot {
   flex: none;
   width: 8px;
@@ -82,10 +85,6 @@ const showToggle = computed(() => route.path !== '/login' && route.matched.lengt
   opacity: 0.8;
 }
 
-/* 弹层的底部操作区和手机快捷入口需要始终可以点击。 */
-:global(body:has(.el-drawer__footer) .net-banner) {
-  bottom: calc(84px + env(safe-area-inset-bottom));
-}
 @media (max-width: 700px) {
   .net-banner {
     box-sizing: border-box;
@@ -111,5 +110,64 @@ const showToggle = computed(() => route.path !== '/login' && route.matched.lengt
 .net-fade-leave-to {
   opacity: 0;
   transform: translate(-50%, 8px);
+}
+/* 工作台在内容上方保留提示行。长提示可滚动，关闭按钮始终可见。 */
+.net-banner.in-workspace {
+  position: relative;
+  inset: auto;
+  transform: none;
+  z-index: auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  height: var(--tp-notice-height);
+  padding: 6px clamp(10px, 2vw, 22px);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0;
+  box-shadow: none;
+  flex-wrap: nowrap;
+  justify-content: center;
+  gap: 9px;
+  overflow: hidden;
+  color: var(--tp-text-danger-color, #882c30);
+  background: color-mix(in srgb, var(--tp-surface) 93%, currentColor);
+}
+.in-workspace .net-info {
+  display: block;
+  min-width: 0;
+  max-height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.in-workspace .net-trace { margin-left: 8px; color: inherit; opacity: 1 }
+.in-workspace .net-btn {
+  margin-left: 0;
+  padding: 0 9px;
+  min-width: 44px;
+  height: 40px;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+</style>
+
+<style>
+/* 抽屉与对话框挂在 body 下，共用提示行留出的高度，避免遮挡表单。 */
+body:has(#app > .net-banner.in-workspace) {
+  --tp-notice-height: 54px;
+}
+@media (max-width: 700px) {
+  body:has(#app > .net-banner.in-workspace) {
+    --tp-notice-height: clamp(54px, 11dvh, 76px);
+  }
+}
+body:has(#app > .net-banner.in-workspace) :is(.el-overlay-dialog, .el-overlay:has(> :is(.el-drawer, .el-overlay-dialog))) {
+  top: var(--tp-notice-height);
+  height: auto;
 }
 </style>

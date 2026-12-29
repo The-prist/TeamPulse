@@ -750,7 +750,7 @@ function send(){
 .launch>*{pointer-events:none}
 .launch>svg,header>svg{width:27px;height:27px;fill:none;stroke:#76f1cf;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .assistant{
-  display:flex;flex-direction:column;width:min(428px,calc(100vw - 38px));height:min(704px,calc(100dvh - 44px - env(safe-area-inset-bottom)));
+  display:flex;flex-direction:column;width:min(428px,calc(100vw - 38px));height:min(704px,calc(100dvh - 44px - env(safe-area-inset-bottom) - var(--tp-notice-height, 0px)));
   background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:18px;
   box-shadow:0 16px 54px #082e2938;overflow:hidden
 }
@@ -842,7 +842,7 @@ footer small{margin-left:auto;font-size:11px}
 .composer-hint{margin-top:4px}
 @media(max-width:520px){
   .assistant,.launch{right:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
-  .assistant{width:calc(100vw - 20px);height:min(704px,calc(100dvh - 20px - env(safe-area-inset-bottom) - env(safe-area-inset-top)))}
+  .assistant{width:calc(100vw - 20px);height:min(704px,calc(100dvh - 20px - env(safe-area-inset-bottom) - env(safe-area-inset-top) - var(--tp-notice-height, 0px)))}
   .launch{height:46px;width:46px;padding:0}
   .launch span,footer small{display:none}
   .assistant .scope-toggle{gap:3px}
@@ -866,7 +866,7 @@ footer small{margin-left:auto;font-size:11px}
   .assistant{
     right:calc(6px + env(safe-area-inset-right));bottom:calc(6px + env(safe-area-inset-bottom));
     width:min(560px,calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
-    height:calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    height:calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--tp-notice-height, 0px));
     border-radius:12px
   }
   .assistant header{padding:2px 10px}

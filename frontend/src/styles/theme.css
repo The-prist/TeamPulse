@@ -219,3 +219,13 @@ html.dark .el-button.is-link { color: var(--tp-text-primary-color) !important; }
 
 /* 标签底色：effect=light 时用暗 tint，避免"浅底亮字" */
 html.dark .el-tag { --el-tag-bg-color: rgba(255, 255, 255, 0.08); --el-tag-border-color: rgba(255, 255, 255, 0.16); }
+
+/* 浅色样式的反馈在深色主题下会使用深底，正文和图标用对应的浅色文字。 */
+html.dark :is(.el-alert--error.is-light,.el-message--error) { --tp-feedback:var(--tp-text-danger-color) }
+html.dark :is(.el-alert--warning.is-light,.el-message--warning) { --tp-feedback:var(--tp-text-warning-color) }
+html.dark :is(.el-alert--success.is-light,.el-message--success) { --tp-feedback:var(--tp-text-success-color) }
+html.dark :is(.el-alert--primary.is-light,.el-message--primary) { --tp-feedback:var(--tp-text-primary-color) }
+html.dark :is(.el-alert--info.is-light,.el-message--info) { --tp-feedback:var(--tp-text-muted) }
+html.dark .el-alert.is-light,
+html.dark .el-alert.is-light .el-alert__description { color:var(--tp-feedback, var(--tp-ink)) }
+html.dark .el-message { --el-message-text-color:var(--tp-feedback, var(--tp-ink)) }

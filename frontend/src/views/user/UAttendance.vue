@@ -385,6 +385,16 @@ onMounted(refreshAll)
   border-radius: 8px;
 }
 .my-attendance { grid-template-columns:minmax(0,1fr) }
+.load-error .el-button.is-link {
+  min-height: 36px;
+  padding: 0 8px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 670px) {
+  .load-error .el-button.is-link, .makeup-card .card-head .el-button { min-height: 40px }
+}
 .card-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px }
 .card-head span { display:inline-flex; align-items:center }
 .makeup-card .el-pagination { margin-top:12px; justify-content:flex-end; flex-wrap:wrap }

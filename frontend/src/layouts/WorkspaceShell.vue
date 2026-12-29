@@ -138,7 +138,7 @@ function switchPanel(event) {
 </template>
 
 <style scoped>
-.tp-shell { height:100vh; height:100dvh; --workspace-teal:var(--tp-accent); --workspace-soft:var(--tp-tint) }
+.tp-shell { height:calc(100vh - var(--tp-notice-height, 0px)); height:calc(100dvh - var(--tp-notice-height, 0px)); --workspace-teal:var(--tp-accent); --workspace-soft:var(--tp-tint) }
 .aside { border-right:1px solid var(--tp-line); background:var(--tp-surface); display:flex; flex-direction:column }
 :global(.navigation-drawer .el-drawer__body) { display:flex; flex-direction:column; padding:0; background:var(--tp-surface) }
 .brand,.brand a,.header,.header-left,.header-right,.profile,.nav-footer,.switch { display:flex; align-items:center }
