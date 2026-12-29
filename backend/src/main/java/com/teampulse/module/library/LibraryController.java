@@ -62,6 +62,31 @@ public class LibraryController {
         @RequestParam long target,@RequestParam(defaultValue="false") boolean remove){
         lib.link(key,id,kind,target,remove);return ok();
     }
+    @GetMapping("/{key}/search")
+    public ApiResponse<?> search(@PathVariable String key,@RequestParam String q){return ok(lib.search(key,q));}
+
+    @PostMapping("/{key}/organize")
+    @Audited(module="library",action="library.organize")
+    public ApiResponse<?> organize(@PathVariable String key,@RequestBody Library.Batch batch){
+        lib.organize(key,batch);
+        return ok();
+    }
+
+    @PostMapping("/{key}/activity")
+    public ApiResponse<?> activity(@PathVariable String key,@RequestBody List<String> ids){return ok(lib.activity(key,ids));}
+
+    record Export(String text){}
+    @PostMapping("/export/word")
+    public ResponseEntity<byte[]> word(@RequestBody Export body)throws IOException{
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+            .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=report.docx")
+            .body(ReportWriter.render(body.text()));
+    }
+
+    @PostMapping("/plan")
+    public ApiResponse<?> plan(@RequestBody Synthesis.Chat request){return ok(ai.plan(request));}
+
     @PostMapping("/{key}/passages")
     public ApiResponse<?> passages(@PathVariable String key,@RequestBody List<String> ids){return ok(lib.rows(key,ids));}
     @PostMapping("/{key}/generate")

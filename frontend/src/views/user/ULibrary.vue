@@ -24,15 +24,107 @@ const treePath=(id)=>{
   return path
 }
 const path=computed(()=>treePath(parent.value))
-const filtered=computed(()=>files.value.filter(f=>{
-  if(included.value&&!included.value.includes(f.id))return false
-  if(!included.value&&!category.value&&!search.value&&f.parent!==parent.value)return false
-  return (!category.value||category.value===f.category)&&
-    (f.name+' '+f.category).toLowerCase().includes(search.value.trim().toLowerCase())
+const directory=ref(), hits=ref(new Map()), searching=ref(false), searchError=ref('')
+const deep=ref(true), layout=ref('专题报告'), withActivity=ref(false)
+const batchRows=ref([]), moveBatch=ref(false), reportOutline=ref('')
+const term=computed(()=>search.value.trim().toLowerCase())
+const fullPath=f=>treePath(f.parent).map(p=>p.name).join(' / ')
+const inScope=f=>!parent.value||f.parent===parent.value||
+ (deep.value&&treePath(f.parent).some(p=>p.id===parent.value))
+const results=computed(()=>files.value.filter(f=>{
+ if(included.value&&!included.value.includes(f.id))return false
+ if(!inScope(f)||category.value&&f.category!==category.value)return false
+ if(!term.value)return true
+ return (f.name+' '+f.category).toLowerCase().includes(term.value)||hits.value.has(f.id)
 }))
-const count=computed(()=>filtered.value.filter(f=>f.kind!=='folder').length)
+const filtered=computed(()=>results.value.filter(f=>term.value||category.value||included.value||f.parent===parent.value))
+const documents=computed(()=>results.value.filter(f=>f.kind!=='folder'))
+const count=computed(()=>documents.value.length)
+watch([term,key,files],([q,space],_,cleanup)=>{
+ hits.value=new Map()
+ searchError.value=''
+ searching.value=Boolean(q&&space)
+ if(!searching.value)return
+ const ctrl=new AbortController()
+ const timer=setTimeout(async()=>{
+  try{
+   const rows=await http.get('/library/'+space+'/search',{params:{q},signal:ctrl.signal,silent:true})
+   if(!ctrl.signal.aborted)hits.value=new Map(rows.map(h=>[h.id,h]))
+  }catch{
+   if(!ctrl.signal.aborted)searchError.value='正文检索失败，暂时仅显示名称和分类匹配项。'
+  }finally{if(!ctrl.signal.aborted)searching.value=false}
+ },220)
+ cleanup(()=>{clearTimeout(timer);ctrl.abort()})
+})
+async function importParent(parts,cache){
+ let parentId=parent.value
+ for(const name of parts){
+  if(!name||name==='.'||name==='..')throw Error('目录名称无效')
+  const id=parentId+'/'+name
+  if(!cache.has(id)){
+   const folder=files.value.find(f=>f.parent===parentId&&f.name===name)
+   if(folder&&folder.kind!=='folder')throw Error('已有同名文件')
+   cache.set(id,folder?.id||await http.post(url.value+'/folder',null,{params:{parent:parentId,name}}))
+  }
+  parentId=cache.get(id)
+ }
+ return parentId
+}
+function selectedDocs(){
+ return selected.value.length?selected.value:documents.value
+}
+async function prepareBatch(){
+ const list=selectedDocs().filter(f=>f.editable)
+ if(!list.length||list.length>60)return ElMessage.warning('每次请选择 1 至 60 份可编辑文件')
+ moveBatch.value=false
+ batchRows.value=list.map(f=>({...f,label:f.category,take:true}))
+ panel.value='batch'
+}
+async function suggestBatch(){
+ let failed=0
+ for(const row of batchRows.value.filter(r=>r.take)){
+  try{
+   const r=await http.post(url.value+'/generate',{ids:[row.id],mode:'classify',useModel:true},{timeout:85000,silent:true})
+   const v=r.text.replace(/^分类[：: ]*/,'').replace(/[。.]$/,'').trim()
+   if(!v||v.length>24||/[\n\[\]\\/]/.test(v))throw Error()
+   row.label=v
+  }catch{failed++}
+ }
+ if(failed)ElMessage.warning(failed+' 份未获得有效建议，保留原分类')
+}
+async function organize(){
+ const changes=batchRows.value.filter(r=>r.take).map(r=>({id:r.id,parent:r.parent,revision:r.revision,category:r.label.trim()}))
+ if(!changes.length||changes.some(r=>!r.category))return ElMessage.warning('请勾选文件并补全分类')
+ await http.post(url.value+'/organize',{changes,destination:parent.value,move:moveBatch.value})
+ panel.value=''
+ await refresh()
+ ElMessage.success('已整理 '+changes.length+' 份文件')
+}
+function referencedText(){
+ const r=result.value
+ const sources=r.sources.map((s,i)=>{
+  const item=files.value.find(f=>f.id===s.id)
+  return '['+(i+1)+'] '+(item&&fullPath(item)?fullPath(item)+'/':'')+s.name+' v'+s.revision+' · '+s.locator+'  '+s.body
+ })
+ return r.text+'\n\n## 引用原文\n'+sources.join('\n')
+}
+async function exportWord(){
+ const blob=await http.post('/library/export/word',{text:referencedText()},{responseType:'blob'})
+ save(blob,(operation.value==='report'?layout.value:labels[operation.value])+'.docx')
+}
+async function archive(){
+ const name=await promptName('保存到当前目录',layout.value+'.md')
+ if(!name.toLowerCase().endsWith('.md'))return ElMessage.warning('请使用 .md 扩展名')
+ const data=new FormData()
+ data.append('file',new Blob([referencedText()]),name)
+ await http.post(url.value+'/upload',data,{params:{parent:parent.value},headers:{'Content-Type':'multipart/form-data'}})
+ panel.value=''
+ await refresh()
+ ElMessage.success('已保存 '+name)
+}
+
 const labels={ask:'跨文档问答',summary:'内容摘要',report:'专题报告',classify:'分类建议'}
-const title=computed(()=>({preview:focus.value?.name,graph:'知识图谱',move:'移动到',share:'发布团队副本',link:'关联日程与日志',ai:labels[operation.value]})[panel.value])
+const title=computed(()=>({batch:'批量归类',preview:focus.value?.name,graph:'知识图谱',move:'移动到',share:'发布团队副本',link:'关联日程与日志',ai:labels[operation.value]})[panel.value])
 async function run(fn){
  if(busy.value)return
  busy.value=true
@@ -52,6 +144,16 @@ async function start(){
  const team=route.query.team
  key.value=data.spaces.find(s=>s.key===(team?'t'+team:key.value))?.key||data.spaces[0].key
  await changeSpace()
+ if(route.query.preview){
+  const doc=files.value.find(f=>f.id===route.query.preview)
+  if(doc){navigate(doc.parent);await action('preview',doc)}
+ }
+ if(route.query.q)search.value=String(route.query.q).slice(0,120)
+ if(route.query.folder&&folders.value.some(f=>f.id===route.query.folder))navigate(route.query.folder)
+ if(['graph','batch','report','ask'].includes(route.query.tool)){
+  if(route.query.tool==='batch')await prepareBatch()
+  else await openTool(route.query.tool)
+ }
 }
 async function changeSpace(){
  navigate();files.value=[];result.value=null;pages.value=[];graphReady.value=false
@@ -73,13 +175,17 @@ async function create(){
 const semantic=ref(false)
 async function upload(event){
  const list=Array.from(event.target.files);event.target.value=''
- const failed=[]
+ const failed=[], cache=new Map()
+ const replacing=event.target===picker.value?replacement.value:null
  for(const file of list){
   try{
    if(file.size>8388608)throw Error('超过 8 MB')
-   const body=new FormData();body.append('file',file)
-   const id=await http.post(url.value+'/upload',body,{params:{parent:parent.value,replace:replacement.value?.id},headers:{'Content-Type':'multipart/form-data'},timeout:90000})
-   if(semantic.value&&!replacement.value){
+   if(!/\.(docx|pdf|txt|md)$/i.test(file.name))throw Error('不支持的格式')
+   const parts=file.webkitRelativePath?file.webkitRelativePath.split('/').slice(0,-1):[]
+   const parentId=await importParent(parts,cache)
+   const body=new FormData();body.append('file',file,file.name)
+   const id=await http.post(url.value+'/upload',body,{params:{parent:parentId,replace:replacing?.id},headers:{'Content-Type':'multipart/form-data'},timeout:90000})
+   if(semantic.value&&!replacing){
     try{
      const suggestion=await http.post(url.value+'/generate',{ids:[id],mode:'classify',useModel:true},{timeout:85000})
      const label=suggestion.text.trim().replace(/^分类[：: ]*/,'').replace(/[。.]$/,'')
@@ -87,7 +193,7 @@ async function upload(event){
      await http.put(url.value+'/'+id,{category:label})
     }catch{ElMessage.warning(file.name+' 已上传，保留本地规则分类')}
    }
-  }catch(e){failed.push(file.name+' '+(e.response?.data?.message||e.message))}
+  }catch(e){failed.push((file.webkitRelativePath||file.name)+' '+(e.response?.data?.message||e.message))}
  }
  await refresh()
  if(failed.length)await ElMessageBox.alert(failed.join('；'),'部分文件未导入')
@@ -139,28 +245,45 @@ async function toggle(t){
  linked.value=await http.get(base+'/links')
 }
 async function openTool(op){
- const batch=selected.value.length?selected.value:filtered.value.filter(f=>f.kind!=='folder')
+ const batch=selectedDocs()
  if(!batch.length||batch.length>60)return ElMessage.warning('请选择 1 至 60 份文件')
  scope.value=batch.map(f=>f.id)
  graphReady.value=false;result.value=null;query.value=''
- if(op==='graph'){pages.value=await http.post(url.value+'/passages',scope.value);panel.value='graph'}
+ if(op==='graph'){pages.value=await http.post(url.value+'/passages',scope.value)
+ const paths=new Map(files.value.map(f=>[f.id,[fullPath(f),f.name].filter(Boolean).join('/')]))
+ pages.value=pages.value.map(p=>({...p,name:paths.get(p.id)||p.name}))
+ panel.value='graph'}
  else{operation.value=op;panel.value='ai'}
 }
 async function generate(){
  result.value=null
- result.value=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,query:query.value,graph:graph.value,useModel:useModel.value},{timeout:85000})
+ const report=operation.value==='report'
+ const heading=query.value.trim()||layout.value
+ const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,query:report?heading:query.value,graph:graph.value,useModel:useModel.value},{timeout:85000})
+ if(report){
+  const headers={'专题报告':'资料范围','项目验收报告':'验收材料与交付范围','课程结课报告':'课程学习范围'}
+  const filesUsed=files.value.filter(f=>scope.value.includes(f.id))
+  const groups=[...new Set(filesUsed.map(f=>f.category))]
+  const summary=groups.map(c=>c+' '+filesUsed.filter(f=>f.category===c).length+' 份').join('、')
+  const custom=reportOutline.value.trim()
+  const intro='## '+headers[layout.value]+'\n共 '+filesUsed.length+' 份资料，涵盖 '+summary+'。'
+  r.text='# '+heading+'\n\n'+intro+(custom?'\n\n'+custom:'')+'\n\n'+r.text.replace(/^# .*\n/,'')
+  if(withActivity.value){
+   const lines=await http.post(url.value+'/activity',scope.value)
+   r.text+='\n\n## 关联日程与工作日志\n'+(lines.join('\n')||'所选文件未关联本人的日程或工作日志。')
+  }
+ }
+ result.value=r
 }
 function exportText(){
- const r=result.value
- const refs=r.sources.map((s,i)=>'['+(i+1)+'] '+s.name+' v'+s.revision+' · '+s.locator+'  '+s.body)
- save(new Blob([r.text+'\n\n## 引用原文\n'+refs.join('\n')],{type:'text/markdown;charset=utf-8'}),labels[operation.value]+'.md')
+ save(new Blob([referencedText()],{type:'text/markdown;charset=utf-8'}),labels[operation.value]+'.md')
 }
 async function applyLabel(){
  const category=await promptName('确认分类',result.value.text.slice(0,60))
  await http.put(url.value+'/'+scope.value[0],{category});panel.value='';await refresh()
 }
 function assistantContext({detail}) {
-  Object.assign(detail, {key:key.value, parent:parent.value, ids:selected.value.map(f=>f.id)})
+  Object.assign(detail, {key:key.value, parent:parent.value, ids:(selected.value.length||term.value||category.value||included.value||!deep.value)?selectedDocs().map(f=>f.id):[], restricted:Boolean(term.value||category.value||included.value||!deep.value)})
 }
 onMounted(() => window.addEventListener('tp:assistant-context', assistantContext))
 onBeforeUnmount(() => window.removeEventListener('tp:assistant-context', assistantContext))
@@ -179,6 +302,8 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-select>
  <el-button @click="run(create)" icon="FolderAdd">新建文件夹</el-button>
  <el-button type="primary" icon="Upload" @click="choose(null)">上传文件</el-button>
+ <el-button icon="FolderOpened" @click="directory.click()">上传文件夹</el-button>
+ <input ref="directory" type="file" hidden webkitdirectory multiple @change="e=>run(()=>upload(e))">
  <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md" @change="e=>run(()=>upload(e))">
  </header>
  <section class="paper">
@@ -189,16 +314,22 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <template v-for="p in path" :key="p.id"><span>/</span><el-button link @click="navigate(p.id)">{{p.name}}</el-button></template>
  <div class="spacer"/>
  <el-select v-model="category" placeholder="全部分类" clearable style="width:144px"><el-option v-for="c in categories" :key="c" :label="c" :value="c"/></el-select>
- <el-input style="width:230px" prefix-icon="Search" placeholder="在空间中查找文件名或分类" clearable v-model="search"/>
+ <el-input style="width:260px" maxlength="120" prefix-icon="Search" placeholder="查找文件名、分类或正文" clearable v-model="search"/>
  </nav>
- <div class="tools"><b>{{selected.length?'已选 '+selected.length+' 份':'当前 '+count+' 份'}}</b>
- <el-button v-for="(text,op) in {graph:'知识图谱',ask:'问答',summary:'摘要',report:'专题报告'}" :key="op" text @click="run(()=>openTool(op))">{{text}}</el-button>
+ <el-alert v-if="searchError" type="warning" :title="searchError"/>
+ <div class="tools"><el-checkbox v-model="deep">包含子目录</el-checkbox>
+ <b v-if="searching">检索中…</b><b v-else>{{selected.length?'已选 '+selected.length+' 份':'当前 '+count+' 份'}}</b>
+ <el-button v-for="(text,op) in {graph:'知识图谱',ask:'问答',summary:'摘要',report:'专题报告'}" :key="op" :disabled="searching" text @click="run(()=>openTool(op))">{{text}}</el-button>
+ <el-button text :disabled="searching" @click="run(prepareBatch)">批量归类</el-button>
  <el-button v-if="model && selected.length===1 && selected[0].editable" text @click="useModel=true;run(()=>openTool('classify'))">模型归类</el-button>
  </div>
  <el-table :data="filtered" @selection-change="v=>selected=v" row-key="id">
  <el-table-column type="selection" width="44" :selectable="f=>f.kind!=='folder'"/>
  <el-table-column label="名称" min-width="210"><template #default="{row:f}">
- <button class="file" @click="run(()=>action('preview',f))"><el-icon :color="f.kind==='folder'?'#d99b33':'#3678ac'" size="20"><FolderOpened v-if="f.kind==='folder'"/><Document v-else/></el-icon>{{f.name}}</button></template></el-table-column>
+ <button class="file" @click="run(()=>action('preview',f))"><el-icon :color="f.kind==='folder'?'#d99b33':'#3678ac'" size="20"><FolderOpened v-if="f.kind==='folder'"/><Document v-else/></el-icon>{{f.name}}</button>
+ <small v-if="(term||category||included)&&fullPath(f)">{{fullPath(f)}}</small>
+ <div v-if="hits.has(f.id)" class="excerpt">{{hits.get(f.id).locator}} · {{hits.get(f.id).excerpt}}</div>
+ </template></el-table-column>
  <el-table-column label="分类" width="132"><template #default="{row:f}"><span class="tag" v-if="f.category" :title="f.category">{{f.category}}</span></template></el-table-column>
  <el-table-column label="大小" width="105"><template #default="{row:f}">{{f.size?(f.size<1024?f.size+' B':(f.size/1024).toFixed(1)+' KB'):'—'}}</template></el-table-column>
  <el-table-column label="修改时间" width="180"><template #default="{row:f}">{{f.updated.slice(0,16)}}</template></el-table-column>
@@ -216,9 +347,9 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-dropdown-menu></template></el-dropdown></template></el-table-column>
  <template #empty><el-empty :description="search||category||included?'没有匹配的资料':'上传文件后，将根据正文自动归类'" :image-size="84"/></template>
  </el-table>
- <footer>DOCX、文本 PDF、TXT、Markdown · 单份最大 8 MB · 未勾选时分析当前列表内的文件</footer>
+ <footer>DOCX、文本 PDF、TXT、Markdown · 单份最大 8 MB · 未勾选时按当前检索范围分析，每次最多 60 份。上传目录保留子目录结构，不导入空目录。</footer>
  </section>
- <el-dialog :model-value="!!panel" :title="title" :width="['graph','ai','preview'].includes(panel)?'min(860px,95vw)':'min(500px,95vw)'" destroy-on-close @opened="graphReady=true" @close="panel=''" :close-on-click-modal="false">
+ <el-dialog :model-value="!!panel" :title="title" :width="['graph','ai','preview','batch'].includes(panel)?'min(860px,95vw)':'min(500px,95vw)'" destroy-on-close @opened="graphReady=true" @close="panel=''" :close-on-click-modal="false">
  <div v-loading="busy">
  <div v-if="panel==='preview'" class="scroll"><article v-for="p in pages" :key="p.seq"><small>{{p.locator}} · v{{p.revision}}</small><p>{{p.body}}</p></article></div>
  <template v-if="panel==='move'||panel==='share'">
@@ -229,13 +360,29 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-select><p/><el-button type="primary" :disabled="panel==='share'&&!destination" @click="run(confirmAction)">确认{{panel==='move'?'移动':'共享'}}</el-button>
  </template>
  <div class="scroll" v-if="panel==='link'"><small>仅列出本空间内你创建的日程和日志</small><p v-for="t in targets" :key="t.kind+t.target"><el-button link type="primary" @click="run(()=>toggle(t))">{{hasLink(t)?'解除':'关联'}}</el-button> {{t.kind==='schedule'?'日程':'日志'}} · {{t.title}}</p><el-empty v-if="!targets.length" description="没有可关联的记录"/></div>
+ <template v-if="panel==='batch'">
+ <p>已列出可编辑的文件。默认只更新分类，勾选移动后会在当前目录按分类建文件夹。同名冲突时整批取消。</p>
+ <nav><el-checkbox v-model="moveBatch">按分类移动文件</el-checkbox>
+ <el-button v-if="model" @click="run(suggestBatch)">逐份请求模型建议</el-button>
+ <el-button type="primary" @click="run(organize)">确认整理</el-button></nav>
+ <div class="scroll"><div class="batchrow" v-for="r in batchRows" :key="r.id">
+ <el-checkbox v-model="r.take"/><div>{{r.name}}<br><small>{{fullPath(r)||'根目录'}} · {{r.category}}</small></div>
+ <el-input v-model="r.label" maxlength="60" aria-label="目标分类"/></div></div>
+ </template>
  <EvidenceGraph v-if="panel==='graph' && graphReady" :pages="pages"/>
  <div v-if="panel==='ai'" class="scroll">
  <nav><span>{{scope.length}} 份资料</span><el-checkbox v-if="operation==='ask'" v-model="graph">图谱辅助</el-checkbox>
  <el-checkbox v-if="model" :disabled="operation==='classify'" v-model="useModel">使用 {{model}}</el-checkbox><small v-else>未配置模型，仅摘录原文</small></nav>
  <small v-if="useModel">生成时会将相关原文发送给已配置的模型服务，请核对资料授权和引用。</small>
+ <template v-if="operation==='report'">
+ <nav><el-select style="width:170px" v-model="layout"><el-option v-for="v in ['专题报告','课程结课报告','项目验收报告']" :value="v" :key="v"/></el-select>
+ <el-checkbox v-model="withActivity">附上本人关联的日程和日志</el-checkbox></nav>
+ <el-input v-model="reportOutline" type="textarea" :rows="2" maxlength="1800" placeholder="自定义章节或前言（可选，直接写入报告）"/>
+ </template>
  <el-input v-if="['ask','report'].includes(operation)" v-model="query" :placeholder="operation==='ask'?'输入问题，例如 交付批次的测试结果如何？':'报告主题（可选）'" maxlength="300" @keyup.enter="run(generate)"/>
  <p><el-button type="primary" @click="run(generate)">{{useModel?'生成':'提取原文'}}</el-button>
+ <el-button v-if="result" @click="run(exportWord)">导出 Word</el-button>
+ <el-button v-if="result&&operation==='report'" @click="run(archive)">保存到当前目录</el-button>
  <el-button v-if="result" @click="exportText">导出 Markdown</el-button>
  <el-button v-if="result&&operation==='classify'" @click="run(applyLabel)">校正并应用分类</el-button></p>
  <template v-if="result"><small>{{result.engine}} · 内容可直接编辑</small>
@@ -246,6 +393,9 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 </section>
 </template>
 <style scoped>
+.excerpt{line-height:1.6;font-size:13px;overflow-wrap:anywhere;margin-top:4px}
+.batchrow{display:grid;grid-template-columns:28px minmax(0,1fr) 32%;gap:8px;align-items:center;border-bottom:1px solid var(--tp-border);padding:9px 0;overflow-wrap:anywhere}
+
 .library{max-width:1320px;margin:auto;padding:8px;color:var(--el-text-color-primary)}
 .setting{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:10px 20px 0}
 header,nav,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}

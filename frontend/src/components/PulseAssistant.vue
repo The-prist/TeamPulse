@@ -42,7 +42,52 @@ function push(message){
   if(messages.value.length>40)messages.value.shift()
   scroll()
 }
-function reset(){messages.value=[];pending.value=null;input.value=''}
+const plan=ref(null)
+async function findDocs(term){
+  const q=term.trim().toLowerCase()
+  if(!q)return docs.value
+  const hits=await http.get('/library/'+key.value+'/search',{...config(),params:{q}})
+  const map=new Map(hits.map(h=>[h.id,h]))
+  return docs.value.filter(f=>map.has(f.id)||(f.name+' '+f.category).toLowerCase().includes(q))
+    .map(f=>({...f,hit:map.get(f.id)}))
+}
+async function preparePlan(){
+  const question=input.value.trim()
+  if(!question){input.value='查找「青岚」相关文件，结合日程和日志生成阶段报告';return}
+  await run('正在规划检索步骤',async()=>{
+    const r=useModel.value?await http.post('/library/plan',{question},config()):{
+      title:question,keyword:question.match(/「([^」]+)」/)?.[1]||'',mode:question.includes('报告')?'report':question.includes('总结')?'summary':'ask',
+      activity:/日程|日志/.test(question),modelPlanned:false
+    }
+    plan.value={...r,question}
+    scroll()
+  })
+}
+async function executePlan(){
+  const p=plan.value
+  if(!p||busy.value)return
+  plan.value=null
+  input.value=''
+  push({me:true,text:p.question})
+  await run('正在检索资料',async()=>{
+    await setFilesAfterWrite()
+    if(focus.value&&!selected.value&&!target.value)throw Error('目录已改变，请重新选择。')
+    const found=await findDocs(p.keyword)
+    if(!found.length||found.length>60)throw Error('找到 '+found.length+' 份资料，请调整关键词或选择 1 至 60 份文件。')
+    push({text:'检索到 '+found.length+' 份资料，正在'+({ask:'核对答案',summary:'整理摘要',report:'编写报告'})[p.mode]+'。'})
+    const ids=found.map(f=>f.id),base='/library/'+key.value
+    busy.value='正在分析 '+ids.length+' 份文件'
+    const r=await http.post(base+'/generate',{ids,mode:p.mode,query:p.title,graph:true,useModel:useModel.value},config())
+    if(p.activity){
+      const lines=await http.post(base+'/activity',ids,config())
+      r.text+='\n\n## 本人关联的日程与日志\n'+(lines.join('\n')||'未找到本人在此空间关联的日程或日志。')
+    }
+    push({...r,space:key.value,location:space.value.name+' · '+ids.length+' 份资料',saveAt:space.value.name+' / '+(folder.value?.name||'根目录'),
+      parent:folder.value?.id||'',report:p.mode==='report',download:true,savable:p.mode!=='ask'})
+  })
+}
+
+function reset(){plan.value=null;messages.value=[];pending.value=null;input.value=''}
 function close(){open.value=false;nextTick(()=>launcher.value?.focus())}
 onBeforeUnmount(()=>controller?.abort())
 async function run(label,fn){
@@ -63,7 +108,7 @@ async function loadFiles(){
 }
 async function show(){
   open.value=true
-  if(!pending.value&&!busy.value)await run('正在连接工作空间',async()=>{
+  if(!plan.value&&!pending.value&&!busy.value)await run('正在连接工作空间',async()=>{
     const data=await http.get('/library',config())
     spaces.value=data.spaces
     model.value=data.model
@@ -77,7 +122,7 @@ async function show(){
     if(context.key===key.value){
       mode.value='docs'
       picked.value=context.ids
-      focus.value=picked.value.length?'selection':context.parent
+      focus.value=picked.value.length||context.restricted?'selection':context.parent
     }else if(key.value===desired&&files.value.some(f=>f.id===prior))focus.value=prior
   })
   nextTick(()=>field.value?.focus())
@@ -147,7 +192,7 @@ function onEnter(e){
 }
 function send(){
   const q=input.value.trim()
-  if(!q||busy.value||pending.value)return
+  if(!q||busy.value||pending.value||plan.value)return
   const history=messages.value.filter(m=>m.chat).slice(-4).map(m=>m.chat).join('\n').slice(-1600)
   input.value=''
   push({me:true,text:q})
@@ -183,7 +228,7 @@ function send(){
     const location=space.value.name+' / '+(selected.value?'页面已选文件':previous?.name||'全部文件')
     if(search){
       const term=search[1].trim().toLowerCase()
-      const matches=docs.value.filter(f=>(f.name+' '+f.category).toLowerCase().includes(term))
+      const matches=await findDocs(term)
       push({text:location+'\n找到 '+matches.length+' 份文件'+(matches.length>20?'，仅显示前 20 份':''),
         matches:matches.slice(0,20),space:key.value})
       return
@@ -218,20 +263,20 @@ function send(){
       <button aria-label="收起助手" title="收起" @click="close"><el-icon><Minus/></el-icon></button>
     </header>
     <nav>
-      <button v-for="item in [['chat','对话'],['docs','问文件']]" :key="item[0]" :aria-pressed="mode===item[0]" :disabled="!!busy||!!pending" @click="setMode(item[0])">{{item[1]}}</button>
+      <button v-for="item in [['chat','对话'],['docs','问文件']]" :key="item[0]" :aria-pressed="mode===item[0]" :disabled="!!busy||!!pending||!!plan" @click="setMode(item[0])">{{item[1]}}</button>
       <small :title="model">{{model||'原文检索'}}</small>
     </nav>
     <div v-if="mode==='docs'" class="scope">
-      <select v-model="key" aria-label="选择空间" :disabled="!!busy||!!pending" @change="run('正在更新文件列表',loadFiles)">
+      <select v-model="key" aria-label="选择空间" :disabled="!!busy||!!pending||!!plan" @change="run('正在更新文件列表',loadFiles)">
         <option v-for="s in spaces" :key="s.key" :value="s.key">{{s.name}}</option>
       </select>
-      <select v-model="focus" aria-label="选择资料" :disabled="!!busy||!!pending">
+      <select v-model="focus" aria-label="选择资料" :disabled="!!busy||!!pending||!!plan">
         <option value="">全部文件</option>
         <option v-if="picked.length" value="selection">页面已选文件</option>
         <option v-for="f in files" :key="f.id" :value="f.id">{{f.kind==='folder'?'目录 · ':''}}{{f.name}}</option>
       </select>
       <small>{{docs.length}} 份文件，含子目录</small>
-      <label><input v-model="useModel" type="checkbox" :disabled="!model||!!busy||!!pending">使用模型</label>
+      <label><input v-model="useModel" type="checkbox" :disabled="!model||!!busy||!!pending||!!plan">使用模型</label>
     </div>
     <div ref="feed" class="feed" role="log" aria-live="polite">
       <div v-if="!messages.length" class="intro">
@@ -248,17 +293,25 @@ function send(){
           <summary>查看 {{m.sources.length}} 条原文依据</summary>
           <p v-for="(s,j) in m.sources" :key="j"><b>[{{j+1}}] {{s.name}} · {{s.locator}}</b><br>{{s.body}}</p>
         </details>
-        <button v-for="f in m.matches" :key="f.id" class="link" :disabled="!!busy||!!pending||key!==m.space" @click="mode='docs';focus=f.id;field.focus()">{{f.name}} · 选用</button>
+        <button v-for="f in m.matches" :key="f.id" class="link" :disabled="!!busy||!!pending||!!plan||key!==m.space" @click="mode='docs';focus=f.id;field.focus()">{{f.name}} · {{f.hit?.locator||f.category}} · 选用</button>
         <div v-if="m.engine||m.route||m.download" class="tools">
           <small>{{m.engine}}</small>
           <button v-if="m.route" @click="router.push(m.route);close()">前往查看</button>
-          <button v-if="m.savable" :disabled="!!pending||!!busy||m.space!==key" @click="saveResult(m)">存到文件空间</button>
+          <button v-if="m.savable" :disabled="!!pending||!!plan||!!busy||m.space!==key" @click="saveResult(m)">存到文件空间</button>
           <button v-if="m.download" title="下载 Markdown" aria-label="下载回复" @click="download(m)"><el-icon><Download/></el-icon></button>
         </div>
       </article>
       <p v-if="busy" role="status">{{busy}}…</p>
     </div>
-    <div v-if="pending" class="confirm">
+    <div v-if="plan" class="confirm">
+      <b>{{plan.modelPlanned?'模型规划':'规则预览'}} · 核对后执行</b>
+      <label>① 检索 <input v-model="plan.keyword" maxlength="120" placeholder="留空使用全部所选资料"></label>
+      <label>② 分析 <select v-model="plan.mode"><option value="ask">问答</option><option value="summary">摘要</option><option value="report">报告</option></select></label>
+      <label>主题 <input v-model="plan.title" maxlength="300"></label>
+      <label><input type="checkbox" v-model="plan.activity">附上本人关联日程与日志</label>
+      <div class="tools"><button @click="plan=null">取消</button><button class="primary" @click="executePlan">执行计划</button></div>
+    </div>
+    <div v-else-if="pending" class="confirm">
       <b>确认{{pending.label}}？</b>
       <div class="body">{{pending.text}}</div>
       <div class="tools"><button @click="cancel">取消</button><button class="primary" @click="commit">确认{{pending.label}}</button></div>
@@ -267,6 +320,7 @@ function send(){
       <div v-if="messages.length" class="quick">
         <button v-for="[,label] in tips" :key="label" :disabled="!!busy" @click="choose(label)">{{label}}</button>
       </div>
+      <button v-if="mode==='docs'" class="plan" :disabled="!!busy" @click="preparePlan">规划多步任务</button>
       <div class="composer">
         <textarea v-model="input" ref="field" aria-label="输入消息" :maxlength="mode==='docs'?300:1000" rows="2"
           :placeholder="mode==='docs'?'输入资料问题或指令…':'问问题，或输入「新建日程」…'"
@@ -318,7 +372,7 @@ summary{color:var(--tp-primary);cursor:pointer}
 .tools{justify-content:flex-end}
 .confirm,footer{padding:10px 16px 12px;border-top:1px solid var(--tp-border)}
 .confirm{max-height:55%;overflow:auto}
-.confirm .body{margin-top:6px}
+.confirm label{justify-content:flex-start;margin:6px 0}.confirm label>input:not([type=checkbox]){min-width:0;flex:1;border:1px solid var(--tp-border);padding:6px;color:inherit;background:var(--tp-surface)}.assistant .plan{font-size:12px;padding:2px 0 6px}.confirm .body{margin-top:6px}
 .quick{overflow-x:auto;white-space:nowrap;font-size:12px;padding-bottom:5px}
 .composer{padding:8px;border:1px solid var(--tp-border-strong);border-radius:13px;align-items:flex-end}
 .composer:focus-within{border-color:var(--tp-primary)}

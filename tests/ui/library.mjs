@@ -182,7 +182,7 @@ if(!process.env.API_ONLY){
   await page.locator('details[open]').first().waitFor()
   await page.keyboard.press('Escape')
   if(spaces.model)await page.getByText('上传时使用模型归类').click()
-  await page.locator('input[type=file]').setInputFiles({name:'UI.txt',mimeType:'text/plain',buffer:Buffer.from('会议纪要与会议记录')})
+  await page.locator('input[type=file]:not([webkitdirectory])').setInputFiles({name:'UI.txt',mimeType:'text/plain',buffer:Buffer.from('会议纪要与会议记录')})
   await page.getByText('UI.txt',{exact:true}).first().waitFor()
   await page.locator('input[placeholder*=查找]').fill('UI.txt')
   check(await page.locator('button.file').count(),1)

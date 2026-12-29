@@ -5,6 +5,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 class LibraryTest {
+    @Test void wordRoundTrip() throws Exception {
+        byte[] bytes=ReportWriter.render("# 文档分析\n## 原文依据\n交付编号 TP-36，见附件。");
+        assertTrue(TextIndex.parse("docx",bytes).passages().stream().anyMatch(p->p.body().contains("TP-36")));
+        assertThrows(BizException.class,()->ReportWriter.render(" "));
+    }
     @Test void chatLimits() {
         assertThrows(BizException.class, () -> Synthesis.chatPrompt(new Synthesis.Chat("  ", null)));
         assertThrows(BizException.class, () -> Synthesis.chatPrompt(new Synthesis.Chat("问".repeat(1001), "")));

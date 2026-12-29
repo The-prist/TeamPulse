@@ -139,6 +139,95 @@ public class Library {
         db.update("UPDATE library_item SET category=?,manual=1 WHERE id=?",src.category,copy);
         return copy;
     }
+    record Hit(String id,String locator,String excerpt) {}
+    // Stream adjacent chunks of the same paragraph so a phrase split at 450 characters is still found.
+    List<Hit> search(String key,String keyword) {
+        access(key);
+        String term=keyword.strip();
+        if(term.isEmpty()||term.length()>120)throw invalid("检索词长度应为 1 至 120 字");
+        var pattern=java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(term),
+                java.util.regex.Pattern.CASE_INSENSITIVE|java.util.regex.Pattern.UNICODE_CASE);
+        List<Hit> hits=new ArrayList<>();
+        String sql="""
+            SELECT f.id,p.locator,p.body FROM library_item f JOIN library_passage p ON f.id=p.item_id
+            WHERE f.space_key=? ORDER BY f.id,p.seq
+            """;
+        db.query(sql,(org.springframework.jdbc.core.ResultSetExtractor<Void>) rs->{
+            String lastId="",lastLoc="",tail="",found="";
+            while(rs.next()){
+                String id=rs.getString(1), loc=rs.getString(2);
+                if(id.equals(found))continue;
+                String base=loc.split(" · ",2)[0];
+                if(!lastId.equals(id)||!base.equals(lastLoc))tail="";
+                String text=tail+rs.getString(3);
+                var match=pattern.matcher(text);
+                if(match.find()){
+                    int from=Math.max(0,match.start()-35),to=Math.min(text.length(),match.end()+55);
+                    hits.add(new Hit(id,base,(from>0?"…":"")+text.substring(from,to)+(to<text.length()?"…":"")));
+                    found=id;
+                }
+                lastId=id;
+                lastLoc=base;
+                tail=text.substring(Math.max(0,text.length()-term.length()+1));
+            }
+            return null;
+        },key);
+        return hits;
+    }
+
+    record Change(String id,int revision,String parent,String category) {}
+    record Batch(List<Change> changes,String destination,boolean move) {}
+    @Transactional
+    public void organize(String key,Batch batch){
+        var items=new ArrayList<>(lock(key));
+        if(batch.changes()==null||batch.changes().isEmpty()||batch.changes().size()>60)
+            throw invalid("每批可整理 1 至 60 份文档");
+        var seen=new HashSet<String>();
+        String root=Objects.toString(batch.destination(),"");
+        for(var c:batch.changes()){
+            if(c==null||c.category()==null||!seen.add(c.id()))throw invalid("请核对分类清单");
+            var old=find(items,c.id(),true);
+            if(old.kind().equals("folder")||old.revision()!=c.revision()||!old.parent().equals(c.parent()))
+                throw invalid("文件已变更，请刷新后重新预览");
+            String label=name(c.category());
+            if(label.length()>60)throw invalid("分类名称过长");
+            String dest=old.parent();
+            if(batch.move()){
+                var folder=items.stream().filter(f->f.parent().equals(root)&&f.name().equals(label)).findFirst();
+                if(folder.isPresent()){
+                    if(!folder.get().kind().equals("folder"))throw invalid("目标目录存在同名文件："+label);
+                    dest=folder.get().id();
+                }else{
+                    dest=create(key,root,label,null,null);
+                    items.add(new Item(dest,root,label,"folder","",0,1,true,""));
+                }
+            }
+            try{
+                db.update("UPDATE library_item SET category=?,manual=1,parent_id=? WHERE id=? AND space_key=?",label,dest,c.id(),key);
+            }catch(DuplicateKeyException ex){throw invalid("目标目录已有同名文件，本批次未写入："+old.name());}
+        }
+    }
+
+    // Same user and space constraints as targets(); do not include another member's worklogs.
+    List<String> activity(String key,List<String> ids){
+        access(key);
+        if(ids==null||ids.isEmpty()||ids.size()>60)throw invalid("请选择 1 至 60 份资料");
+        long team=key.startsWith("t")?Long.parseLong(key.substring(1)):0;
+        var args=new ArrayList<Object>(List.of(uid(),team,uid(),team,key));
+        args.addAll(ids);
+        return db.queryForList("""
+            SELECT DISTINCT COALESCE(CONCAT('日程 · ',s.title,' · ',CASE s.status WHEN 'done' THEN '已完成'
+              WHEN 'doing' THEN '进行中' WHEN 'todo' THEN '待办' ELSE '已取消' END),
+              CONCAT('日志 · ',w.log_date,' · ',w.title,' · ',LEFT(w.content,320))) AS summary
+            FROM library_item f JOIN library_link l ON f.id=l.item_id
+            LEFT JOIN schedule s ON l.target_kind='schedule' AND s.schedule_id=l.target_id
+              AND s.creator_id=? AND IFNULL(s.team_id,0)=? AND s.deleted=0
+            LEFT JOIN worklog w ON l.target_kind='worklog' AND w.worklog_id=l.target_id
+              AND w.creator_id=? AND IFNULL(w.related_team_id,0)=? AND w.deleted=0
+            WHERE f.space_key=? AND (s.schedule_id IS NOT NULL OR w.worklog_id IS NOT NULL) AND f.id IN (
+            """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY summary",String.class,args.toArray());
+    }
+
     List<Row> rows(String key,List<String> ids){
         access(key);
         if(ids==null||ids.isEmpty()||ids.size()>60||ids.stream().anyMatch(Objects::isNull))throw invalid("请选择 1 至 60 份文件");
