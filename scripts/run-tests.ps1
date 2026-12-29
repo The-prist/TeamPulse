@@ -69,7 +69,7 @@ if (-not $SkipBackend) {
 # ---------------------------------------------------------------- 2. 前端构建
 if (-not $SkipFrontend) {
     Write-Host "`n── 2. 前端构建校验 ──" -ForegroundColor Yellow
-    $node = 'C:\Users\12986\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
+    $node = Join-Path $HOME '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
     if (-not (Test-Path $node)) { $node = 'node' }
     $tmp = Join-Path $root '.run-logs\tmp'
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -100,7 +100,7 @@ if (-not $alive) {
 # ---------------------------------------------------------------- 4. 接口 E2E
 if ($alive) {
     Write-Host "`n── 4. 接口端到端检查 ──" -ForegroundColor Yellow
-    $node = 'C:\Users\12986\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
+    $node = Join-Path $HOME '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
     if (-not (Test-Path $node)) { $node = 'node' }
 
     # 从数据库取一台启用设备，供真实 HMAC 上报使用

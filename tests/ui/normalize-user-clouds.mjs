@@ -5,9 +5,10 @@
 //   4) 生成一张 7 个云的预览图
 import { chromium } from 'playwright-core'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
-const SRC = 'C:\\Users\\12986\\Desktop\\clouds_svg_vectors'
+const SRC = path.join(os.homedir(), 'Desktop', 'clouds_svg_vectors')
 const DST = 'E:\\codestorge\\frontend\\src\\assets\\sky'
 const OUT_PREVIEW = 'E:\\codestorge\\.run-logs\\cloud-user-preview.png'
 

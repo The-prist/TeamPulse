@@ -274,7 +274,7 @@ E:\codestorge\
 | JDK 17 | `E:\codestorge\.toolchain\jdk`（另有 `E:\dev\jdk17`）、`JAVA_HOME` 需显式设置 |
 | Maven | `E:\codestorge\.toolchain\maven\bin\mvn.cmd`，必须带 `-s E:\codestorge\.toolchain\settings.xml` |
 | MySQL | `E:\dev\mysql`（`mysqld.exe --defaults-file=E:\dev\mysql\my.ini`），root/123456，库 `teampulse` |
-| Node | `C:\Users\12986\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`（无系统 node） |
+| Node | `%USERPROFILE%\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`（无系统 node） |
 | Python | 同上目录下 `python\python.exe`（含 python-docx） |
 | LibreOffice | `E:\ds\resources\app.asar.unpacked\dsh\node_modules\@deepseek-ai\libreoffice-kit\lib\cli.js`（Node 驱动） |
 | 前端 | `node modules\vite\bin\vite.js`（dev）/ `vite build`；**必须设 `TMP`/`TEMP` 到项目内** |
