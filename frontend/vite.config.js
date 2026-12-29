@@ -9,7 +9,8 @@ export default defineConfig(({ mode }) => {
   const target = env.VITE_PROXY_TARGET || 'http://127.0.0.1:8080'
 
   return {
-    plugins: [vue(), vueDevTools()],
+    // 演示服务用 --strictPort 固定端口，避免调试浮层遮住手机端的操作按钮。
+    plugins: [vue(), (env.VITE_DEVTOOLS === 'true' || !process.argv.includes('--strictPort')) && vueDevTools()],
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

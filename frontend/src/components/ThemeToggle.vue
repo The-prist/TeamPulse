@@ -127,7 +127,7 @@ async function toggle(event) {
   position: fixed;
   left: 22px;
   bottom: 22px;
-  z-index: 3200;
+  z-index: 1800;
   width: 46px;
   height: 46px;
   padding: 0;
@@ -193,5 +193,9 @@ async function toggle(event) {
   background: rgba(22, 27, 34, 0.92);
   top: -2px;
   left: -4px;
+}
+@media(max-width:540px){
+  .theme-toggle{width:38px;height:38px;bottom:14px;left:12px}
+   .assistant ~ .theme-toggle{display:none}
 }
 </style>

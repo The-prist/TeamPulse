@@ -1,4 +1,5 @@
 <script setup>
+import FileMark from '@/components/FileMark.vue'
 import SourceContext from '@/components/SourceContext.vue'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -6,6 +7,22 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '@/api/http'
 import EvidenceGraph from './EvidenceGraph.vue'
 
+const libraryRoot=ref(), fileTable=ref(), availableWidth=ref(window.innerWidth), showHelp=ref(false), progress=ref('')
+const narrow=computed(()=>availableWidth.value<690)
+const roomy=computed(()=>availableWidth.value>810)
+let resize
+onMounted(()=>{
+ resize=new ResizeObserver(([entry])=>{availableWidth.value=entry.contentRect.width})
+ resize.observe(libraryRoot.value)
+})
+onBeforeUnmount(()=>resize?.disconnect())
+const analysisTools=[
+ {op:'graph',label:'知识图谱',icon:'Share'},
+ {op:'related',label:'语义检索',icon:'Search'},
+ {op:'ask',label:'问答',icon:'ChatLineRound'},
+ {op:'summary',label:'摘要',icon:'Document'},
+ {op:'report',label:'专题报告',icon:'Notebook'}
+]
 const route=useRoute(), router=useRouter()
 const spaces=ref([]), key=ref(''), files=ref([]), selected=ref([]), parent=ref(''), search=ref(''), category=ref('')
 const model=ref(''), useModel=ref(false), busy=ref(false), picker=ref(), replacement=ref()
@@ -15,23 +32,31 @@ const url=computed(()=>'/library/'+key.value)
 const folders=computed(()=>files.value.filter(f=>f.kind==='folder'))
 const categories=computed(()=>[...new Set(files.value.map(f=>f.category).filter(Boolean))])
 const included=ref(null)
+const folderById=computed(()=>new Map(folders.value.map(f=>[f.id,f])))
 const treePath=(id)=>{
   const path=[]
   while(id){
-    const item=folders.value.find(f=>f.id===id)
+    const item=folderById.value.get(id)
     if(!item||path.includes(item))break
     path.unshift(item);id=item.parent
   }
   return path
 }
+const childCounts=computed(()=>{
+ const counts=new Map()
+ for(const item of files.value)counts.set(item.parent,(counts.get(item.parent)||0)+1)
+ return counts
+})
+const folderSize=f=>(childCounts.value.get(f.id)||0)+' 项'
+const formatSize=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB'
 const path=computed(()=>treePath(parent.value))
 const directory=ref(), hits=ref(new Map()), searching=ref(false), searchError=ref('')
 const deep=ref(true), layout=ref('专题报告'), withActivity=ref(false)
 const batchRows=ref([]), moveBatch=ref(false), reportOutline=ref('')
 const term=computed(()=>search.value.trim().toLowerCase())
 const fullPath=f=>treePath(f.parent).map(p=>p.name).join(' / ')
-const inScope=f=>!parent.value||f.parent===parent.value||
- (deep.value&&treePath(f.parent).some(p=>p.id===parent.value))
+const inScope=f=>f.parent===parent.value||
+ (deep.value&&(!parent.value||treePath(f.parent).some(p=>p.id===parent.value)))
 const results=computed(()=>files.value.filter(f=>{
  if(included.value&&!included.value.includes(f.id))return false
  if(!inScope(f)||category.value&&f.category!==category.value)return false
@@ -130,7 +155,7 @@ async function run(fn){
  if(busy.value)return
  busy.value=true
  try{await fn()}catch(e){if(e!=='cancel'&&e!=='close'&&!e?.response&&!e?.code)ElMessage.error(e.message||'操作未完成')}
- finally{busy.value=false}
+ finally{busy.value=false;progress.value=''}
 }
 function navigate(id=''){
  parent.value=id;category.value='';search.value='';included.value=null;selected.value=[]
@@ -149,9 +174,10 @@ async function start(){
   const doc=files.value.find(f=>f.id===route.query.preview)
   if(doc){navigate(doc.parent);await action('preview',doc)}
  }
+ if(route.query.category)category.value=String(route.query.category)
  if(route.query.q)search.value=String(route.query.q).slice(0,120)
  if(route.query.folder&&folders.value.some(f=>f.id===route.query.folder))navigate(route.query.folder)
- if(['graph','batch','report','ask'].includes(route.query.tool)){
+ if(['graph','batch','report','ask','related'].includes(route.query.tool)){
   if(route.query.tool==='batch')await prepareBatch()
   else await openTool(route.query.tool)
  }
@@ -178,7 +204,8 @@ async function upload(event){
  const list=Array.from(event.target.files);event.target.value=''
  const failed=[], cache=new Map()
  const replacing=event.target===picker.value?replacement.value:null
- for(const file of list){
+ for(const [index,file] of list.entries()){
+  progress.value='正在处理 '+(index+1)+' / '+list.length+'  ·  '+file.name.slice(0,45)
   try{
    if(file.size>8388608)throw Error('超过 8 MB')
    if(!/\.(docx|pdf|txt|md|png|jpe?g)$/i.test(file.name))throw Error('不支持的格式')
@@ -197,6 +224,7 @@ async function upload(event){
   }catch(e){failed.push((file.webkitRelativePath||file.name)+' '+(e.response?.data?.message||e.message))}
  }
  await refresh()
+ progress.value=''
  if(failed.length)await ElMessageBox.alert(failed.join('；'),'部分文件未导入')
  else ElMessage.success('已处理 '+list.length+' 份文件')
 }
@@ -317,6 +345,7 @@ async function generate(){
  result.value=null
  const report=operation.value==='report'
  const heading=query.value.trim()||layout.value
+ progress.value=report?'正在整理报告与引用…':'正在分析所选资料…'
  const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,layout:report?layout.value:undefined,anchors:report?anchors.value:undefined,query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:useModel.value},{timeout:140000})
  if(report){
   const headers={'专题报告':'资料范围','项目验收报告':'验收材料与交付范围','课程结课报告':'课程学习范围'}
@@ -342,7 +371,12 @@ async function applyLabel(){
  await http.put(url.value+'/'+scope.value[0],{category});panel.value='';await refresh()
 }
 function assistantContext({detail}) {
-  Object.assign(detail, {key:key.value, parent:parent.value, ids:(selected.value.length||term.value||category.value||included.value||!deep.value)?selectedDocs().map(f=>f.id):[], restricted:Boolean(term.value||category.value||included.value||!deep.value)})
+  const restricted=Boolean(term.value||category.value||included.value||!deep.value)
+  Object.assign(detail,{
+    key:key.value,parent:parent.value,deep:deep.value,restricted,
+    pending:searching.value||busy.value,
+    ids:(selected.value.length||restricted)?selectedDocs().map(f=>f.id):[]
+  })
 }
 onMounted(() => window.addEventListener('tp:assistant-context', assistantContext))
 onBeforeUnmount(() => window.removeEventListener('tp:assistant-context', assistantContext))
@@ -354,18 +388,22 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 </script>
 
 <template>
-<section class="library" v-loading="busy">
- <header><div><h2>文件空间</h2><small>个人与团队资料 · 文档分析</small></div>
- <el-select v-model="key" style="width:200px" @change="()=>run(changeSpace)" :disabled="busy">
- <el-option v-for="s in spaces" :key="s.key" :label="s.name" :value="s.key"/>
- </el-select>
- <el-button @click="run(create)" icon="FolderAdd">新建文件夹</el-button>
- <el-button type="primary" icon="Upload" @click="choose(null)">上传文件</el-button>
- <el-button icon="FolderOpened" @click="directory.click()">上传文件夹</el-button>
- <input ref="directory" type="file" hidden webkitdirectory multiple @change="e=>run(()=>upload(e))">
- <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg" @change="e=>run(()=>upload(e))">
- <el-button @click="run(()=>inspect('duplicates'))">文件查重</el-button>
- <el-button @click="run(()=>inspect('trash'))">回收站</el-button>
+<section class="library" ref="libraryRoot" v-loading="busy" :element-loading-text="progress">
+ <header class="library-head">
+  <div class="heading">
+   <h2>文件空间</h2>
+   <el-select class="space-picker" aria-label="当前文件空间" v-model="key" @change="()=>run(changeSpace)" :disabled="busy">
+    <template #prefix><el-icon><UserFilled v-if="key.startsWith('t')"/><User v-else/></el-icon></template>
+    <el-option v-for="s in spaces" :key="s.key" :label="s.name" :value="s.key"/>
+   </el-select>
+  </div>
+  <div class="imports">
+   <el-button @click="run(create)" icon="FolderAdd">新建文件夹</el-button>
+   <el-button icon="FolderOpened" @click="directory.click()">上传文件夹</el-button>
+   <el-button type="primary" icon="Upload" @click="choose(null)">上传文件</el-button>
+  </div>
+  <input ref="directory" type="file" hidden webkitdirectory multiple @change="e=>run(()=>upload(e))">
+  <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg" @change="e=>run(()=>upload(e))">
  </header>
  <el-dialog :model-value="!!maintenance" @close="maintenance=''" :title="maintenanceLabels[maintenance]" width="min(660px,94vw)" append-to-body destroy-on-close>
   <div class="life" v-loading="busy">
@@ -399,34 +437,52 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-dialog>
 
  <section class="paper">
- <div class="setting" v-if="model"><el-checkbox v-model="semantic">上传时使用模型归类</el-checkbox><small>{{semantic?'新文件的正文片段将发送给 '+model+'，仅上传获授权资料':'默认按正文关键词归类，可手动校正'}}</small></div>
- <nav>
- <el-button link @click="included?router.push('/u/library'):navigate()">全部文件</el-button>
- <span v-if="included">/ 已关联资料</span>
- <template v-for="p in path" :key="p.id"><span>/</span><el-button link @click="navigate(p.id)">{{p.name}}</el-button></template>
- <div class="spacer"/>
- <el-select v-model="category" placeholder="全部分类" clearable style="width:144px"><el-option v-for="c in categories" :key="c" :label="c" :value="c"/></el-select>
- <el-input style="width:260px" maxlength="120" prefix-icon="Search" placeholder="查找文件名、分类或正文" clearable v-model="search"/>
- </nav>
- <el-alert v-if="searchError" type="warning" :title="searchError"/>
- <div class="tools"><el-checkbox v-model="deep">包含子目录</el-checkbox>
- <b v-if="searching">检索中…</b><b v-else>{{selected.length?'已选 '+selected.length+' 份':'当前 '+count+' 份'}}</b>
- <el-button v-for="(text,op) in {graph:'知识图谱',ask:'问答',summary:'摘要',report:'专题报告'}" :key="op" :disabled="searching" text @click="run(()=>openTool(op))">{{text}}</el-button>
- <el-button text :disabled="searching" @click="run(()=>openTool('related'))">语义检索</el-button>
- <el-button text :disabled="searching" @click="run(prepareBatch)">批量归类</el-button>
- <el-button v-if="model && selected.length===1 && selected[0].editable" text @click="useModel=true;run(()=>openTool('classify'))">模型归类</el-button>
+ <div class="search-line">
+  <el-input class="file-search" maxlength="120" prefix-icon="Search" aria-label="搜索文件" placeholder="查找文件名、分类或正文" clearable v-model="search"/>
+  <el-select v-model="category" aria-label="按分类筛选" placeholder="全部分类" clearable class="category-filter">
+   <el-option v-for="c in categories" :key="c" :label="c" :value="c"/>
+  </el-select>
+  <div class="maintenance">
+   <el-button text icon="CopyDocument" @click="run(()=>inspect('duplicates'))">文件查重</el-button>
+   <el-button text icon="Delete" @click="run(()=>inspect('trash'))">回收站</el-button>
+  </div>
  </div>
- <el-table :data="filtered" @selection-change="v=>selected=v" row-key="id">
+ <el-alert v-if="searchError" type="warning" :title="searchError"/>
+ <nav class="path" aria-label="文件夹路径">
+  <el-button v-if="parent" link icon="Back" aria-label="上一级目录" @click="navigate(path.at(-2)?.id)"/>
+  <el-button link @click="included?router.push('/u/library'):navigate()">全部文件</el-button>
+  <span v-if="included">/ 已关联资料</span>
+  <template v-for="p in path" :key="p.id"><span>/</span><el-button link @click="navigate(p.id)">{{p.name}}</el-button></template>
+  <el-checkbox v-model="deep">包含子目录</el-checkbox>
+ </nav>
+ <div class="tools">
+  <div class="scope" aria-live="polite">
+   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 3q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9Z"/><path d="M19 1v7M15.5 4.5h7"/></svg>
+   <strong>资料分析</strong>
+   <span v-if="searching">检索中…</span><span v-else>{{selected.length?'已选 '+selected.length+' 份':'当前 '+count+' 份'}}</span>
+   <el-button v-if="selected.length" link @click="fileTable.clearSelection()">清空选择</el-button>
+  </div>
+  <div class="analysis-actions">
+   <el-button v-for="tool in analysisTools" :key="tool.op" :icon="tool.icon" :disabled="searching" text @click="run(()=>openTool(tool.op))">{{tool.label}}</el-button>
+   <el-button text icon="Collection" :disabled="searching" @click="run(prepareBatch)">批量归类</el-button>
+   <el-button v-if="model && selected.length===1 && selected[0].editable" text icon="PriceTag" @click="useModel=true;run(()=>openTool('classify'))">模型归类</el-button>
+  </div>
+ </div>
+ <div class="scope-warning" v-if="!searching && !selected.length && (count>60||(!count&&folders.length&&!deep))">
+  {{count>60?'当前范围超过 60 份，请勾选文件或缩小检索范围。':'本级没有匹配的文件，可开启“包含子目录”扩大范围。'}}
+ </div>
+ <el-table class="file-list" ref="fileTable" :data="filtered" @selection-change="v=>selected=v" row-key="id">
  <el-table-column type="selection" width="44" :selectable="f=>f.kind!=='folder'"/>
- <el-table-column label="名称" min-width="210"><template #default="{row:f}">
- <button class="file" @click="run(()=>action('preview',f))"><el-icon :color="f.kind==='folder'?'#d99b33':'#3678ac'" size="20"><FolderOpened v-if="f.kind==='folder'"/><Document v-else/></el-icon>{{f.name}}</button>
- <small v-if="(term||category||included)&&fullPath(f)">{{fullPath(f)}}</small>
+ <el-table-column label="名称" min-width="126"><template #default="{row:f}">
+ <button class="file" @click="run(()=>action('preview',f))"><FileMark :kind="f.kind"/><span>{{f.name}}</span></button>
+ <small v-if="narrow" class="compact-meta">{{f.kind==='folder'?folderSize(f):[f.category,formatSize(f.size),f.updated.slice(5,10)].join(' · ')}}</small>
+ <small v-if="(term||category||included)&&fullPath(f)" class="file-path">{{fullPath(f)}}</small>
  <div v-if="hits.has(f.id)" class="excerpt">{{hits.get(f.id).locator}} · {{hits.get(f.id).excerpt}}</div>
  </template></el-table-column>
- <el-table-column label="分类" width="132"><template #default="{row:f}"><span class="tag" v-if="f.category" :title="f.category">{{f.category}}</span></template></el-table-column>
- <el-table-column label="大小" width="105"><template #default="{row:f}">{{f.size?(f.size<1024?f.size+' B':(f.size/1024).toFixed(1)+' KB'):'—'}}</template></el-table-column>
- <el-table-column label="修改时间" width="180"><template #default="{row:f}">{{f.updated.slice(0,16)}}</template></el-table-column>
- <el-table-column label="操作" width="125" fixed="right"><template #default="{row:f}">
+ <el-table-column v-if="!narrow" label="分类" width="134"><template #default="{row:f}"><span class="tag" v-if="f.category" :title="f.category">{{f.category}}</span><small v-else>文件夹</small></template></el-table-column>
+ <el-table-column v-if="roomy" label="大小" width="110"><template #default="{row:f}">{{f.kind==='folder'?folderSize(f):formatSize(f.size)}}</template></el-table-column>
+ <el-table-column v-if="!narrow" label="修改时间" width="166"><template #default="{row:f}">{{f.updated.slice(0,16).replace('T',' ')}}</template></el-table-column>
+ <el-table-column label="操作" :width="narrow?92:112" fixed="right"><template #default="{row:f}">
  <el-dropdown trigger="click" @command="op=>run(()=>action(op,f))">
  <el-button link type="primary">更多操作⌄</el-button>
  <template #dropdown><el-dropdown-menu>
@@ -440,10 +496,20 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-dropdown-menu></template></el-dropdown></template></el-table-column>
  <template #empty><el-empty :description="search||category||included?'没有匹配的资料':'上传文件后，将根据正文自动归类'" :image-size="84"/></template>
  </el-table>
- <footer>DOCX、PDF、TXT、Markdown、PNG、JPEG · 本机 OCR 最多识别每份 PDF 的 5 个扫描页 · 单份最大 8 MB · 未勾选时按当前检索范围分析，每次最多 60 份。上传目录保留子目录结构，不导入空目录。</footer>
+ <footer>
+  <div class="setting" v-if="model">
+   <el-checkbox v-model="semantic">上传时使用模型归类</el-checkbox>
+   <small>{{semantic?'正文片段将发送给 '+model+'，请确认资料已获授权。':'默认按正文关键词归类，可手动校正。'}}</small>
+  </div>
+  <el-button link @click="showHelp=!showHelp" :aria-expanded="showHelp">上传与分析说明</el-button>
+  <div class="help" v-if="showHelp">
+   <p>支持 DOCX、PDF、TXT、Markdown、PNG、JPEG。单份不超过 8 MB，本机 OCR 每份 PDF 最多识别 5 个扫描页。上传文件夹会保留子目录结构，空目录除外。</p>
+   <p>勾选文件后只分析所选内容。未勾选时分析当前目录和筛选范围内的文件，开启“包含子目录”后也会分析下级目录。每次最多 60 份。</p>
+  </div>
+ </footer>
  </section>
  <el-dialog :model-value="!!panel" :title="title" :width="panel==='graph'?'min(1120px,96vw)':['ai','preview','batch','related'].includes(panel)?'min(860px,95vw)':'min(500px,95vw)'" destroy-on-close @opened="graphReady=true" @close="panel=''" :close-on-click-modal="false">
- <div v-loading="busy">
+ <div v-loading="busy" :element-loading-text="progress">
  <div v-if="panel==='preview'" class="scroll"><article v-for="p in pages" :key="p.seq"><small>{{p.locator}} · v{{p.revision}}</small><p>{{p.body}}</p></article></div>
  <template v-if="panel==='move'||panel==='share'">
  <p v-if="panel==='share'">团队成员将获得独立副本。个人原件之后的修改和删除不会同步。</p>
@@ -528,17 +594,95 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 .excerpt{line-height:1.6;font-size:13px;overflow-wrap:anywhere;margin-top:4px}
 .batchrow{display:grid;grid-template-columns:28px minmax(0,1fr) 32%;gap:8px;align-items:center;border-bottom:1px solid var(--tp-border);padding:9px 0;overflow-wrap:anywhere}
 
-.library{max-width:1320px;margin:auto;padding:8px;color:var(--el-text-color-primary)}
-.setting{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:10px 20px 0}
-header,nav,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header{margin:4px 0 24px}header>div:first-child,.spacer{flex:1}h2{margin:0 0 5px;font-size:25px;white-space:nowrap}
-small,footer{color:var(--el-text-color-secondary);font-size:13px}
-.paper{background:var(--el-bg-color);border:1px solid var(--el-border-color-lighter);border-radius:12px;overflow:hidden}
-nav,footer{padding:16px 20px}.tools{padding:6px 18px;background:var(--el-fill-color-light);font-size:13px;gap:4px}
-.tools b{margin-right:16px;color:var(--el-color-primary)}
-.file{display:flex;align-items:center;gap:10px;background:none;border:0;cursor:pointer;font:inherit;color:inherit;text-align:left;overflow-wrap:anywhere;padding:8px 0}
-.tag{display:inline-block;max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 9px;border-radius:5px;color:var(--el-color-primary);background:var(--el-color-primary-light-9);font-size:13px;vertical-align:middle}
-.file:hover{color:var(--el-color-primary)}.library :deep(.el-button+.el-button){margin-left:0}
+.library{max-width:1320px;margin:auto;padding:4px;color:var(--tp-text);--el-border-radius-base:8px}
+.library-head,.heading,.imports,.maintenance,.scope,.analysis-actions,.setting,.search-line,nav,.tools,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.library-head{margin:0 0 20px;justify-content:space-between;gap:14px}
+.heading{gap:16px}
+h2{margin:0;font-size:25px;letter-spacing:.3px;color:var(--tp-text-strong)}
+.space-picker{width:180px}
+.imports :deep(.el-button){height:37px}
+.imports :deep(.el-button--primary){background:#08776e;border-color:#08776e;color:white}
+.imports :deep(.el-button--primary:hover){background:#045e58}
+.paper{background:var(--tp-surface);border:1px solid var(--tp-border);border-radius:15px;box-shadow:0 3px 12px #17344b05;overflow:hidden}
+.search-line{padding:20px 20px 0}
+.file-search{flex:1;max-width:480px;min-width:140px}
+.category-filter{width:148px}
+.search-line :deep(.el-input__wrapper),.search-line :deep(.el-select__wrapper){min-height:38px;box-sizing:border-box}
+.library :deep(.el-input__wrapper:focus-within),.library :deep(.el-select__wrapper:focus-within){outline:2px solid var(--workspace-teal)}
+.maintenance{margin-left:auto;gap:0}
+.maintenance :deep(.el-button){color:var(--tp-text-muted);padding:8px 10px}
+.path{padding:10px 20px;color:var(--tp-text-muted);font-size:14px}
+.path :deep(.el-button){max-width:100%;height:auto;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.path :deep(.el-button:last-of-type){font-weight:600;color:var(--tp-text-strong)}
+.path :deep(.el-checkbox){margin-left:auto}
+.tools{background:color-mix(in srgb,var(--workspace-soft) 64%,var(--tp-surface));margin:0 18px 16px;padding:10px 12px 10px 16px;border-radius:10px;color:var(--workspace-teal);font-size:14px;gap:6px 14px}
+.scope{gap:7px}
+.scope span{font-size:12px;color:var(--tp-text-muted);margin-left:3px}
+.analysis-actions{gap:2px;margin-left:auto}
+.analysis-actions :deep(.el-button){color:var(--tp-text);font-weight:500;padding:8px 10px}
+.analysis-actions :deep(.el-button:hover){color:var(--workspace-teal);background:var(--tp-surface)}
+.analysis-actions :deep(.el-icon){color:var(--workspace-teal);font-size:16px}
+.scope-warning{margin:0 20px 12px;font-size:13px;color:var(--tp-text-muted)}
+small,footer{color:var(--tp-text-muted);font-size:13px}
+footer{border-top:1px solid var(--tp-border);padding:10px 20px;justify-content:space-between;gap:6px}
+.setting{gap:4px 14px}
+.help{width:100%;line-height:1.7}
+.help p{margin:3px 0}
+.file-list{--tp-divider:var(--tp-border);--tp-border-strong:var(--tp-border);--tp-bg-card-head:var(--el-fill-color-lighter);--el-table-row-hover-bg-color:var(--el-fill-color-light);--el-table-text-color:var(--tp-text);font-variant-numeric:tabular-nums}
+.library .paper :deep(.el-table){border:0;border-radius:0}
+.paper :deep(.el-table__inner-wrapper:before){display:none}
+.library .paper :deep(.el-table .el-table__cell){padding:9px 0}
+.paper :deep(.el-table .cell){padding:0 8px}
+.paper :deep(.el-table .el-table-column--selection .cell){text-align:center}
+.paper :deep(.el-table th .cell){color:var(--tp-text-muted);font-weight:500;font-size:13px}
+.paper :deep(.el-table td:nth-child(n+3)){color:var(--tp-text-muted);font-size:13px}
+.paper :deep(.el-table .el-dropdown button){color:var(--tp-text-muted);font-size:13px}
+.paper :deep(.el-table .el-dropdown button:hover){color:var(--workspace-teal)}
+.file{display:flex;align-items:center;gap:12px;background:none;border:0;cursor:pointer;font:inherit;font-weight:500;color:var(--tp-text-strong);text-align:left;overflow-wrap:anywhere;padding:5px 0;max-width:100%}
+.file span{white-space:normal;min-width:0;line-height:1.5}
+.file-path,.compact-meta{display:block;overflow-wrap:anywhere;white-space:normal;line-height:1.5;padding:1px 0 4px 42px}
+.excerpt{background:var(--el-fill-color-light);border-left:3px solid var(--workspace-teal);padding:6px 10px;white-space:normal}
+.tag{display:inline-block;max-width:106px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 9px;border-radius:6px;color:var(--workspace-teal);background:var(--workspace-soft);font-size:12px;vertical-align:middle}
+.file:hover{color:var(--workspace-teal)}
+.library :deep(.el-button+.el-button){margin-left:0}
+.library :deep(button:focus-visible){outline:2px solid var(--workspace-teal);outline-offset:1px}
+@media(max-width:1100px){
+ .analysis-actions{margin-left:0}
+ .library{padding:0}
+ .analysis-actions :deep(.el-button){padding:7px 8px}
+}
+@media(max-width:720px){
+ .library-head{margin:4px 2px 12px;gap:12px}
+ .heading,.imports{width:100%;justify-content:space-between;gap:6px}
+ h2{font-size:21px}
+ .space-picker{max-width:56%}
+ .imports :deep(.el-button){font-size:13px;flex:1;min-width:0;padding:6px 0}
+ .search-line{padding:12px 12px 0;gap:8px}
+ .file-search{min-width:0}
+ .category-filter{width:105px}
+ .maintenance{margin:0;width:100%;justify-content:flex-end}
+ .maintenance :deep(.el-button){height:28px;font-size:13px;padding:4px 6px}
+ .path{padding:3px 12px 8px;gap:5px}
+ .tools{margin:0 9px 10px;padding:10px;gap:6px}
+ .analysis-actions{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .analysis-actions :deep(.el-button){padding:5px 0;font-size:13px;justify-content:start}
+ .analysis-actions :deep(.el-icon){font-size:14px}
+ .scope strong{font-size:13px}
+ .scope{gap:5px}
+ .setting{gap:0}
+ .file{gap:8px;font-size:14px}
+ .file :deep(.mark){width:23px;height:25px}
+ .file-path,.compact-meta{font-size:11.5px;padding-left:31px}
+ footer{padding:8px 13px}
+ .scroll{padding:0!important}
+ .library :deep(.el-dialog){margin:5vh auto}
+ .library :deep(.el-dialog__body){overflow-wrap:anywhere}
+ .scroll p{display:flex;gap:6px;flex-wrap:wrap}
+}
+@media(max-width:360px){
+ .imports :deep(.el-icon){display:none}
+ .analysis-actions :deep(.el-button){font-size:12px}
+}
 .scroll{max-height:60vh;overflow:auto;line-height:1.75;padding:0 12px}.scroll nav{padding:0 0 12px}
 article,details{padding:10px 0;border-bottom:1px solid var(--el-border-color-lighter)}
 p{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}
