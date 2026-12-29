@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { clearRecovered, reportNetError } from '@/utils/netErrors'
+import { LibrarySessionChanged } from '@/utils/librarySession'
 
 /**
  * 统一 HTTP 层。
@@ -54,6 +55,10 @@ function isLoginRequest(config) {
   return url.includes('/auth/login')
 }
 
+function handlesErrorInline(config, code) {
+  return config?.silent || (config?.inlineConflict && (code === 409 || code === 40900))
+}
+
 const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE || '/api/v1',
   timeout: 20000,
@@ -61,7 +66,8 @@ const http = axios.create({
 })
 
 http.interceptors.request.use((config) => {
-  const token = tokenStorage.getToken()
+  // Scoped requests use the checked token itself, with no second storage read.
+  const token = config.guardSession ? config.guardSession() : tokenStorage.getToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -88,6 +94,7 @@ function redirectToLogin() {
 
 http.interceptors.response.use(
   (response) => {
+    response.config?.guardSession?.()
     const body = response.data
     // 非统一包装（例如未来接入的文件流）原样返回
     if (!body || typeof body !== 'object' || !('code' in body)) {
@@ -98,13 +105,16 @@ http.interceptors.response.use(
       return body.data
     }
     const message = body.message || '请求失败'
-    if (!response.config?.silent) {
+    if (!handlesErrorInline(response.config, body.code)) {
       if (body.code >= 50000) reportNetError(message, traceOf(response), response.config)
       else ElMessage.error(message)
     }
     return Promise.reject(new BizError(message, body.code))
   },
   (error) => {
+    if (error instanceof LibrarySessionChanged) return Promise.reject(error)
+    // A late 401 from the previous session must not log the new account out.
+    error.config?.guardSession?.()
     const status = error?.response?.status
     const payload = error?.response?.data
 
@@ -159,7 +169,7 @@ http.interceptors.response.use(
     // 423（需要验证码）/ 429（限流拉黑）是预期业务分支：
     // 登录页自己会给出针对性提示，这里不再弹 toast、也不弹「网络错误」横幅
     const isExpectedGuard = (status === 423 || status === 429) && isLoginRequest(error.config)
-    if (!error.config?.silent && !isExpectedGuard) {
+    if (!handlesErrorInline(error.config, status) && !isExpectedGuard) {
       if (status >= 500) reportNetError(message, traceOf(error.response), error.config)
       else ElMessage.error(message)
     }

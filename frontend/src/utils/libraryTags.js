@@ -52,6 +52,15 @@ export function hasTag(tags, tag) {
 }
 export const matchesTags = (file, tags) => tags.every(tag => hasTag(file.tags || [], tag))
 
+export function confirmedTagMatches(files, tags) {
+  return files.filter(file => file.kind !== 'folder' && matchesTags(file, tags)).map(file => ({
+    ...file,
+    hit: { locator: '标签', excerpt: file.tags.filter(t => hasTag(tags, t)).map(t => '#' + t).join(' ') }
+  }))
+}
+
+export const staleTagError = error => [409, 40900, 403, 40300, 404, 40400].includes(error?.code)
+
 // Space lists are ordered by recent update. Preserve the first display spelling.
 export function tagIndex(files) {
   const index = new Map()
@@ -158,6 +167,19 @@ export function tagDelta(before, after) {
 // Allow an over-limit draft after a merge so the user can resolve it explicitly.
 export function applyTagDelta(tags, { add, remove }) {
   return distinctTags([...tags.filter(tag => !hasTag(remove, tag)), ...add])
+}
+
+// Rechecking a conflict only changes the target rows, not which tags the user
+// originally saw. A deliberately cleared draft begins a fresh operation.
+export function batchTagOperation(files, mode) {
+  const original = new Map(files.map(file => [file.id, [...(file.tags || [])]]))
+  return (file, tags) => {
+    const initial = original.get(file.id)
+    const delta = mode === 'remove'
+      ? { add: [], remove: tags.filter(tag => hasTag(initial, tag)) }
+      : { add: tags.filter(tag => !hasTag(initial, tag)), remove: [] }
+    return applyTagDelta(file.tags || [], delta)
+  }
 }
 
 export function tagChanges(rows) {

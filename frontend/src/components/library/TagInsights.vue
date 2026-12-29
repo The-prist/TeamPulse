@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import SourceContext from '@/components/SourceContext.vue'
-import { hasTag } from '@/utils/libraryTags'
-import http from '@/api/http'
+import { hasTag, staleTagError } from '@/utils/libraryTags'
+import { libraryClientKey, LibrarySessionChanged } from '@/utils/librarySession'
 
+const http = inject(libraryClientKey)
 const props = defineProps({
   file: Object, space: String, model: String, draft: Array, disabled: Boolean
 })
@@ -40,7 +41,8 @@ async function request(useModel) {
     result.value = next
   } catch (e) {
     if (ctrl.signal.aborted) return
-    if ([409, 40900, 403, 40300, 404, 40400].includes(e.code)) emit('stale')
+    if (e instanceof LibrarySessionChanged) return
+    if (staleTagError(e)) emit('stale')
     issue.value = (e.message || '摘要与建议暂不可用') + '。文件仍可使用。'
   } finally {
     loading.value = ''

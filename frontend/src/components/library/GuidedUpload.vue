@@ -1,6 +1,6 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
-import http from '@/api/http'
+import { computed, inject, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { libraryClientKey } from '@/utils/librarySession'
 import { librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
 import { draftTags } from '@/utils/libraryTags'
 import { folderResolver, uploadPlan, uploadGuidedFile, validLibraryName } from '@/utils/libraryUpload'
@@ -9,8 +9,9 @@ import TagEditor from './TagEditor.vue'
 
 const props = defineProps({
   space: String, spaceName: String, model: String, suggestions: Array,
-  files: Array, path: Array, reload: Function, current: Function, unavailable: Boolean
+  files: Array, path: Array, reload: Function, current: Function, unavailable: Boolean, sessionIssue: String
 })
+const http = inject(libraryClientKey)
 const emit = defineEmits(['close', 'review', 'uncertain'])
 const target = props.path.map(({ id, name }) => ({ id, name }))
 const targetIds = target.length ? [target.at(-1).id] : []
@@ -48,7 +49,7 @@ const preview = computed(() => {
 const accepted = computed(() => preview.value.rows.filter(row => !row.problem))
 const conflict = computed(() => preview.value.rows.some(row => row.tagProblem))
 const badCategory = computed(() => category.value.trim() && !validLibraryName(category.value.trim(), 60))
-const canUpload = computed(() => accepted.value.length && !conflict.value && !badCategory.value && !preview.value.error)
+const canUpload = computed(() => !props.sessionIssue && accepted.value.length && !conflict.value && !badCategory.value && !preview.value.error)
 const name = file => file.webkitRelativePath || file.name
 const label = row => row.tags.length ? row.tags.map(tag => '#' + tag).join('、') : '无标签'
 
@@ -62,12 +63,14 @@ function choose(event, isFolder) {
   issue.value = ''
 }
 function guard() {
+  http.checkSession()
   if (ctrl.signal.aborted || !props.current()) throw Error('目录或空间已变化，请重新选择。')
 }
 async function refresh() {
   busy.value = true
   progress.value = '正在核对文件清单…'
   try {
+    guard()
     await props.reload(ctrl.signal)
     issue.value = ''
   } catch (e) {
@@ -132,7 +135,7 @@ onBeforeUnmount(() => ctrl.abort())
 
 <template>
   <TagDialog ref="dialog" title="带标签上传" dialog-class="guided-upload" :dirty="dirty" :busy="busy" @close="emit('close')">
-    <div v-if="issue" class="tag-alert" role="alert">{{ issue }}</div>
+    <div v-if="sessionIssue || issue" class="tag-alert" role="alert">{{ sessionIssue || issue }}</div>
     <div v-else-if="done && unavailable" class="tag-alert" role="alert">标签保存结果尚未核对，请重新加载后再编辑。</div>
     <div class="tag-meta">
       <small>上传到</small> <strong>{{ destination }}</strong>
@@ -208,7 +211,7 @@ onBeforeUnmount(() => ctrl.abort())
     <template #actions="{close}">
       <span v-if="busy" role="status">{{ progress }}</span>
       <span v-else-if="!done && files.length">待上传 {{ accepted.length }} 份</span>
-      <el-button v-if="done && (issue || unavailable)" :disabled="busy" @click="refresh">重新加载</el-button>
+      <el-button v-if="done && !sessionIssue && (issue || unavailable)" :disabled="busy" @click="refresh">重新加载</el-button>
       <el-button v-if="!busy" :type="done ? 'primary' : 'default'" @click="close">{{ done ? '完成' : '取消' }}</el-button>
       <el-button v-if="!done" type="primary" :disabled="!canUpload" :loading="busy" @click="upload">确认上传</el-button>
     </template>

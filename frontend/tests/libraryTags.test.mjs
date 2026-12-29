@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  addTags, applyTagDelta, currentLibraryMatch, distinctTags, draftTags, matchesTags, normalizeTag, queryTags,
+  addTags, applyTagDelta, batchTagOperation, confirmedTagMatches, currentLibraryMatch, distinctTags, draftTags, matchesTags, normalizeTag, queryTags,
   tagChanges, tagDelta, tagIndex, tagIntent
 } from '../src/utils/libraryTags.js'
-import { graphFileLabels, librarySnapshot, requireSameFiles } from '../src/utils/librarySnapshot.js'
+import { generationScope, graphFileLabels, librarySnapshot, requireSameFiles } from '../src/utils/librarySnapshot.js'
 
 test('tag validation follows multipart and full replacement limits', () => {
   assert.deepEqual(addTags(['AI'], [' #ＡＩ ', 'ai', '测试 A', '<x>', '🌏'.repeat(24)]),
@@ -111,6 +111,45 @@ test('historical tag matches cannot select replacement contents or newer labels'
   for (const change of [{id:'b'}, {revision:3}, {tagVersion:6}, {tags:[]}]) {
     assert.equal(currentLibraryMatch(prior, { ...prior, ...change }), false)
   }
+})
+
+test('disjoint confirmed labels never broaden the file search or a generation request', () => {
+  const red = { id:'r', tags:['红卷','AI'], revision:2, tagVersion:7 }
+  const blue = { id:'b', tags:['蓝卷','AI'], revision:1, tagVersion:0 }
+  const files = [red, blue, { kind:'folder', tags:['红卷','蓝卷'] }]
+  const selected = confirmedTagMatches(files, ['红卷','ai'])
+  assert.deepEqual(selected, [{ ...red, hit:{ locator:'标签', excerpt:'#红卷 #AI' } }])
+  assert.deepEqual(confirmedTagMatches(files,['蓝卷']).map(f => f.id), ['b'])
+  const empty = confirmedTagMatches(files,['红卷','蓝卷'])
+  assert.deepEqual(empty, [])
+  assert.throws(() => generationScope(empty), /刷新/)
+  const scope = generationScope(files, ['b','r'])
+  red.tagVersion++
+  assert.deepEqual(scope, { ids:['b','r'], expected:[
+    { id:'b', revision:1, tagVersion:0 }, { id:'r', revision:2, tagVersion:7 }
+  ] })
+  assert.throws(() => generationScope(files, ['b','missing']), /刷新/)
+  assert.throws(() => generationScope(files, ['r','r']), /刷新/)
+  for (const field of [{kind:'folder'}, {revision:0}, {tagVersion:null}, {tagVersion:-1}, {tagVersion:1.1}]) {
+    assert.throws(() => generationScope([{...red,...field}]), /刷新/)
+  }
+})
+
+test('rechecking keeps a batch delta scoped to its original observations until a fresh operation', () => {
+  const original = [{id:'a',tags:['甲']}, {id:'b',tags:['乙']}]
+  const remove = batchTagOperation(original,'remove')
+  const add = batchTagOperation(original,'add')
+  const latest = [{id:'a',tags:['甲','新增']}, {id:'b',tags:['甲','别人的改动']}]
+  assert.deepEqual(remove(latest[0], ['甲']), ['新增'])
+  assert.deepEqual(remove(latest[1], ['甲']), ['甲','别人的改动'])
+  assert.deepEqual(add(latest[1], ['乙']), ['甲','别人的改动'])
+  // Clearing and starting again in the same mode sees the new file-specific baseline.
+  const restarted = batchTagOperation(latest,'remove')
+  assert.deepEqual(restarted(latest[0], ['新增']), ['甲'])
+  assert.deepEqual(restarted(latest[1], ['甲']), ['别人的改动'])
+  const switched = batchTagOperation(latest,'add')
+  assert.deepEqual(switched(latest[1], ['乙']), ['甲','别人的改动','乙'])
+  assert.deepEqual(restarted({id:'b',tags:['甲','新增','后来添加']}, ['甲','新增']), ['新增','后来添加'])
 })
 
 test('graph labels start with file names or duplicate numbers and leave evidence paths intact', () => {

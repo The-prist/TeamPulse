@@ -1,13 +1,14 @@
 <script setup>
 import SourceContext from './SourceContext.vue'
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowUp, Document, Folder, Calendar, EditPen, RefreshLeft, Clock, Minus, Download, Check, Search, List, ArrowDown, ArrowRight, Edit, Aim } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import http, {tokenStorage} from '@/api/http'
 import { libraryScope } from '@/stores/libraryScope'
-import { LibraryScopeChanged, librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
-import { currentLibraryMatch, exactTagQuery, hasTag, matchesTags, queryTags, tagIntent } from '@/utils/libraryTags'
+import { generationScope, isVersionConflict, LibraryScopeChanged, librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
+import { confirmedTagMatches, currentLibraryMatch, exactTagQuery, queryTags, tagIntent } from '@/utils/libraryTags'
+import { libraryClient, libraryClientKey, librarySession } from '@/utils/librarySession'
 import {command} from './assistantActions'
 
 const auth = useAuthStore(), router = useRouter(), route = useRoute()
@@ -200,9 +201,12 @@ const focusEditor = ()=>nextTick(()=>{
   target?.focus({preventScroll:true})
 })
 let controller
-const session = auth.token
-const valid = ()=>session===tokenStorage.getToken()
-const config = ()=>({silent:true,signal:controller.signal,timeout:140000})
+const guardSession = librarySession(auth,tokenStorage)
+provide(libraryClientKey,libraryClient(http,guardSession))
+function valid(){
+  try{guardSession();return true}catch{return false}
+}
+const config = ()=>({silent:true,signal:controller.signal,timeout:140000,guardSession})
 function scroll(){nextTick(()=>{if(feed.value) feed.value.scrollTop=feed.value.scrollHeight})}
 function push(message){
   // 引用记录生成时的路径，确保不同目录的同名文件在导出和归档后仍可区分。
@@ -228,9 +232,7 @@ watch([()=>plan.value?.keyword,()=>plan.value?.related],()=>{
 watch([plan,pending],()=>{if(!busy.value)focusEditor()})
 const modelLabel=computed(()=>mode.value==='docs'&&!useModel.value?'原文检索':model.value||'未配置模型')
 function taggedDocs(tags){
-  return docs.value.filter(f=>matchesTags(f,tags)).map(f=>({
-    ...f,hit:{locator:'标签',excerpt:f.tags.filter(t=>hasTag(tags,t)).map(t=>'#'+t).join(' ')}
-  }))
+  return confirmedTagMatches(docs.value,tags)
 }
 const noTagMatches='当前范围没有同时包含这些标签的文件，请核对标签名和资料范围。'
 async function findDocs(term,related=false){
@@ -288,7 +290,7 @@ async function previewMatches(){
   await run('正在核对命中范围',async()=>{
     const matches=await planMatches(p)
     mustPreview.value=!matches.length||matches.length>60
-    preview.value=matches.map(f=>({id:f.id,revision:f.revision,path:pathById.value.get(f.id),
+    preview.value=matches.map(f=>({id:f.id,revision:f.revision,tagVersion:f.tagVersion,path:pathById.value.get(f.id),
       locator:f.hit?.locator==='标签'?'标签 '+f.hit.excerpt:f.hit?.locator}))
   })
 }
@@ -300,25 +302,25 @@ async function executePlan(){
   const total=p.activity?3:2
   await run('1 / '+total+'  检索资料',async()=>{
     const found=await planMatches(p)
-    if(confirmed&&(confirmed.length!==found.length||found.some(f=>!confirmed.some(s=>s.id===f.id&&s.revision===f.revision&&s.path===pathById.value.get(f.id))))){
+    if(confirmed&&(confirmed.length!==found.length||found.some(f=>!confirmed.some(s=>s.id===f.id&&
+        s.revision===f.revision&&s.tagVersion===f.tagVersion&&s.path===pathById.value.get(f.id))))){
       preview.value=null
       mustPreview.value=true
       throw Error('命中文件或版本已变化，请重新预览后执行。')
     }
     if(!found.length&&tagPlan.value)throw Error(noTagMatches)
     if(!found.length||found.length>60)throw Error('找到 '+found.length+' 份资料，请调整关键词或选择 1 至 60 份文件。')
-    plan.value=null
-    input.value=''
-    push({me:true,text:p.title.trim()||p.question})
-    push({text:'检索到 '+found.length+' 份资料，正在'+({ask:'核对答案',summary:'整理摘要',report:'编写报告'})[p.mode]+'。'})
-    const ids=found.map(f=>f.id),base='/library/'+key.value
+    const {ids,expected}=generationScope(found),base='/library/'+key.value
     busy.value='2 / '+total+'  分析 '+ids.length+' 份文件'
-    const r=await http.post(base+'/generate',{ids,mode:p.mode,query:p.title,graph:true,hybrid:true,useModel:useModel.value},config())
+    const r=await http.post(base+'/generate',{ids,expected,mode:p.mode,query:p.title,graph:true,hybrid:true,useModel:useModel.value},config())
     if(p.activity){
       busy.value='3 / 3  核对关联日程与日志'
       const lines=await http.post(base+'/activity',ids,config())
       r.text+='\n\n## 本人关联的日程与日志\n'+(lines.join('\n')||'未找到本人在此空间关联的日程或日志。')
     }
+    plan.value=null
+    input.value=''
+    push({me:true,text:p.title.trim()||p.question})
     push({...r,...resultTarget(),location:space.value.name+' · '+ids.length+' 份资料',
       report:p.mode==='report',download:true,savable:p.mode!=='ask'})
   })
@@ -337,14 +339,19 @@ async function run(label,fn){
     if(!controller.signal.aborted){
       const text=e.response?.data?.message||e.message||'操作未完成，请稍后再试。'
       if(plan.value){
-        if(e instanceof LibraryScopeChanged){
+        if(isVersionConflict(e)){
           stalePlan.value=true
           mustPreview.value=true
           preview.value=null
         }
         planError.value=text
       }
-      else push({text,error:true,stale:e instanceof LibraryScopeChanged,space:key.value})
+      else {
+        const stale=mode.value==='docs'&&isVersionConflict(e)
+        const previous=messages.value.at(-1)
+        if(stale&&!input.value&&previous?.me)input.value=previous.text
+        push({text,error:true,stale,space:key.value})
+      }
     }
   }finally{
     busy.value=''
@@ -616,7 +623,7 @@ function send(){
     if(!chosen.length||chosen.length>60)throw Error('请在「问文件」中选择含 1 至 60 份文档的范围。')
     if(op==='classify'&&(chosen.length!==1||!useModel.value))throw Error('请在「问文件」中选择一份文件并启用模型，再发送「分类建议」。')
     busy.value='正在阅读 '+chosen.length+' 份文件'
-    const req={ids:chosen.map(f=>f.id),mode:op,query:(tags.length?query:q).slice(0,300),graph:true,hybrid:true,useModel:useModel.value}
+    const req={...generationScope(chosen),mode:op,query:(tags.length?query:q).slice(0,300),graph:true,hybrid:true,useModel:useModel.value}
     const r=await http.post('/library/'+key.value+'/generate',req,config())
     push({...r,location,...resultTarget(),download:true,report:op==='report',
       savable:op==='summary'||op==='report'})

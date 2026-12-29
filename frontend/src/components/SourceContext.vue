@@ -1,6 +1,8 @@
 <script setup>
-import { ref } from 'vue'
-import http from '@/api/http'
+import { inject, ref } from 'vue'
+import client from '@/api/http'
+import { libraryClientKey, LibrarySessionChanged } from '@/utils/librarySession'
+const http=inject(libraryClientKey,client)
 const props=defineProps({space:String,source:Object,excerpt:Boolean})
 const open=ref(false), loading=ref(false), warning=ref(''), rows=ref([]), path=ref('')
 async function locate(){
@@ -26,7 +28,7 @@ async function locate(){
    return
   }
   rows.value=data.slice(Math.max(0,index-1),index+2)
- }catch{warning.value='原文暂不可用，请检查文件状态和访问权限。'}
+ }catch(e){warning.value=e instanceof LibrarySessionChanged?e.message:'原文暂不可用，请检查文件状态和访问权限。'}
  finally{loading.value=false}
 }
 </script>

@@ -5,16 +5,22 @@ import FileTags from '@/components/library/FileTags.vue'
 import TagFilter from '@/components/library/TagFilter.vue'
 import TagReview from '@/components/library/TagReview.vue'
 import GuidedUpload from '@/components/library/GuidedUpload.vue'
-import { ref, shallowRef, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount, nextTick, watch, provide } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import http from '@/api/http'
+import client, { tokenStorage } from '@/api/http'
+import { useAuthStore } from '@/stores/auth'
+import { libraryClient, libraryClientKey, librarySession, LibrarySessionChanged } from '@/utils/librarySession'
 import { publishLibraryScope } from '@/stores/libraryScope'
-import { librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
-import { exactTagQuery, hasTag, matchesTags, queryTags, tagIndex } from '@/utils/libraryTags'
+import { generationScope, isVersionConflict, LibraryScopeChanged, librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
+import { confirmedTagMatches, exactTagQuery, hasTag, matchesTags, queryTags, tagIndex } from '@/utils/libraryTags'
 import { folderResolver, uploadBody, uploadParts, validLibraryName } from '@/utils/libraryUpload'
 import EvidenceGraph from './EvidenceGraph.vue'
 
+const sessionIssue=ref('')
+const session=librarySession(useAuthStore(),tokenStorage,message=>{sessionIssue.value=message})
+const http=libraryClient(client,session)
+provide(libraryClientKey,http)
 const libraryRoot=ref(), fileTable=ref(), availableWidth=ref(window.innerWidth), showHelp=ref(false), progress=ref('')
 const narrow=computed(()=>availableWidth.value<690)
 const roomy=computed(()=>availableWidth.value>810)
@@ -85,8 +91,9 @@ const generationSettings=computed(()=>({
  activity:withActivity.value,model:useModel.value
 }))
 const generatedSettings=ref('')
+const analysisPanel=ref(), generationConflict=ref(false)
 const staleResult=computed(()=>result.value&&
- generatedSettings.value!==JSON.stringify(generationSettings.value))
+ (generationConflict.value||generatedSettings.value!==JSON.stringify(generationSettings.value)))
 const term=computed(()=>search.value.trim())
 const exact=computed(()=>exactTagQuery(term.value))
 const recentTags=computed(()=>tagIndex(files.value).map(item=>item.tag))
@@ -113,7 +120,7 @@ const flattened=computed(()=>canExpand.value && flatView.value)
 const filtered=computed(()=>flattened.value?documents.value:
  results.value.filter(f=>filtering.value||f.parent===parent.value))
 const scopeCount=computed(()=>selected.value.length||count.value)
-const unavailable=computed(()=>!listReady.value||metadataIssue.value||relatedError.value||Boolean(searchError.value))
+const unavailable=computed(()=>!listReady.value||metadataIssue.value||relatedError.value||Boolean(searchError.value||sessionIssue.value))
 const analysisDisabled=computed(()=>searching.value||unavailable.value||!scopeCount.value||scopeCount.value>60)
 const hasSubfolders=computed(()=>folders.value.some(f=>f.parent===parent.value))
 const pickedIds=computed(()=>new Set(selected.value.map(f=>f.id)))
@@ -133,11 +140,7 @@ watch([term,key,files,listReady],([q,space],_,cleanup)=>{
  if(exactTagQuery(q)){
   // Metadata-only lookup on the same authorized snapshot as the table and assistant.
   try{
-   const tags=queryTags(q)
-   for(const file of files.value)if(file.kind!=='folder'&&matchesTags(file,tags)){
-    const excerpt=file.tags.filter(t=>hasTag(tags,t)).map(t=>'#'+t).join(' ')
-    hits.value.set(file.id,{locator:'标签',excerpt})
-   }
+   for(const {id,hit} of confirmedTagMatches(files.value,queryTags(q)))hits.value.set(id,hit)
   }catch(e){searchError.value=e.message+'。请用 #标签名 检索。'}
   searching.value=false
   return
@@ -172,13 +175,15 @@ async function suggestBatch(){
  for(const [i,row] of checked.entries()){
   progress.value='正在核对分类 '+(i+1)+' / '+checked.length
   try{
-   const r=await http.post(url.value+'/generate',{ids:[row.id],mode:'classify',useModel:true},{timeout:85000,silent:true})
+   const r=await http.post(url.value+'/generate',{...generationScope([row]),mode:'classify',useModel:true},{timeout:85000,silent:true})
    const v=r.text.replace(/^分类[：: ]*/,'').replace(/[。.]$/,'').trim()
    if(!v||v.length>24||/[\n\[\]\\/]/.test(v))throw Error()
    row.suggestion=v
    row.suggestionFailed=false
    if(!row.edited)row.label=v
-  }catch{
+  }catch(e){
+   if(e instanceof LibrarySessionChanged)throw e
+   if(isVersionConflict(e))throw new LibraryScopeChanged(e.message)
    row.suggestionFailed=true
    row.suggestion=''
    failed++
@@ -223,7 +228,7 @@ async function archive(){
 const labels={ask:'跨文档问答',summary:'内容摘要',report:'专题报告',classify:'分类建议'}
 const title=computed(()=>({related:'语义检索',batch:'批量归类',preview:focus.value?.name,graph:'知识图谱',move:'移动到',share:'发布团队副本',link:'关联日程与日志',ai:labels[operation.value]})[panel.value])
 function canUseList(){
- return mounted&&listReady.value&&!queuedStart
+ return mounted&&listReady.value&&!queuedStart&&!sessionIssue.value
 }
 function run(fn){
  if(canUseList())return perform(fn)
@@ -232,7 +237,12 @@ function run(fn){
 async function perform(fn){
  if(!mounted||busy.value)return
  busy.value=true
- try{await fn()}catch(e){if(e!=='cancel'&&e!=='close'&&!e?.response&&!e?.code)ElMessage.error(e.message||'操作未完成')}
+ try{await fn()}catch(e){
+  if(fn===generate&&panel.value==='ai'&&isVersionConflict(e)){
+   generationConflict.value=true
+   analysisPanel.value?.scrollTo({top:0})
+  }else if(e!=='cancel'&&e!=='close'&&!e?.response&&!e?.code)ElMessage.error(e.message||'操作未完成')
+ }
  finally{
   busy.value=false;progress.value=''
   if(queuedStart&&mounted){
@@ -546,7 +556,9 @@ async function upload(event){
    const id=await http.post(url.value+'/upload',body,{params:{parent:parentId,replace:replacing?.id},headers:{'Content-Type':'multipart/form-data'},timeout:90000})
    if(canUseList()&&semantic.value&&!replacing){
     try{
-     const suggestion=await http.post(url.value+'/generate',{ids:[id],mode:'classify',useModel:true},{timeout:85000})
+     // The upload endpoint creates a new file at v1 with no prior tag edits.
+     const initial=generationScope([{id,revision:1,tagVersion:0}])
+     const suggestion=await http.post(url.value+'/generate',{...initial,mode:'classify',useModel:true},{timeout:85000})
      const label=suggestion.text.trim().replace(/^分类[：: ]*/,'').replace(/[。.]$/,'')
      if(!label||label.length>24||/[\n\[\]]/.test(label))throw Error('分类建议过长')
      const source=suggestion.sources[0]
@@ -556,9 +568,15 @@ async function upload(event){
        await http.post(url.value+'/organize',{changes,move:false})
       }else pendingLabels.value.set(id,{revision:source.revision,category:source.category,label})
      }
-    }catch{ElMessage.warning(file.name+' 已上传，保留本地规则分类')}
+    }catch(e){
+     if(e instanceof LibrarySessionChanged)throw e
+     ElMessage.warning(file.name+' 已上传，保留本地规则分类')
+    }
    }
-  }catch(e){failed.push((file.webkitRelativePath||file.name)+' '+(e.response?.data?.message||e.message))}
+  }catch(e){
+   if(e instanceof LibrarySessionChanged)throw e
+   failed.push((file.webkitRelativePath||file.name)+' '+(e.response?.data?.message||e.message))
+  }
  }
  await refresh()
  progress.value=''
@@ -679,6 +697,7 @@ function reportFromGraph(hits,label){
  scope.value=[...new Set(hits.map(p=>p.id))]
  toolSnapshot=librarySnapshot(files.value,scope.value)
  anchors.value=hits.map(({id,revision,seq})=>({id,revision,seq}))
+ generationConflict.value=false
  result.value=null;operation.value='report';panel.value='ai'
  reportOutline.value='';withActivity.value=false
  query.value=(label.replace(/^实体提及 · /,'')+'专题报告').slice(0,300)
@@ -687,6 +706,7 @@ async function openTool(op,batch=selectedDocs()){
  anchors.value=null
  if(op==='report'){reportOutline.value='';withActivity.value=false}
  if(!batch.length||batch.length>60)return ElMessage.warning('请选择 1 至 60 份文件')
+ generationConflict.value=false
  scope.value=batch.map(f=>f.id)
  toolSnapshot=librarySnapshot(files.value,scope.value)
  graphReady.value=panel.value==='related';result.value=null;query.value=''
@@ -703,14 +723,20 @@ async function openTool(op,batch=selectedDocs()){
  else{operation.value=op;panel.value='ai'}
 }
 async function generate(){
+ if(generationConflict.value)return
  if(operation.value==='ask'&&query.value.trim().length<2)return ElMessage.warning('请输入至少两个字的问题')
- await checkFiles(scope.value,toolSnapshot)
+ requireSameFiles(toolSnapshot,files.value,scope.value)
+ const reviewed=generationScope(files.value,scope.value)
+ const draft=result.value, previousText=draft?.text
+ await checkFiles(reviewed.ids,toolSnapshot)
  const report=operation.value==='report'
- if(!report)result.value=null
  const settings=generationSettings.value
  const heading=settings.query||settings.layout
  progress.value=report?'正在整理报告与引用…':'正在分析所选资料…'
- const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,layout:report?settings.layout:undefined,anchors:report?anchors.value:undefined,query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:settings.model},{timeout:140000})
+ const r=await http.post(url.value+'/generate',{
+  ...reviewed,mode:operation.value,layout:report?settings.layout:undefined,anchors:report?anchors.value:undefined,
+  query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:settings.model
+ },{timeout:140000,inlineConflict:true})
  if(report){
   const headers={'专题报告':'资料范围','项目验收报告':'验收材料与交付范围','课程结课报告':'课程学习范围'}
   const filesUsed=[...new Map(r.sources.map(s=>[s.id,s])).values()]
@@ -725,6 +751,7 @@ async function generate(){
    r.text+='\n\n## 关联日程与工作日志\n'+(lines.join('\n')||'所选文件未关联本人的日程或工作日志。')
   }
  }
+ if(result.value!==draft||draft?.text!==previousText)return ElMessage.warning('生成期间检测到编辑，已保留当前草稿。')
  generatedSettings.value=JSON.stringify(settings)
  result.value=r
 }
@@ -756,6 +783,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 
 <template>
 <section class="library" ref="libraryRoot" v-loading="busy" :element-loading-text="progress">
+ <el-alert v-if="sessionIssue&&!guided&&!tagReview" type="warning" :closable="false" :title="sessionIssue"/>
  <header class="library-head">
   <div class="heading">
    <h2>文件空间</h2>
@@ -774,10 +802,10 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg" @change="e=>run(()=>upload(e))">
  </header>
  <GuidedUpload v-if="guided" ref="uploadDialog" :space="key" :space-name="spaces.find(s=>s.key===key)?.name" :path="path" :files="files"
-   :model="model" :suggestions="recentTags" :reload="reloadMetadata" :current="guided.current" :unavailable="metadataIssue"
+   :model="model" :suggestions="recentTags" :reload="reloadMetadata" :current="guided.current" :unavailable="metadataIssue" :session-issue="sessionIssue"
    @close="guided=null" @review="reviewTags" @uncertain="metadataIssue=true"/>
  <TagReview v-if="tagReview" ref="reviewDialog" v-bind="tagReview" :space="key" :model="model" :path="fullPath" :suggestions="recentTags"
-   :reload="reloadMetadata" @close="tagReview=null" @uncertain="metadataIssue=true"/>
+   :reload="reloadMetadata" :session-issue="sessionIssue" @close="tagReview=null" @uncertain="metadataIssue=true"/>
  <TagFilter v-if="tagFilterOpen" :files="candidates" :selected="tagFilters" @close="tagFilterOpen=false" @apply="tagFilters=$event"/>
  <el-dialog :model-value="!!maintenance" @close="maintenance=''" :title="maintenanceLabels[maintenance]" width="min(660px,94vw)" append-to-body destroy-on-close>
   <div class="life" v-loading="busy">
@@ -998,7 +1026,11 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   </article>
  </section>
  <EvidenceGraph v-if="panel==='graph' && graphReady" :pages="pages" :files="graphFiles" :space="key" @report="reportFromGraph"/>
- <div v-if="panel==='ai'" class="scroll analysis-panel">
+ <div v-if="panel==='ai'" ref="analysisPanel" class="scroll analysis-panel">
+ <el-alert v-if="generationConflict" type="warning" :closable="false" show-icon title="文件或标签已变化，请重新核对资料范围。">
+  <span v-if="result">当前草稿已保留，请先复制需要保留的内容。</span>
+  关闭此窗口后，点「刷新列表」，重新选择资料再打开分析。
+ </el-alert>
  <nav class="analysis-options"><span class="analysis-count">{{scope.length}} 份资料</span>
  <div class="option" v-if="operation==='ask'"><el-checkbox v-model="graph">图谱辅助</el-checkbox>
  <HelpTip label="共同主题" text="根据不同资料提到的同一名称，优先展示相关的原文。只有图谱关联、没有命中问题的段落仅供参考。"/></div>
@@ -1012,12 +1044,12 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-input v-model="reportOutline" type="textarea" :rows="2" maxlength="1800" aria-label="自定义章节或前言" placeholder="自定义章节或前言（可选，直接写入报告）"/>
  </template>
  <el-input v-if="['ask','report'].includes(operation)" class="question" v-model="query" :aria-label="operation==='ask'?'输入问题':'报告主题'" :placeholder="operation==='ask'?'输入问题，例如 交付批次的测试结果如何？':'报告主题（可选）'" maxlength="300" @keyup.enter="!$event.isComposing && run(generate)"/>
- <div class="dialog-actions"><el-button type="primary" :disabled="busy||operation==='ask'&&query.trim().length<2" @click="run(generate)">{{useModel?'生成':'提取原文'}}</el-button>
+ <div class="dialog-actions"><el-button type="primary" :disabled="busy||generationConflict||operation==='ask'&&query.trim().length<2" @click="run(generate)">{{useModel?'生成':'提取原文'}}</el-button>
  <el-button v-if="result" :disabled="staleResult||busy" @click="run(exportWord)">导出 Word</el-button>
  <el-button v-if="result&&operation==='report'" :disabled="staleResult||busy" @click="run(archive)">保存到当前目录</el-button>
  <el-button v-if="result" :disabled="staleResult||busy" @click="exportText">导出 Markdown</el-button>
- <el-button v-if="result&&operation==='classify'" @click="run(applyLabel)">校正并应用分类</el-button></div>
- <el-alert v-if="staleResult" type="warning" :closable="false" :title="(operation==='report'?'报告设置':operation==='ask'?'问题或问答设置':'生成设置')+'已变更。请重新生成或还原设置后再导出，当前草稿仍保留。'"/>
+ <el-button v-if="result&&operation==='classify'" :disabled="generationConflict" @click="run(applyLabel)">校正并应用分类</el-button></div>
+ <el-alert v-if="staleResult&&!generationConflict" type="warning" :closable="false" :title="(operation==='report'?'报告设置':operation==='ask'?'问题或问答设置':'生成设置')+'已变更。请重新生成或还原设置后再导出，当前草稿仍保留。'"/>
  <template v-if="result"><small>{{result.retrieval}} {{result.engine}} · 内容可直接编辑</small>
  <div v-if="operation==='report'" class="report-status">
   <span>{{new Set(result.sources.map(s=>s.id)).size}} 份来源文件</span>

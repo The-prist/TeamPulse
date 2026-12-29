@@ -19,6 +19,23 @@ export function librarySnapshot(files, ids) {
 
 export class LibraryScopeChanged extends Error {}
 
+// Build the request only from the reviewed selection. Never drop a missing row or
+// silently fall back to the legacy, unchecked request shape.
+export function generationScope(files, ids = files.map(file => file.id)) {
+  const byId = new Map(files.map(file => [file.id, file]))
+  const invalid = new LibraryScopeChanged('资料范围或版本不完整，请刷新文件列表并重新核对。')
+  if (!ids.length || ids.length > 60 || new Set(ids).size !== ids.length) throw invalid
+  const expected = ids.map(id => {
+    const file = byId.get(id)
+    if (!file || !id || file.kind === 'folder' || !Number.isInteger(file.revision) || file.revision < 1 ||
+        !Number.isInteger(file.tagVersion) || file.tagVersion < 0) throw invalid
+    return { id, revision: file.revision, tagVersion: file.tagVersion }
+  })
+  return { ids: [...ids], expected }
+}
+
+export const isVersionConflict = error => error instanceof LibraryScopeChanged || [409, 40900].includes(error?.code)
+
 // The canvas has little room. Keep full source paths on the node, tooltip and
 // keyboard links; number duplicates using the same document order as split entities.
 export function graphFileLabels(sources) {

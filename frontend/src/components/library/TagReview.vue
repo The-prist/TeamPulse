@@ -1,19 +1,21 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import http from '@/api/http'
-import { applyTagDelta, draftTags, hasTag, tagChanges, tagDelta, tagIndex } from '@/utils/libraryTags'
+import { libraryClientKey } from '@/utils/librarySession'
+import { applyTagDelta, batchTagOperation, draftTags, hasTag, staleTagError, tagChanges, tagDelta, tagIndex } from '@/utils/libraryTags'
 import TagDialog from './TagDialog.vue'
 import TagEditor from './TagEditor.vue'
 import TagInsights from './TagInsights.vue'
 
 const props = defineProps({
   documents: Array, batch: Boolean, space: String, model: String,
-  suggestions: Array, reload: Function, path: Function
+  suggestions: Array, reload: Function, path: Function, sessionIssue: String
 })
+const http = inject(libraryClientKey)
 const emit = defineEmits(['close', 'uncertain'])
 const ctrl = new AbortController()
 const dialog = ref()
+watch(() => props.sessionIssue, issue => { if (issue) dialog.value?.top() })
 defineExpose({ confirmNavigation: () => dialog.value?.confirmNavigation() ?? true })
 const editor = ref()
 const busy = ref(false)
@@ -30,21 +32,18 @@ const draft = ref(props.batch ? [] : [...(file.value.tags || [])])
 const removing = computed(() => props.batch && mode.value === 'remove')
 const suggestions = computed(() => removing.value ? tagIndex(rows.value).map(x => x.tag) : props.suggestions)
 const readonly = computed(() => !file.value?.editable)
-const blocked = computed(() => busy.value || conflict.value)
+const blocked = computed(() => busy.value || conflict.value || !!props.sessionIssue)
 const display = tags => tags.length ? tags.map(t => '#' + t).join('、') : '无标签'
 
-// A batch removal applies only to files on which the user actually saw that tag.
-// A concurrent addition on another file stays intact when we rebase the draft.
-const original = new Map(rows.value.map(f => [f.id, f.tags || []]))
+const operation = shallowRef()
+watch([draft, pending, mode], () => {
+  if (!props.batch || draft.value.length || pending.value) return
+  operation.value = batchTagOperation(rows.value, mode.value)
+  reviewed.value = false
+  notice.value = ''
+}, { immediate: true, flush: 'sync' })
 function preview(tags) {
-  return rows.value.map(file => {
-    if (!props.batch) return { file, tags }
-    const initial = original.get(file.id)
-    const delta = removing.value
-      ? { add: [], remove: tags.filter(t => hasTag(initial, t)) }
-      : { add: tags.filter(t => !hasTag(initial, t)), remove: [] }
-    return { file, tags: applyTagDelta(file.tags || [], delta) }
-  })
+  return rows.value.map(file => ({ file, tags: props.batch ? operation.value(file, tags) : tags }))
 }
 const pendingDraft = computed(() => draftTags(draft.value, pending.value))
 const unmatched = computed(() => pendingDraft.value.tags.filter(t => !hasTag(suggestions.value, t)))
@@ -52,12 +51,6 @@ const changes = computed(() => preview(pendingDraft.value.tags))
 const invalid = computed(() => changes.value.filter(row => row.tags.length > 12))
 const count = computed(() => changes.value.filter(row => JSON.stringify(row.tags) !== JSON.stringify(row.file.tags || [])).length)
 const dirty = computed(() => !!(pending.value.trim() || count.value || conflict.value || (props.batch && draft.value.length && !reviewed.value)))
-function changeMode(next) {
-  if (next === mode.value) return
-  mode.value = next
-  reviewed.value = false
-  notice.value = ''
-}
 function stale() {
   conflict.value = true
   notice.value = '文件、标签或权限已变化。已保留草稿，请核对最新标签。'
@@ -124,7 +117,7 @@ async function save() {
     dialog.value.finish()
   } catch (e) {
     if (ctrl.signal.aborted) return
-    if (!saved && [409, 40900, 403, 40300, 404, 40400].includes(e.code)) return stale()
+    if (!saved && staleTagError(e)) return stale()
     if (!saved && (e.code === 400 || e.code === 40000)) {
       notice.value = '标签未保存。' + e.message
       dialog.value.top()
@@ -142,7 +135,7 @@ onBeforeUnmount(() => ctrl.abort())
 <template>
   <TagDialog ref="dialog" :title="batch ? '批量标签' : '标签与摘要'" dialog-class="tag-review"
     :dirty="dirty && !readonly" :busy="busy" @close="emit('close')">
-    <div v-if="notice" class="tag-alert" role="alert">{{ notice }}</div>
+    <div v-if="sessionIssue || notice" class="tag-alert" role="alert">{{ sessionIssue || notice }}</div>
     <div v-if="batch" class="tag-meta">
       <strong>已选 {{ documents.length }} 份，可编辑 {{ rows.length }} 份</strong>
       <p v-if="skipped" class="tag-warning">将跳过 {{ skipped }} 份只读文件。</p>
@@ -156,7 +149,7 @@ onBeforeUnmount(() => ctrl.abort())
     <template v-if="!readonly">
       <div v-if="batch" class="tag-line modes">
         <button v-for="item in ['add', 'remove']" :key="item" :aria-pressed="mode === item"
-          :disabled="blocked || (!!(draft.length || pending) && mode !== item)" @click="changeMode(item)">
+          :disabled="blocked || (!!(draft.length || pending) && mode !== item)" @click="mode = item">
           {{ item === 'add' ? '添加' : '移除' }}
         </button>
         <small v-if="draft.length || pending">清空后可切换操作</small>
@@ -182,8 +175,8 @@ onBeforeUnmount(() => ctrl.abort())
       :draft="draft" :disabled="blocked" @busy="extracting = $event" @stale="stale" @adopt="editor?.add([$event])"/>
     <template #actions="{ close }">
       <el-button :disabled="busy" @click="close">{{ readonly || (reviewed && !dirty) ? '完成' : '取消' }}</el-button>
-      <el-button v-if="conflict && !readonly" type="primary" :loading="busy" @click="recheck">核对最新标签</el-button>
-      <el-button v-else-if="!readonly" type="primary" :loading="busy" :disabled="extracting || !!invalid.length || !!pendingDraft.error || (!count && !pending.trim())"
+      <el-button v-if="conflict && !readonly && !sessionIssue" type="primary" :loading="busy" @click="recheck">核对最新标签</el-button>
+      <el-button v-else-if="!readonly" type="primary" :loading="busy" :disabled="!!sessionIssue || extracting || !!invalid.length || !!pendingDraft.error || (!count && !pending.trim())"
         @click="save">保存标签</el-button>
     </template>
   </TagDialog>
