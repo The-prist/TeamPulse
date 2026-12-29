@@ -21,16 +21,16 @@
         <div class="date">{{ todayText }}</div>
       </div>
       <div class="hero-actions">
-        <el-button type="primary" @click="go('/overview/company')">
+        <el-button type="primary" v-if="allowed('/overview/company')" @click="go('/overview/company')">
           <el-icon><TrendCharts /></el-icon>公司概览
         </el-button>
-        <el-button @click="go('/attendance/dashboard')">
+        <el-button v-if="allowed('/attendance/dashboard')" @click="go('/attendance/dashboard')">
           <el-icon><Clock /></el-icon>考勤看板
         </el-button>
-        <el-button @click="go('/teams')">
+        <el-button v-if="allowed('/teams')" @click="go('/teams')">
           <el-icon><User /></el-icon>团队管理
         </el-button>
-        <el-button @click="go('/kanban')">
+        <el-button v-if="allowed('/kanban')" @click="go('/kanban')">
           <el-icon><Grid /></el-icon>看板总览
         </el-button>
       </div>
@@ -223,6 +223,11 @@ const alerts = ref([])
 
 const loading = ref({ schedules: false, worklogs: false })
 
+function allowed(to) {
+  const need = router.resolve(to).meta.perms
+  return !need || auth.hasAnyPerm(need)
+}
+
 function go(to) {
   if (to) router.push(to)
 }
@@ -299,17 +304,17 @@ const kpis = computed(() => [
     foot: '打卡机状态',
     to: '/attendance/devices',
   },
-])
+].filter(item => allowed(item.to)))
 
 /** 快捷入口：右侧栏竖排两列 */
-const quickLinks = [
+const quickLinks = computed(() => [
   { title: '公司概览', desc: '关键指标与趋势', icon: markRaw(TrendCharts), to: '/overview/company' },
   { title: '考勤看板', desc: '实时打卡与异常', icon: markRaw(Clock), to: '/attendance/dashboard' },
   { title: '团队管理', desc: '团队与成员', icon: markRaw(User), to: '/teams' },
   { title: '看板总览', desc: '项目与流程', icon: markRaw(Grid), to: '/kanban' },
   { title: '日志管理', desc: '日志与进度', icon: markRaw(Document), to: '/worklogs' },
   { title: '评论管理', desc: '评论与敏感词', icon: markRaw(ChatDotRound), to: '/comments' },
-]
+].filter(item => allowed(item.to)))
 
 // ---------- 告警 ----------
 function computeAlerts() {
@@ -367,7 +372,7 @@ async function load() {
 
   loading.value.schedules = true
   try {
-    const page = await scheduleApi.page({ page: 1, size: 50 })
+    const page = allowed('/schedule') ? await scheduleApi.page({ page: 1, size: 50 }) : null
     allSchedules.value = page?.records || []
     scheduleCount.value = Number(page?.total || 0)
     connected = true
@@ -378,7 +383,7 @@ async function load() {
   }
 
   try {
-    const kb = await kanbanApi.my()
+    const kb = allowed('/kanban') ? await kanbanApi.my() : []
     kanbanCount.value = Array.isArray(kb) ? kb.length : 0
     connected = true
   } catch {
@@ -398,7 +403,7 @@ async function load() {
   }
 
   try {
-    const page = await userApi.page({ page: 1, size: 200 })
+    const page = allowed('/users') ? await userApi.page({ page: 1, size: 200 }) : null
     const arr = page?.records || []
     allUsers.value = arr
     usersTotal.value = Number(page?.total || arr.length)

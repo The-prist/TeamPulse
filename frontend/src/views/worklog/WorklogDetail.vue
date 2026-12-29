@@ -36,6 +36,8 @@
 </template>
 
 <script setup>
+import { useAuthStore } from '@/stores/auth'
+const auth = useAuthStore()
 // 组合式 API 脚本区域
 import { onMounted, ref } from 'vue'
 import { filterSensitiveWords } from '@/utils/sensitive'
@@ -59,6 +61,7 @@ function goBack() {
 // - 从 /user/list（分页）批量获取后在前端筛选需要的用户
 // - 若后端提供单查接口，可在兜底分支中开启
 async function loadUserInfo(userIds) {
+  if (!auth.hasPerm('user:view')) return
   if (!userIds || userIds.length === 0) return
   const needFetchIds = userIds.filter(id => !userMap.value.has(id))
   if (needFetchIds.length === 0) return

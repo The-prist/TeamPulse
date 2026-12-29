@@ -59,6 +59,17 @@
         title="当前账号未绑定工号，无法产生打卡记录。请联系管理员在「用户管理」中补充工号。"
       />
 
+      <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
+      <el-alert
+        v-if="loadError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="load-error"
+        title="数据加载失败：网络或后端异常，当前显示的可能不是最新数据"
+      >
+        <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
+      </el-alert>
       <el-table v-loading="loading" :data="rows" size="small" empty-text="暂无考勤记录">
         <el-table-column prop="workDate" label="日期" width="120">
           <template #default="{ row }">{{ formatDate(row.workDate) }}</template>
@@ -92,24 +103,14 @@
     </el-card>
 
     <!-- 补卡申请：员工不能直接改考勤，只能发起申请，由主管/HR 审批 -->
-    <el-card shadow="never" class="list-card makeup-card">
+    <el-card shadow="never" v-if="auth.hasPerm('makeup:submit')" class="list-card makeup-card">
       <template #header>
         <div class="card-head">
           <span>我的补卡申请</span>
-          <el-button type="primary" size="small" @click="openMakeup">申请补卡</el-button>
+          <el-button type="primary" size="small" :disabled="!hasEmployeeNo" @click="openMakeup">申请补卡</el-button>
         </div>
       </template>
-      <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
-      <el-alert
-        v-if="loadError"
-        type="error"
-        :closable="false"
-        show-icon
-        class="load-error"
-        title="数据加载失败：网络或后端异常，当前显示的可能不是最新数据"
-      >
-        <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
-      </el-alert>
+
       <el-table :data="myRequests" size="small" v-loading="makeupLoading" empty-text="还没有提交过补卡申请">
         <el-table-column label="补卡时间" width="160">
           <template #default="{ row }">{{ formatDateTime(row.punchTime) }}</template>
@@ -256,6 +257,7 @@ async function submitMakeup() {
 }
 
 async function loadMyRequests() {
+  if (!auth.hasPerm('makeup:submit')) return
   makeupLoading.value = true
   try {
     const data = await makeupApi.mine({ page: 1, size: 20 })

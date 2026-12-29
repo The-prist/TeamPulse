@@ -37,7 +37,7 @@ public final class UserDtos {
         private String employeeNo;
 
         @Pattern(regexp = "^(sysadmin|hr|manager|leader|employee|auditor)$", message = "角色取值非法")
-        private String role = "member";
+        private String role = "employee";
 
         @Pattern(regexp = "^(active|inactive)$", message = "状态只能是 active/inactive")
         private String status = "active";

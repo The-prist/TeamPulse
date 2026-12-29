@@ -366,6 +366,7 @@ async function removeComment(row) {
 }
 
 async function loadUsers() {
+  if (!auth.hasPerm('user:view')) return
   try {
     const data = await userApi.page({ page: 1, size: 200 })
     users.value = data?.records || []

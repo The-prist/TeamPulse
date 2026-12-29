@@ -24,7 +24,7 @@
             <el-icon><Calendar /></el-icon>
             <span>我的日程</span>
           </el-menu-item>
-          <el-menu-item index="/u/kanban">
+          <el-menu-item v-if="auth.hasPerm('kanban:view')" index="/u/kanban">
             <el-icon><Grid /></el-icon>
             <span>我的看板</span>
           </el-menu-item>

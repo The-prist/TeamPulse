@@ -25,7 +25,7 @@
           <span v-for="s in legend" :key="s.value" class="legend-item">
             <i class="legend-dot" :style="{ background: s.color }"></i>{{ s.label }}
           </span>
-          <span class="legend-tip">双击/点「＋」可补卡</span>
+          <span v-if="auth.hasPerm('attendance:manage')" class="legend-tip">双击/点「＋」可补卡</span>
         </div>
       </div>
     </template>
@@ -62,7 +62,7 @@
             <span v-if="cell.counts.absent" class="badge danger">{{ cell.counts.absent }}</span>
           </div>
           <el-button
-            v-if="cell.inMonth"
+            v-if="cell.inMonth && auth.hasPerm('attendance:manage')"
             class="cell-add"
             link
             type="primary"
@@ -134,7 +134,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="drawer-actions">
+      <div v-if="auth.hasPerm('attendance:manage')" class="drawer-actions">
         <el-button size="small" @click="openManual(dayDrawer.date)">给这一天补卡</el-button>
       </div>
     </el-drawer>
@@ -142,6 +142,8 @@
 </template>
 
 <script setup>
+import { useAuthStore } from '@/stores/auth'
+const auth = useAuthStore()
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ArrowLeft, ArrowRight, Plus } from '@element-plus/icons-vue'
 import { attendanceApi } from '@/api'
@@ -332,7 +334,7 @@ function openDay(cell) {
 
 /** 交给父组件打开「手工补卡」并预填日期 */
 function openManual(dateKey) {
-  emit('manual', dateKey)
+  if (auth.hasPerm('attendance:manage')) emit('manual', dateKey)
 }
 
 onMounted(load)

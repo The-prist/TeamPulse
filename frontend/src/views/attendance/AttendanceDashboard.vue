@@ -114,7 +114,7 @@
           <div ref="trendRef" class="chart"></div>
         </el-card>
 
-        <el-card shadow="never" class="panel rule-panel">
+        <el-card shadow="never" v-if="auth.hasPerm('attendance:rule')" class="panel rule-panel">
           <template #header>
             <div class="panel-header">
               <div class="panel-title">当前考勤规则</div>
@@ -135,6 +135,8 @@
 </template>
 
 <script setup>
+import { useAuthStore } from '@/stores/auth'
+const auth = useAuthStore()
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import { ElMessage } from 'element-plus'
@@ -202,6 +204,7 @@ async function loadRecent() {
 }
 
 async function loadRule() {
+  if (!auth.hasPerm('attendance:rule')) return
   try {
     rule.value = (await attendanceApi.getRule()) || {}
   } catch {

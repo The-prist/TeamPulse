@@ -121,7 +121,7 @@ public class AuthService {
         create.setNickname(request.getNickname());
         create.setPhone(request.getPhone());
         // 自助注册只能是普通成员，防止越权注册管理员
-        create.setRole("member");
+        create.setRole("employee");
         create.setStatus("active");
         User user = userService.create(create);
         return user.getUserId();

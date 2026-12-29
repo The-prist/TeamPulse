@@ -328,6 +328,7 @@ function formatDateTime(value) {
 }
 
 async function loadUsers() {
+  if (!auth.hasPerm('user:view')) return
   try {
     const userPage = await userApi.page({ page: 1, size: 200 })
     users.value = userPage?.records || []

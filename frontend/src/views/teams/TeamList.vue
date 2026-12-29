@@ -193,6 +193,7 @@ function formatDateTime(dateTime) {
 
 // 获取用户信息
 async function loadUserInfo(userIds) {
+  if (!auth.hasPerm('user:view')) return
   if (!userIds || userIds.length === 0) return
   
   try {

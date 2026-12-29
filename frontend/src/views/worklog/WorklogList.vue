@@ -287,6 +287,7 @@ function formatDateTime(dateTime) {
 
 /** 表格里的作者名回退用：把本页出现的 creatorId 补进映射 */
 async function ensureUserMap() {
+  if (!auth.hasPerm('user:view')) return
   const ids = [...new Set(list.value.map((x) => x.creatorId).filter(Boolean))]
   if (!ids.length) return
   try {
@@ -300,6 +301,7 @@ async function ensureUserMap() {
 }
 
 async function loadUsers() {
+  if (!auth.hasPerm('user:view')) return
   if (auth.dataScope !== 'ALL') return
   try {
     const page = await userApi.page({ page: 1, size: 200 })

@@ -62,8 +62,8 @@ const routes = [
       { path: 'teams/:id', name: 'uTeamDetail', component: () => import('@/views/user/UTeamDetail.vue'), meta: { title: '团队详情', parent: '/u/teams' } },
       { path: 'schedules', name: 'uSchedules', component: () => import('@/views/user/USchedules.vue'), meta: { title: '我的日程', hasList: true } },
       { path: 'schedules/:id', name: 'uScheduleDetail', component: () => import('@/views/user/UScheduleDetail.vue'), meta: { title: '日程详情', parent: '/u/schedules' } },
-      { path: 'kanban', name: 'uKanban', component: () => import('@/views/user/UKanban.vue'), meta: { title: '我的看板' } },
-      { path: 'kanban/:id', name: 'uKanbanDetail', component: () => import('@/views/user/UKanbanDetail.vue'), meta: { title: '看板详情', parent: '/u/kanban' } },
+      { path: 'kanban', name: 'uKanban', component: () => import('@/views/user/UKanban.vue'), meta: { perms: ['kanban:view'], title: '我的看板' } },
+      { path: 'kanban/:id', name: 'uKanbanDetail', component: () => import('@/views/user/UKanbanDetail.vue'), meta: { perms: ['kanban:view'], title: '看板详情', parent: '/u/kanban' } },
       { path: 'library', name: 'uLibrary', component: () => import('@/views/user/ULibrary.vue'), meta: { title: '文件空间' } },
       { path: 'worklogs', name: 'uWorklogs', component: () => import('@/views/user/UWorklogs.vue'), meta: { title: '我的日志', hasList: true } },
       { path: 'worklogs/:id', name: 'uWorklogDetail', component: () => import('@/views/user/UWorklogDetail.vue'), meta: { title: '日志详情', parent: '/u/worklogs' } },
@@ -141,6 +141,10 @@ router.beforeEach(async (to) => {
     'attendance:approve', 'device:manage',
   ]
   const canAdmin = perms.some((p) => ADMIN_PANEL_PERMS.includes(p))
+
+  if (isUserDomain(to.path) && to.meta.perms && !to.meta.perms.some(p => perms.includes(p))) {
+    return { path: '/u/home', query: { denied: to.path } }
+  }
 
   if (canAdmin) {
     // 管理员首次登录必须先选择进入哪套面板

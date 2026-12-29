@@ -62,7 +62,7 @@
             <el-icon><ArrowRight /></el-icon>
           </div>
         </div>
-        <div class="app-tile kanban-tile" @click="$router.push('/u/kanban')">
+        <div v-if="auth.hasPerm('kanban:view')" class="app-tile kanban-tile" @click="$router.push('/u/kanban')">
           <div class="tile-icon">
             <el-icon><Grid /></el-icon>
           </div>
