@@ -163,6 +163,19 @@ async function verifyControls(page) {
   await page.setViewportSize({ width: 1365, height: 768 })
   const btn = name => page.getByRole('button', { name, exact: true })
   await page.evaluate(() => window.__tpLoginSky.backToNow())
+  // Pointer input must leave the open preview reachable by keyboard even on
+  // engines that do not focus a clicked button automatically.
+  const escapePreview = async () => {
+    await page.keyboard.press('Escape')
+    const toggle = btn('展开天空预览')
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+    assert.ok(await toggle.evaluate(el => document.activeElement === el))
+  }
+  await btn('展开天空预览').click()
+  await escapePreview()
+  await btn('展开天空预览').click()
+  await btn('触发动效').click()
+  await escapePreview()
   await btn('展开天空预览').press('Enter')
   const weatherMenu = page.getByLabel('模拟天气')
   const intensityMenu = page.getByLabel('模拟降水强度')
@@ -193,8 +206,7 @@ async function verifyControls(page) {
   assert.equal(await weatherMenu.inputValue(), 'auto')
   assert(await intensityMenu.isDisabled())
   assert.equal(await page.evaluate(() => window.__tpLoginSky.overlayPixels()), 0)
-  await page.keyboard.press('Escape')
-  assert.equal(await btn('展开天空预览').getAttribute('aria-expanded'), 'false')
+  await escapePreview()
 
   // Same tab, same viewport. A dark form must not change the time of day.
   await page.setViewportSize({ width: 1365, height: 768 })

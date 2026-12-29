@@ -1350,6 +1350,13 @@ function onVisibility() {
 const isPreview = computed(() => previewHour.value !== null || skyStore.override !== 'auto'
   || (intensityApplies.value && skyStore.intensityOverride !== 'auto'))
 
+// 有些浏览器点击按钮时仍把焦点留在 body。先聚焦当前按钮，
+// 以便面板收到 Esc，且“恢复实时”禁用前能将焦点交还给开关。
+function focusPreviewButton(event) {
+  const button = event.target.closest?.('button')
+  if (button && document.activeElement !== button) button.focus({ preventScroll: true })
+}
+
 function closePreview() {
   collapsed.value = true
   toggleRef.value?.focus({ preventScroll: true })
@@ -1524,7 +1531,8 @@ onBeforeUnmount(() => {
   <!-- 与天空同尺寸，位于云层之后、登录面板下方。 -->
   <canvas ref="overlayRef" class="sky-accum" aria-hidden="true"></canvas>
 
-  <section ref="previewRef" class="debug-card" :class="{ collapsed }" aria-label="天空预览设置" @keydown.esc="closePreview">
+  <section ref="previewRef" class="debug-card" :class="{ collapsed }" aria-label="天空预览设置"
+    @click.capture="focusPreviewButton" @keydown.esc="closePreview">
     <button ref="toggleRef" type="button" class="dc-collapse" :aria-expanded="!collapsed"
       :aria-label="collapsed ? '展开天空预览' : '收起天空预览'" @click="collapsed = !collapsed">
       <el-icon aria-hidden="true"><PartlyCloudy /></el-icon>
