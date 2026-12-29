@@ -22,6 +22,11 @@ final class SemanticSearch {
         if(q.length()<2||q.length()>120)throw invalid("请输入 2 至 120 字的检索内容");
         var rows=library.rows(key,input.ids());
         if(rows.size()>512)throw invalid("语义检索最多处理 512 个片段，请缩小目录范围或勾选文件");
+        var scores=score(q,rows);
+        if(!library.rows(key,input.ids()).equals(rows))throw invalid("资料已变化，请重新检索");
+        return matches(rows,scores);
+    }
+    double[] score(String q,List<Library.Row> rows){
         double[] scores;
         try{
             var body=json.writeValueAsBytes(Map.of("q",q,"passages",rows.stream().map(Library.Row::body).toList()));
@@ -36,7 +41,9 @@ final class SemanticSearch {
             if(e instanceof InterruptedException)Thread.currentThread().interrupt();
             throw invalid("本机向量服务暂不可用，请稍后重试或使用普通搜索");
         }
-        if(!library.rows(key,input.ids()).equals(rows))throw invalid("资料已变化，请重新检索");
+        return scores;
+    }
+    private List<Match> matches(List<Library.Row> rows,double[] scores){
         Map<String,Match> best=new LinkedHashMap<>();
         for(int i=0;i<scores.length;i++){
             if(!Double.isFinite(scores[i])||scores[i]<0.40)continue;

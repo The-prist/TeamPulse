@@ -1,4 +1,5 @@
 <script setup>
+import SourceContext from '@/components/SourceContext.vue'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -305,7 +306,7 @@ async function generate(){
  result.value=null
  const report=operation.value==='report'
  const heading=query.value.trim()||layout.value
- const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,query:report?heading:query.value,graph:graph.value,useModel:useModel.value},{timeout:85000})
+ const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:useModel.value},{timeout:140000})
  if(report){
   const headers={'专题报告':'资料范围','项目验收报告':'验收材料与交付范围','课程结课报告':'课程学习范围'}
   const filesUsed=files.value.filter(f=>scope.value.includes(f.id))
@@ -483,9 +484,11 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-button v-if="result&&operation==='report'" @click="run(archive)">保存到当前目录</el-button>
  <el-button v-if="result" @click="exportText">导出 Markdown</el-button>
  <el-button v-if="result&&operation==='classify'" @click="run(applyLabel)">校正并应用分类</el-button></p>
- <template v-if="result"><small>{{result.engine}} · 内容可直接编辑</small>
+ <template v-if="result"><small>{{result.retrieval}} {{result.engine}} · 内容可直接编辑</small>
  <el-input type="textarea" :rows="9" v-model="result.text"/>
- <details v-for="(p,i) in result.sources" :key="i"><summary>[{{i+1}}] {{p.name}} · {{p.locator}} · v{{p.revision}}</summary><p>{{p.body}}</p></details></template>
+ <details v-for="(p,i) in result.sources" :key="i"><summary>[{{i+1}}] {{p.name}} · {{p.locator}} · v{{p.revision}}</summary>
+ <small>{{result.reasons?.[i]}}</small><p>{{p.body}}</p>
+ <SourceContext :space="key" :source="p"/></details></template>
  </div>
  </div></el-dialog>
 </section>

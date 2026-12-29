@@ -1,4 +1,5 @@
 <script setup>
+import SourceContext from './SourceContext.vue'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowUp, Document, Folder, Calendar, EditPen, RefreshLeft, Clock, Minus, Download, Check } from '@element-plus/icons-vue'
@@ -35,7 +36,7 @@ const tips = computed(()=>mode.value==='docs' ? [
 let controller
 const session = auth.token
 const valid = ()=>session===tokenStorage.getToken()
-const config = ()=>({silent:true,signal:controller.signal,timeout:85000})
+const config = ()=>({silent:true,signal:controller.signal,timeout:140000})
 function scroll(){nextTick(()=>{if(feed.value) feed.value.scrollTop=feed.value.scrollHeight})}
 function push(message){
   messages.value.push(message)
@@ -43,9 +44,16 @@ function push(message){
   scroll()
 }
 const plan=ref(null)
-async function findDocs(term){
+async function findDocs(term,related=false){
   const q=term.trim().toLowerCase()
   if(!q)return docs.value
+  if(related){
+    const ids=docs.value.map(f=>f.id)
+    if(!ids.length||ids.length>60)throw Error('请选择 1 至 60 份文件进行语义检索。')
+    const hits=await http.post('/library/'+key.value+'/semantic',{q,ids},config())
+    const byId=new Map(docs.value.map(f=>[f.id,f]))
+    return hits.map(hit=>({...byId.get(hit.id),hit}))
+  }
   const hits=await http.get('/library/'+key.value+'/search',{...config(),params:{q}})
   const map=new Map(hits.map(h=>[h.id,h]))
   return docs.value.filter(f=>map.has(f.id)||(f.name+' '+f.category).toLowerCase().includes(q))
@@ -59,7 +67,7 @@ async function preparePlan(){
       title:question,keyword:question.match(/「([^」]+)」/)?.[1]||'',mode:question.includes('报告')?'report':question.includes('总结')?'summary':'ask',
       activity:/日程|日志/.test(question),modelPlanned:false
     }
-    plan.value={...r,question}
+    plan.value={...r,question,related:false}
     scroll()
   })
 }
@@ -72,12 +80,12 @@ async function executePlan(){
   await run('正在检索资料',async()=>{
     await setFilesAfterWrite()
     if(focus.value&&!selected.value&&!target.value)throw Error('目录已改变，请重新选择。')
-    const found=await findDocs(p.keyword)
+    const found=await findDocs(p.keyword,p.related)
     if(!found.length||found.length>60)throw Error('找到 '+found.length+' 份资料，请调整关键词或选择 1 至 60 份文件。')
     push({text:'检索到 '+found.length+' 份资料，正在'+({ask:'核对答案',summary:'整理摘要',report:'编写报告'})[p.mode]+'。'})
     const ids=found.map(f=>f.id),base='/library/'+key.value
     busy.value='正在分析 '+ids.length+' 份文件'
-    const r=await http.post(base+'/generate',{ids,mode:p.mode,query:p.title,graph:true,useModel:useModel.value},config())
+    const r=await http.post(base+'/generate',{ids,mode:p.mode,query:p.title,graph:true,hybrid:true,useModel:useModel.value},config())
     if(p.activity){
       const lines=await http.post(base+'/activity',ids,config())
       r.text+='\n\n## 本人关联的日程与日志\n'+(lines.join('\n')||'未找到本人在此空间关联的日程或日志。')
@@ -171,16 +179,21 @@ async function commit(){
 async function setFilesAfterWrite(){
   files.value=await http.get('/library/'+key.value,config())
 }
+function citedText(m){
+  if(!m.sources?.length)return m.text
+  const lines=m.sources.map((s,i)=>'['+(i+1)+'] '+s.name+' v'+s.revision+' · '+s.locator+'  '+s.body)
+  return m.text+'\n\n## 引用原文\n'+lines.join('\n')
+}
 function saveResult(m){
   const name=(m.report?'专题报告':'文件摘要')+'-'+Date.now()+'.md'
   const data=new FormData()
-  data.append('file',new Blob([m.text],{type:'text/markdown'}),name)
+  data.append('file',new Blob([citedText(m)],{type:'text/markdown'}),name)
   suggest({label:'保存到文件空间',text:m.saveAt+' / '+name,path:'/library/'+m.space+'/upload',
     params:{parent:m.parent},payload:data,route:'/u/library'})
 }
 function download(m){
   const a=document.createElement('a')
-  a.href=URL.createObjectURL(new Blob([m.text],{type:'text/markdown;charset=utf-8'}))
+  a.href=URL.createObjectURL(new Blob([citedText(m)],{type:'text/markdown;charset=utf-8'}))
   a.download=m.report?'专题报告.md':'助手回复.md'
   a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),1000)
@@ -204,7 +217,7 @@ function send(){
       else push(response)
       return
     }
-    const search=q.match(/^(?:帮我)?(?:查找|搜索|找一下|找)(?:文件)?[：:\s]*(.*)$/)
+    const search=q.match(/^(?:帮我)?(?:语义搜索|语义检索|查找|搜索|找一下|找(?!回))(?:文件)?[：:\s]*(.*)$/)
     const fileIntent=/^(?:帮我|请)?(?:总结|概括|生成.*报告|分类建议|给出分类|归类|文件摘要)/.test(q)
     if(mode.value==='chat'&&fileIntent){
       mode.value='docs'
@@ -228,7 +241,7 @@ function send(){
     const location=space.value.name+' / '+(selected.value?'页面已选文件':previous?.name||'全部文件')
     if(search){
       const term=search[1].trim().toLowerCase()
-      const matches=await findDocs(term)
+      const matches=await findDocs(term,/^(?:帮我)?语义/.test(q))
       push({text:location+'\n找到 '+matches.length+' 份文件'+(matches.length>20?'，仅显示前 20 份':''),
         matches:matches.slice(0,20),space:key.value})
       return
@@ -239,7 +252,7 @@ function send(){
     if(!chosen.length||chosen.length>60)throw Error('请在「问文件」中选择含 1 至 60 份文档的范围。')
     if(op==='classify'&&(chosen.length!==1||!useModel.value))throw Error('请在「问文件」中选择一份文件并启用模型，再发送「分类建议」。')
     busy.value='正在阅读 '+chosen.length+' 份文件'
-    const req={ids:chosen.map(f=>f.id),mode:op,query:q.slice(0,300),graph:true,useModel:useModel.value}
+    const req={ids:chosen.map(f=>f.id),mode:op,query:q.slice(0,300),graph:true,hybrid:true,useModel:useModel.value}
     const r=await http.post('/library/'+key.value+'/generate',req,config())
     push({...r,location,space:key.value,saveAt:space.value.name+' / '+(folder.value?.name||'根目录'),parent:folder.value?.id||'',download:true,report:op==='report',
       savable:op==='summary'||op==='report'})
@@ -291,11 +304,13 @@ function send(){
         <div class="body">{{m.text}}</div>
         <details v-if="m.sources?.length">
           <summary>查看 {{m.sources.length}} 条原文依据</summary>
-          <p v-for="(s,j) in m.sources" :key="j"><b>[{{j+1}}] {{s.name}} · {{s.locator}}</b><br>{{s.body}}</p>
+          <p v-for="(s,j) in m.sources" :key="j"><b>[{{j+1}}] {{s.name}} · {{s.locator}} · v{{s.revision}}</b><br>
+          <small>{{m.reasons?.[j]}}</small><br>{{s.body}}<br>
+          <SourceContext :source="s" :space="m.space"/></p>
         </details>
         <button v-for="f in m.matches" :key="f.id" class="link" :disabled="!!busy||!!pending||!!plan||key!==m.space" @click="mode='docs';focus=f.id;field.focus()">{{f.name}} · {{f.hit?.locator||f.category}} · 选用</button>
         <div v-if="m.engine||m.route||m.download" class="tools">
-          <small>{{m.engine}}</small>
+          <small>{{m.retrieval}} {{m.engine}}</small>
           <button v-if="m.route" @click="router.push(m.route);close()">前往查看</button>
           <button v-if="m.savable" :disabled="!!pending||!!plan||!!busy||m.space!==key" @click="saveResult(m)">存到文件空间</button>
           <button v-if="m.download" title="下载 Markdown" aria-label="下载回复" @click="download(m)"><el-icon><Download/></el-icon></button>
@@ -306,6 +321,7 @@ function send(){
     <div v-if="plan" class="confirm">
       <b>{{plan.modelPlanned?'模型规划':'规则预览'}} · 核对后执行</b>
       <label>① 检索 <input v-model="plan.keyword" maxlength="120" placeholder="留空使用全部所选资料"></label>
+      <label><input type="checkbox" v-model="plan.related" :disabled="!plan.keyword.trim()">按含义检索关键词</label>
       <label>② 分析 <select v-model="plan.mode"><option value="ask">问答</option><option value="summary">摘要</option><option value="report">报告</option></select></label>
       <label>主题 <input v-model="plan.title" maxlength="300"></label>
       <label><input type="checkbox" v-model="plan.activity">附上本人关联日程与日志</label>

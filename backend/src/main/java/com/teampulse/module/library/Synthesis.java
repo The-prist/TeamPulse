@@ -16,14 +16,16 @@ public class Synthesis {
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
     private final Library library;
     final String endpoint, token, model;
-    Synthesis(ObjectMapper json,Library library,Environment env){
+    private final SemanticSearch semantic;
+    Synthesis(ObjectMapper json,Library library,Environment env,SemanticSearch semantic){
+        this.semantic=semantic;
         this.json=json;this.library=library;
         endpoint=env.getProperty("LIBRARY_LLM_URL","");
         token=env.getProperty("LIBRARY_LLM_KEY","");
         model=env.getProperty("LIBRARY_LLM_MODEL","qwen2.5");
     }
-    record Request(List<String> ids,String mode,String query,boolean graph,boolean useModel){}
-    record Answer(String text,List<Row> sources,String engine){}
+    record Request(List<String> ids,String mode,String query,boolean graph,boolean useModel,boolean hybrid){}
+    record Answer(String text,List<Row> sources,String engine,List<String> reasons,String retrieval){}
     static Set<String> terms(String s){
         String t=s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");
         Set<String> words=new HashSet<>();
@@ -179,7 +181,23 @@ public class Synthesis {
         };
         var docs=rows.stream().collect(Collectors.groupingBy(Row::id,LinkedHashMap::new,Collectors.toList()));
         List<Row> selected;
-        if(ask)selected=rank(rows,query,request.graph());
+        List<Evidence.Hit> hits=List.of();
+        String retrieval="";
+        if(ask){
+            if(request.hybrid()){
+                double[] vector=null;
+                retrieval="关键词与语义联合检索";
+                if(query.length()>120||rows.size()>512)retrieval="超出向量范围，已按关键词检索";
+                else try{vector=semantic.score(query,rows);}
+                catch(com.teampulse.common.exception.BizException e){retrieval="向量服务不可用，已按关键词检索";}
+                hits=Evidence.retrieve(rows,query,vector,request.graph());
+                selected=hits.stream().map(Evidence.Hit::row).toList();
+            }else{
+                selected=rank(rows,query,request.graph());
+                hits=selected.stream().map(r->new Evidence.Hit(r,"",0,false)).toList();
+                retrieval="关键词检索";
+            }
+        }
         else{
             selected=new ArrayList<>();
             for(var doc:docs.values()){
@@ -188,7 +206,7 @@ public class Synthesis {
             }
             selected.sort(Comparator.comparing(Row::category));
         }
-        if(selected.isEmpty())return new Answer("未找到相关原文，请更换关键词或文件范围。",List.of(),"无匹配");
+        if(selected.isEmpty())return new Answer("未找到相关原文，请更换关键词或文件范围。",List.of(),"无匹配",List.of(),retrieval);
         var evidence=new StringBuilder();
         String last="";
         int n=0;
@@ -202,24 +220,15 @@ public class Synthesis {
             if(answer.length()>12000)throw invalid("内容超出模型上下文，请减少文件数量");
             answer=clean(complete("资料：\n"+answer+"\n"+task));
             if("report".equals(request.mode())||"summary".equals(request.mode()))answer=supported(answer,selected);
-            if(ask){
-                var terms=terms(answer);
-                int best=0,ref=0;
-                for(int i=0;i<selected.size();i++){
-                    var overlap=terms(selected.get(i).body());
-                    overlap.retainAll(terms);
-                    if(overlap.size()>best){best=overlap.size();ref=i+1;}
-                }
-                if(best==0)answer="模型未返回可与原文核对的内容，请查阅以下证据。";
-                else answer+="\n\n最接近的原文片段 ["+ref+"]";
-            }
-            if(!library.rows(key,request.ids()).equals(rows))throw invalid("资料已发生变化，请重新生成");
         }
+        if(ask)answer=Evidence.quote(hits,query,request.useModel()?answer:"");
+        if((request.useModel()||ask)&&!library.rows(key,request.ids()).equals(rows))
+            throw invalid("资料已发生变化，请重新生成");
         if("report".equals(request.mode())){
             String heading=query.isBlank()?"专题报告":query;
             answer="# "+heading+"\n\n"+(request.useModel()?"## 综合概述（模型选摘）\n"+answer:"按类别整理的原文摘录")+outline(selected);
         }
         if(!request.useModel()&&"summary".equals(request.mode()))answer=outline(selected).strip();
-        return new Answer(answer,selected,request.useModel()?model:"原文摘录");
+        return new Answer(answer,selected,request.useModel()?model:"原文摘录",hits.stream().map(Evidence.Hit::reason).toList(),retrieval);
     }
 }
