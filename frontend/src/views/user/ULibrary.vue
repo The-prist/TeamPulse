@@ -262,7 +262,35 @@ function resetList(){
  relatedError.value=false
  replacement.value=null
 }
+// 助手保存完成时，用户可能已打开文件操作窗口。分析窗口和草稿不依赖 focus。
+function rememberFileDialog(){
+ const file=focus.value, mode=panel.value, maintenanceMode=maintenance.value
+ if(mode ? !['preview','move','share','link'].includes(mode) : maintenanceMode!=='versions')return
+ if(!listReady.value||!file||!files.value.includes(file))return
+ const snapshot=librarySnapshot(files.value,[file.id])
+ const target=mode==='move'&&destination.value
+ const targetSnapshot=target&&librarySnapshot(files.value,[target])
+ return ()=>{
+  // 请求期间已关闭或切换的窗口不再处理。
+  if(focus.value!==file||panel.value!==mode||maintenance.value!==maintenanceMode)return
+  const current=files.value.find(f=>f.id===file.id)
+  if(!current||snapshot==null||librarySnapshot(files.value,[file.id])!==snapshot){
+   if(mode)panel.value=''
+   else maintenance.value=''
+   if(mode==='preview')pages.value=[]
+   focus.value=null
+   ElMessage.warning('文件已变化，请重新打开。')
+   return
+  }
+  focus.value=current
+  if(target&&destination.value===target&&(!targetSnapshot||librarySnapshot(files.value,[target])!==targetSnapshot)){
+   destination.value=undefined
+   ElMessage.warning('目标目录已变化，请重新选择。')
+  }
+ }
+}
 async function refresh(params={}){
+ const updateDialog=rememberFileDialog()
  resetList()
  const base=url.value
  const current=()=>mounted&&base===url.value&&!queuedStart
@@ -298,8 +326,9 @@ async function refresh(params={}){
   if(!current())return
   parent.value=directoryId
   files.value=entries
-  listReady.value=true
   if(doc){focus.value=doc;panel.value='preview'}
+  else updateDialog?.()
+  listReady.value=true
  }catch{
   if(current())listIssue.value='文件列表加载失败，已暂停分析。请重新加载后核对资料。'
  }finally{
@@ -361,6 +390,7 @@ async function start(){
  }
 }
 async function changeSpace(params){
+ listReady.value=false
  navigate();result.value=null;pages.value=[];graphReady.value=false
  await refresh(params)
 }

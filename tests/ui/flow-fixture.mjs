@@ -1,4 +1,4 @@
-// The five extra end-to-end cases run in separate processes. Use disposable
+// The extra end-to-end cases run in separate processes. Use disposable
 // accounts, never save session data, and keep evidence grouped by scenario.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
