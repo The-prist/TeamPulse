@@ -289,7 +289,18 @@ async function rankFiles(){
   return {...hit,file,path:[fullPath(file),file.name].filter(Boolean).join(' / ')}
  })
 }
+const anchors=ref(null)
+function reportFromGraph(hits,label){
+ if(!hits.length||hits.length>512)return
+ scope.value=[...new Set(hits.map(p=>p.id))]
+ anchors.value=hits.map(({id,revision,seq})=>({id,revision,seq}))
+ result.value=null;operation.value='report';panel.value='ai'
+ reportOutline.value='';withActivity.value=false
+ query.value=(label.replace(/^实体提及 · /,'')+'专题报告').slice(0,300)
+}
 async function openTool(op,batch=selectedDocs()){
+ anchors.value=null
+ if(op==='report'){reportOutline.value='';withActivity.value=false}
  if(!batch.length||batch.length>60)return ElMessage.warning('请选择 1 至 60 份文件')
  scope.value=batch.map(f=>f.id)
  graphReady.value=panel.value==='related';result.value=null;query.value=''
@@ -306,15 +317,16 @@ async function generate(){
  result.value=null
  const report=operation.value==='report'
  const heading=query.value.trim()||layout.value
- const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:useModel.value},{timeout:140000})
+ const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,layout:report?layout.value:undefined,anchors:report?anchors.value:undefined,query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:useModel.value},{timeout:140000})
  if(report){
   const headers={'专题报告':'资料范围','项目验收报告':'验收材料与交付范围','课程结课报告':'课程学习范围'}
-  const filesUsed=files.value.filter(f=>scope.value.includes(f.id))
+  const filesUsed=[...new Map(r.sources.map(s=>[s.id,s])).values()]
   const groups=[...new Set(filesUsed.map(f=>f.category))]
   const summary=groups.map(c=>c+' '+filesUsed.filter(f=>f.category===c).length+' 份').join('、')
   const custom=reportOutline.value.trim()
   const intro='## '+headers[layout.value]+'\n共 '+filesUsed.length+' 份资料，涵盖 '+summary+'。'
-  r.text='# '+heading+'\n\n'+intro+(custom?'\n\n'+custom:'')+'\n\n'+r.text.replace(/^# .*\n/,'')
+  const coverage='\n本次引用 '+r.sources.length+' 个片段'+(anchors.value?'，从图谱选中的 '+anchors.value.length+' 个片段中提取。':'。')
+  r.text='# '+heading+'\n\n'+intro+coverage+(custom?'\n\n'+custom:'')+'\n\n'+r.text.replace(/^# .*\n/,'')
   if(withActivity.value){
    const lines=await http.post(url.value+'/activity',scope.value)
    r.text+='\n\n## 关联日程与工作日志\n'+(lines.join('\n')||'所选文件未关联本人的日程或工作日志。')
@@ -430,7 +442,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-table>
  <footer>DOCX、PDF、TXT、Markdown、PNG、JPEG · 本机 OCR 最多识别每份 PDF 的 5 个扫描页 · 单份最大 8 MB · 未勾选时按当前检索范围分析，每次最多 60 份。上传目录保留子目录结构，不导入空目录。</footer>
  </section>
- <el-dialog :model-value="!!panel" :title="title" :width="['graph','ai','preview','batch','related'].includes(panel)?'min(860px,95vw)':'min(500px,95vw)'" destroy-on-close @opened="graphReady=true" @close="panel=''" :close-on-click-modal="false">
+ <el-dialog :model-value="!!panel" :title="title" :width="panel==='graph'?'min(1120px,96vw)':['ai','preview','batch','related'].includes(panel)?'min(860px,95vw)':'min(500px,95vw)'" destroy-on-close @opened="graphReady=true" @close="panel=''" :close-on-click-modal="false">
  <div v-loading="busy">
  <div v-if="panel==='preview'" class="scroll"><article v-for="p in pages" :key="p.seq"><small>{{p.locator}} · v{{p.revision}}</small><p>{{p.body}}</p></article></div>
  <template v-if="panel==='move'||panel==='share'">
@@ -468,12 +480,13 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
    <el-tag v-for="entity in hit.entities" :key="entity" size="small">{{entity}}</el-tag>
   </article>
  </section>
- <EvidenceGraph v-if="panel==='graph' && graphReady" :pages="pages"/>
+ <EvidenceGraph v-if="panel==='graph' && graphReady" :pages="pages" :space="key" @report="reportFromGraph"/>
  <div v-if="panel==='ai'" class="scroll">
  <nav><span>{{scope.length}} 份资料</span><el-checkbox v-if="operation==='ask'" v-model="graph">图谱辅助</el-checkbox>
  <el-checkbox v-if="model" :disabled="operation==='classify'" v-model="useModel">使用 {{model}}</el-checkbox><small v-else>未配置模型，仅摘录原文</small></nav>
  <small v-if="useModel">生成时会将相关原文发送给已配置的模型服务，请核对资料授权和引用。</small>
  <template v-if="operation==='report'">
+ <el-alert v-if="anchors" type="info" :closable="false" :title="'图谱限定范围 · '+anchors.length+' 个片段，仅从这些片段提取报告正文'"/>
  <nav><el-select style="width:170px" v-model="layout"><el-option v-for="v in ['专题报告','课程结课报告','项目验收报告']" :value="v" :key="v"/></el-select>
  <el-checkbox v-model="withActivity">附上本人关联的日程和日志</el-checkbox></nav>
  <el-input v-model="reportOutline" type="textarea" :rows="2" maxlength="1800" placeholder="自定义章节或前言（可选，直接写入报告）"/>
@@ -485,6 +498,11 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-button v-if="result" @click="exportText">导出 Markdown</el-button>
  <el-button v-if="result&&operation==='classify'" @click="run(applyLabel)">校正并应用分类</el-button></p>
  <template v-if="result"><small>{{result.retrieval}} {{result.engine}} · 内容可直接编辑</small>
+ <div v-if="operation==='report'" class="report-status">
+  <span>{{new Set(result.sources.map(s=>s.id)).size}} 份来源文件</span>
+  <span>{{result.sources.length}} 条原文依据</span>
+  <span>{{result.text.length}} 字符</span>
+ </div>
  <el-input type="textarea" :rows="9" v-model="result.text"/>
  <details v-for="(p,i) in result.sources" :key="i"><summary>[{{i+1}}] {{p.name}} · {{p.locator}} · v{{p.revision}}</summary>
  <small>{{result.reasons?.[i]}}</small><p>{{p.body}}</p>
@@ -494,6 +512,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 </section>
 </template>
 <style scoped>
+.report-status{display:flex;gap:16px;font-size:13px;color:var(--el-text-color-secondary);margin:8px 0;flex-wrap:wrap}
 .ranked{max-height:62vh;overflow:auto;overflow-wrap:anywhere}
 .ranked article{border-bottom:1px solid var(--el-border-color-lighter);padding:16px 4px}
 .ranked article button{white-space:normal;height:auto;text-align:left}

@@ -24,7 +24,7 @@ public class Synthesis {
         token=env.getProperty("LIBRARY_LLM_KEY","");
         model=env.getProperty("LIBRARY_LLM_MODEL","qwen2.5");
     }
-    record Request(List<String> ids,String mode,String query,boolean graph,boolean useModel,boolean hybrid){}
+    record Request(List<String> ids,String mode,String query,boolean graph,boolean useModel,boolean hybrid,String layout,List<ReportPlan.Anchor> anchors){}
     record Answer(String text,List<Row> sources,String engine,List<String> reasons,String retrieval){}
     static Set<String> terms(String s){
         String t=s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]","");
@@ -179,7 +179,9 @@ public class Synthesis {
             case "classify" -> "请根据正文语义只返回一个简短的中文分类名称，不要解释。";
             default -> throw invalid("请选择任务");
         };
-        var docs=rows.stream().collect(Collectors.groupingBy(Row::id,LinkedHashMap::new,Collectors.toList()));
+        boolean report="report".equals(request.mode());
+        var scoped=report?ReportPlan.scope(rows,request.anchors()):rows;
+        var docs=scoped.stream().collect(Collectors.groupingBy(Row::id,LinkedHashMap::new,Collectors.toList()));
         List<Row> selected;
         List<Evidence.Hit> hits=List.of();
         String retrieval="";
@@ -202,7 +204,8 @@ public class Synthesis {
             selected=new ArrayList<>();
             for(var doc:docs.values()){
                 int count=Math.min(doc.size(),Math.max(1,24/docs.size()));
-                for(int i=0;i<count;i++)selected.add(doc.get(count==1?0:i*(doc.size()-1)/(count-1)));
+                if(report)selected.addAll(ReportPlan.select(doc,count,query,request.layout()));
+                else for(int i=0;i<count;i++)selected.add(doc.get(count==1?0:i*(doc.size()-1)/(count-1)));
             }
             selected.sort(Comparator.comparing(Row::category));
         }
@@ -222,11 +225,11 @@ public class Synthesis {
             if("report".equals(request.mode())||"summary".equals(request.mode()))answer=supported(answer,selected);
         }
         if(ask)answer=Evidence.quote(hits,query,request.useModel()?answer:"");
-        if((request.useModel()||ask)&&!library.rows(key,request.ids()).equals(rows))
+        if((request.useModel()||ask||report)&&!library.rows(key,request.ids()).equals(rows))
             throw invalid("资料已发生变化，请重新生成");
         if("report".equals(request.mode())){
             String heading=query.isBlank()?"专题报告":query;
-            answer="# "+heading+"\n\n"+(request.useModel()?"## 综合概述（模型选摘）\n"+answer:"按类别整理的原文摘录")+outline(selected);
+            answer="# "+heading+"\n\n"+(request.useModel()?"## 综合概述（模型选摘）\n"+answer:"")+ReportPlan.sections(selected,request.layout())+outline(selected);
         }
         if(!request.useModel()&&"summary".equals(request.mode()))answer=outline(selected).strip();
         return new Answer(answer,selected,request.useModel()?model:"原文摘录",hits.stream().map(Evidence.Hit::reason).toList(),retrieval);
