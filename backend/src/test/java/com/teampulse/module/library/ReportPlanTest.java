@@ -40,4 +40,30 @@ class ReportPlanTest {
             assertTrue(doc.getParagraphs().get(3).isPageBreak());
         }
     }
+    @Test void wordKeepsShortCitationsTogetherAndAllowsLongEvidenceToFlow() throws Exception {
+        String shortItem="[10] 原始资料.txt v1 · 第2行  交付事项待讨论";
+        String longItem="[11] 第二份.txt v1 · 第1行  "+"较长的原文。".repeat(80);
+        var bytes=ReportWriter.render("# 示例\n## 摘要\n正文\n## 引用原文\n"+shortItem+"\n"+longItem);
+        try(var doc=new XWPFDocument(new java.io.ByteArrayInputStream(bytes))){
+            var page=doc.getDocument().getBody().getSectPr();
+            assertEquals("11906",page.getPgSz().getW().toString());
+            assertEquals("16838",page.getPgSz().getH().toString());
+            assertEquals("1134",page.getPgMar().getLeft().toString());
+            var paragraphs=doc.getParagraphs();
+            assertEquals(List.of("示例","摘要","正文","引用原文",shortItem,longItem),
+                paragraphs.stream().map(p->p.getText()).toList());
+            for(int i=0;i<paragraphs.size();i++){
+                var p=paragraphs.get(i);
+                var options=p.getCTP().getPPr();
+                assertEquals(i==0||i==1||i==3,options.isSetKeepNext());
+                assertEquals(i==0||i==1||i==3||i==4,options.isSetKeepLines());
+                assertTrue(options.isSetWidowControl());
+                assertEquals(false,options.getSnapToGrid().getVal());
+                assertEquals(i>=3?1.2:1.04,p.getSpacingBetween(),0.01);
+                assertEquals(i==0?135:i>=3?70:40,p.getSpacingAfter());
+                assertEquals(i==3,p.isPageBreak());
+            }
+            assertEquals("Heading1",paragraphs.get(3).getStyle());
+        }
+    }
 }

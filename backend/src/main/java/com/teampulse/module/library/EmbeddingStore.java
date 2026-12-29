@@ -124,24 +124,35 @@ final class EmbeddingStore {
                 dimensions=incoming.dimensions,vector_data=incoming.vector_data
             """,vectors);
         if(!complete.isEmpty())db.batchUpdate("""
-            UPDATE library_passage SET prewarm_model=?,prewarm_failures=0 WHERE item_id=? AND seq=?
+            UPDATE library_passage SET prewarm_model=?,prewarm_failures=0,prewarm_due=NULL WHERE item_id=? AND seq=?
             """,complete);
     }
 
     enum Order { NEWEST, OLDEST, PREVIOUS_MODEL }
-    record Candidate(Passage passage,int failures){}
+    record Candidate(Passage passage,int failures,String previousModel,int previousFailures){
+        Candidate(Passage passage,int failures){this(passage,failures,null,failures);}
+    }
 
     List<Candidate> pending(String model,Order order,int limit){
         boolean stale=order==Order.PREVIOUS_MODEL;
+        // A model change starts a new budget immediately, including for an unfinished retry.
+        // Newest favours fresh files. Oldest gives due retries a turn during sustained uploads.
+        String filter=stale?"p.prewarm_model<>?":"""
+            p.prewarm_due<=NOW(6) AND (p.prewarm_model IS NULL OR
+                (p.prewarm_model=? AND p.prewarm_failures IN (1,2)))
+            """;
         String sql="""
-            SELECT p.item_id,p.seq,f.revision,p.embedding_epoch,p.body,p.prewarm_failures
+            SELECT p.item_id,p.seq,f.revision,p.embedding_epoch,p.body,p.prewarm_model,p.prewarm_failures
             FROM library_passage p JOIN library_item f ON p.item_id=f.id
-            WHERE f.trash_at IS NULL AND p.prewarm_due<=NOW(6) AND %s
+            WHERE f.trash_at IS NULL AND %s
             ORDER BY %s LIMIT ?
-            """.formatted(stale?"p.prewarm_model<>?":"p.prewarm_model IS NULL",
-                stale?"p.prewarm_model,p.prewarm_due":order==Order.NEWEST?"p.prewarm_due DESC":"p.prewarm_due");
-        return db.query(sql,(rs,n)->new Candidate(passage(rs),stale?0:rs.getInt(6)),
-            stale?new Object[]{model,limit}:new Object[]{limit});
+            """.formatted(filter,stale?"p.prewarm_model,p.prewarm_due":
+                order==Order.NEWEST?"p.prewarm_model IS NULL DESC,p.prewarm_due DESC":"p.prewarm_due");
+        return db.query(sql,(rs,n)->{
+            String previous=rs.getString(6);
+            int failures=rs.getInt(7);
+            return new Candidate(passage(rs),model.equals(previous)?failures:0,previous,failures);
+        },model,limit);
     }
 
     // JDBC may report MySQL trigger rejections as uncategorized batch exceptions.
@@ -161,10 +172,12 @@ final class EmbeddingStore {
         int failures=candidate.failures()+1;
         transaction.executeWithoutResult(status->{
             if(!lockCurrent(row.id(),List.of(row.seq())).contains(row))return;
+            // A late rejection cannot undo a successful save or spend a different model's attempt.
             db.update("""
-                UPDATE library_passage SET prewarm_model=?,prewarm_failures=?,prewarm_due=NOW(6)+INTERVAL 30 SECOND
-                WHERE item_id=? AND seq=? AND (prewarm_model IS NULL OR prewarm_model<>?)
-                """,failures>=3?model:null,failures,row.id(),row.seq(),model);
+                UPDATE library_passage SET prewarm_model=?,prewarm_failures=?,
+                    prewarm_due=IF(?<3,NOW(6)+INTERVAL 30 SECOND,NULL)
+                WHERE item_id=? AND seq=? AND prewarm_model <=> ? AND prewarm_failures=?
+                """,model,failures,failures,row.id(),row.seq(),candidate.previousModel(),candidate.previousFailures());
         });
     }
 }

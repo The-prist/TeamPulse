@@ -192,6 +192,42 @@ class EmbeddingPersistenceTest {
         }
     }
 
+    @Test void retriesArePerModelAndLateFailuresCannotUndoSuccess(){
+        var store=new EmbeddingStore(db,manager);
+        String id=upload(BODY,null), next="b".repeat(64);
+        for(int n=0;n<2;n++){
+            var task=store.pending(MODEL,Order.NEWEST,1).get(0);
+            assertEquals(n,task.failures());
+            store.failed(MODEL,task);
+            assertTrue(store.pending(MODEL,Order.NEWEST,1).isEmpty());
+            db.update("UPDATE library_passage SET prewarm_due=NOW(6) WHERE item_id=?",id);
+        }
+        var old=store.pending(MODEL,Order.OLDEST,1).get(0);
+        assertEquals(2,old.failures());
+        var first=store.pending(next,Order.PREVIOUS_MODEL,1).get(0);
+        assertEquals(0,first.failures());
+        store.failed(next,first);
+        store.failed(MODEL,old);
+        for(int n=1;n<3;n++){
+            db.update("UPDATE library_passage SET prewarm_due=NOW(6) WHERE item_id=?",id);
+            var task=store.pending(next,Order.NEWEST,1).get(0);
+            assertEquals(n,task.failures());
+            store.failed(next,task);
+        }
+        db.update("UPDATE library_passage SET prewarm_due=NOW(6) WHERE item_id=?",id);
+        for(var order:Order.values())assertTrue(store.pending(next,order,8).isEmpty());
+        assertEquals(3,db.queryForObject("SELECT prewarm_failures FROM library_passage WHERE item_id=?",Integer.class,id));
+        var retry=store.pending(MODEL,Order.PREVIOUS_MODEL,1).get(0);
+        store.failed(MODEL,retry);
+        db.update("UPDATE library_passage SET prewarm_due=NOW(6) WHERE item_id=?",id);
+        var late=store.pending(MODEL,Order.OLDEST,1).get(0);
+        store.save(MODEL,List.of(full(late.passage())));
+        store.failed(MODEL,late);
+        assertEquals(0,db.queryForObject("SELECT prewarm_failures FROM library_passage WHERE item_id=?",Integer.class,id));
+        for(var order:Order.values())assertTrue(store.pending(MODEL,order,8).isEmpty());
+        assertEquals(1,count(id));
+    }
+
     @Test void boundedWorkerPrioritizesNewFilesAndRetiresOnlyTheBadPassage() throws Exception {
         String old=upload(IntStream.range(0,16).mapToObj(n->"第"+n+"份旧资料").collect(Collectors.joining("\n")),null);
         db.update("UPDATE library_passage SET prewarm_due=NOW(6)-INTERVAL 1 DAY WHERE item_id=?",old);

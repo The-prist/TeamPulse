@@ -1,11 +1,15 @@
 package com.teampulse.module.library;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.teampulse.common.exception.*;
 import com.teampulse.security.SecurityUtils;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -26,6 +30,9 @@ public class Library {
     record Edit(String name,String parent,String category){}
     record PathSegment(String id,String name){}
     record FolderRequest(List<PathSegment> expectedPath){}
+    private record UploadOptions(List<String> tags,String category,List<PathSegment> expectedPath){
+        private static final UploadOptions DEFAULT=new UploadOptions(List.of(),null,null);
+    }
     record Row(String id,String name,String category,int revision,int seq,String locator,String body,List<String> entities,
                @JsonIgnore long embeddingEpoch){
         Row(String id,String name,String category,int revision,int seq,String locator,String body,List<String> entities){
@@ -119,11 +126,12 @@ public class Library {
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String createFolder(String key,String parent,String name,FolderRequest request){
-        return create(key,parent,name,null,null,request==null?null:request.expectedPath,List.of(),null);
+        var options=new UploadOptions(List.of(),null,request==null?null:request.expectedPath);
+        return create(key,parent,name,null,null,options);
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String create(String key,String parent,String filename,byte[] bytes,String replace){
-        return create(key,parent,filename,bytes,replace,null,List.of(),null);
+        return create(key,parent,filename,bytes,replace,UploadOptions.DEFAULT);
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String upload(String key,String parent,String filename,byte[] bytes,String replace,List<String> tags,String category){
@@ -134,18 +142,18 @@ public class Library {
                          List<PathSegment> expectedPath){
         if(replace!=null&&(tags!=null||category!=null))throw invalid("替换文件时不能同时修改标签或分类");
         if(replace!=null&&expectedPath!=null)throw invalid("替换文件时不能指定新的保存路径");
-        return create(key,parent,filename,bytes,replace,expectedPath,tags==null?List.of():Tags.validate(tags),
-            category==null?null:categoryName(category));
+        var options=new UploadOptions(tags==null?List.of():Tags.validate(tags),
+            category==null?null:categoryName(category),expectedPath);
+        return create(key,parent,filename,bytes,replace,options);
     }
-    private String create(String key,String parent,String filename,byte[] bytes,String replace,
-                          List<PathSegment> expectedPath,List<String> tags,String category){
+    private String create(String key,String parent,String filename,byte[] bytes,String replace,UploadOptions options){
         String title=name(filename);
         String type=bytes==null?"folder":kind(title);
         if(bytes!=null&&(bytes.length==0||bytes.length>8388608||!title.contains(".")))throw invalid("需要有效扩展名和 8 MB 以内的非空文件");
         access(key);
         var doc=bytes==null?null:parse(type,bytes);
         var items=lock(key);
-        if(expectedPath!=null&&!sameFolderPath(items,parent,expectedPath)){
+        if(options.expectedPath!=null&&!sameFolderPath(items,parent,options.expectedPath)){
             throw BizException.of(ErrorCode.CONFLICT,"保存目录已变化或已删除，请刷新文件列表并重新核对保存位置。");
         }
         if(replace!=null){
@@ -159,20 +167,34 @@ public class Library {
         }
         String id=UUID.randomUUID().toString();
         checkParent(items,id,parent);
-        String label=category!=null?category:(doc==null?"":doc.category());
+        String label=options.category!=null?options.category:(doc==null?"":doc.category());
         try{
             db.update("""
                 INSERT INTO library_item(id,space_key,parent_id,owner_id,name,kind,category,manual,bytes_count,original,tags)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?)
                 """,id,key,parent,uid(),title,type,label,
-                category!=null,bytes==null?0:bytes.length,bytes,Tags.encode(tags));
+                options.category!=null,bytes==null?0:bytes.length,bytes,Tags.encode(options.tags));
         }catch(DuplicateKeyException e){throw invalid("当前目录已有同名文件或目录");}
         if(doc!=null)index(id,doc);
         return id;
     }
+    // 文件和标签版本只能是 JSON 整数，拒绝隐式截断小数或解析字符串。
+    static Integer versionNumber(JsonNode value){return value.isInt()?value.intValue():null;}
     record TagChange(@NotBlank(message="请选择文件") String id,
-                     @NotNull(message="请提供文件版本") Integer revision,
-                     @NotNull(message="请提供标签版本") Integer tagVersion,List<?> tags){}
+                     @NotNull(message="请提供文件版本") @Positive(message="文件版本无效") Integer revision,
+                     @NotNull(message="请提供标签版本") @PositiveOrZero(message="标签版本无效") Integer tagVersion,List<?> tags){
+        @JsonCreator(mode=JsonCreator.Mode.DELEGATING)
+        TagChange(JsonNode body){
+            this(body.path("id").textValue(),versionNumber(body.path("revision")),versionNumber(body.path("tagVersion")),
+                tagList(body.path("tags")));
+        }
+        private static List<String> tagList(JsonNode input){
+            if(!input.isArray())return null;
+            var values=new ArrayList<String>();
+            input.forEach(tag->values.add(tag.textValue()));
+            return values;
+        }
+    }
     record TagBatch(@NotNull(message="请提供标签清单") @Size(min=1,max=60,message="每批可编辑 1 至 60 份文件")
                     List<@NotNull(message="标签修改项不能为空") @Valid TagChange> changes){}
     private static BizException tagConflict(){
@@ -415,18 +437,33 @@ public class Library {
             """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY summary",String.class,args.toArray());
     }
 
+    record ExpectedVersion(int revision,int tagVersion){}
+    static BizException scopeConflict(){
+        return BizException.of(ErrorCode.CONFLICT,"文件或标签已变化，请刷新文件列表并重新核对资料范围。");
+    }
     List<Row> rows(String key,List<String> ids){
+        return rows(key,ids,null);
+    }
+    List<Row> rows(String key,List<String> ids,Map<String,ExpectedVersion> expected){
         access(key);
         if(ids==null||ids.isEmpty()||ids.size()>60||ids.stream().anyMatch(Objects::isNull))throw invalid("请选择 1 至 60 份文件");
         var args=new ArrayList<Object>();args.add(key);args.addAll(ids);
         String sql="""
-            SELECT f.id,f.name,f.category,f.revision,p.seq,p.locator,p.body,p.entities,p.embedding_epoch
+            SELECT f.id,f.name,f.category,f.revision,p.seq,p.locator,p.body,p.entities,p.embedding_epoch,f.tag_version
             FROM library_item f JOIN library_passage p ON f.id=p.item_id
             WHERE f.trash_at IS NULL AND f.space_key=? AND f.id IN (
             """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY f.name,f.id,p.seq";
-        var rows=db.query(sql,(r,n)->new Row(r.getString(1),r.getString(2),r.getString(3),r.getInt(4),
-            r.getInt(5),r.getString(6),r.getString(7),Arrays.stream(r.getString(8).split("\n")).filter(TextIndex::meaningfulEntity).toList(),
-            r.getLong(9)),args.toArray());
+        var rows=db.query(sql,(r,n)->{
+            // 在同一条查询中读取原文和两个版本。任何一份不符都不返回本批内容。
+            String id=r.getString(1);
+            int revision=r.getInt(4);
+            if(expected!=null){
+                var version=expected.get(id);
+                if(version==null||version.revision!=revision||version.tagVersion!=r.getInt(10))throw scopeConflict();
+            }
+            return new Row(id,r.getString(2),r.getString(3),revision,r.getInt(5),r.getString(6),r.getString(7),
+                Arrays.stream(r.getString(8).split("\n")).filter(TextIndex::meaningfulEntity).toList(),r.getLong(9));
+        },args.toArray());
         if(rows.stream().map(Row::id).distinct().count()!=new HashSet<>(ids).size())throw BizException.of(ErrorCode.NOT_FOUND);
         return rows;
     }

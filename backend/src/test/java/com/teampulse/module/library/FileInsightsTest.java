@@ -15,6 +15,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.MySQLContainer;
@@ -88,12 +89,16 @@ class FileInsightsTest {
         assertEquals(code,assertThrows(BizException.class,operation::run).getErrorCode());
     }
 
+    private static MockMvc controller(Synthesis synthesis){
+        var controller=new LibraryController(owner,synthesis,null,local(owner));
+        return MockMvcBuilders.standaloneSetup(controller)
+            .setControllerAdvice(new GlobalExceptionHandler(new SimpleMeterRegistry())).build();
+    }
+
     @Test void routesRequireAnExplicitBooleanAndIntegerAndAllowEmptyGet() throws Exception {
         String id=upload(PRIVATE);
         String url="/api/v1/library/"+PRIVATE+"/"+id+"/insights";
-        var controller=new LibraryController(owner,null,null,local(owner));
-        var mvc=MockMvcBuilders.standaloneSetup(controller)
-            .setControllerAdvice(new GlobalExceptionHandler(new SimpleMeterRegistry())).build();
+        var mvc=controller(null);
         mvc.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.data.generated").value(false))
             .andExpect(jsonPath("$.data.revision").value(1)).andExpect(jsonPath("$.data.engine").value(""))
             .andExpect(jsonPath("$.data.tags").isEmpty()).andExpect(jsonPath("$.data.modelTags").isEmpty())
@@ -108,6 +113,26 @@ class FileInsightsTest {
             .andExpect(jsonPath("$.data.engine").value("local")).andExpect(jsonPath("$.data.tags").isNotEmpty())
             .andExpect(jsonPath("$.data.summary[0].locator").value("第1行"));
         mvc.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath("$.data.summary[0].seq").value(1));
+    }
+
+    @Test void tagWritesRejectInvalidJsonVersionsBeforeCheckingForConflicts() throws Exception {
+        String id=upload(PRIVATE);
+        String url="/api/v1/library/"+PRIVATE+"/tags";
+        String change="{\"changes\":[{\"id\":\""+id+"\",\"revision\":%s,\"tagVersion\":%s,\"tags\":[]}]}";
+        var mvc=controller(null);
+        for(String value:List.of("null","-1","1.0","1.9","0.4","\"1\"","true","{}","[]","2147483648")){
+            for(String invalid:List.of(change.formatted(value,0),change.formatted(1,value))){
+                mvc.perform(put(url).contentType("application/json").content(invalid)).andExpect(status().isBadRequest());
+            }
+        }
+        mvc.perform(put(url).contentType("application/json").content(change.formatted(0,0))).andExpect(status().isBadRequest());
+        assertEquals(List.of("未公开标签"),owner.list(PRIVATE).get(0).tags());
+        mvc.perform(put(url).contentType("application/json").content(change.formatted(1,0))).andExpect(status().isOk());
+        for(String stale:List.of(change.formatted(1,0),change.formatted(2,1))){
+            mvc.perform(put(url).contentType("application/json").content(stale)).andExpect(status().isConflict());
+        }
+        assertTrue(owner.list(PRIVATE).get(0).tags().isEmpty());
+        assertEquals(1,owner.list(PRIVATE).get(0).tagVersion());
     }
 
     @Test void persistedResultsRemainSeparateFromTagsFilesVersionsAndTeamCopies(){
@@ -163,6 +188,7 @@ class FileInsightsTest {
         volatile String reply;
         volatile int status=200;
         volatile String padding="";
+        volatile Runnable beforeReply=()->{};
         final List<JsonNode> requests=new CopyOnWriteArrayList<>();
 
         ModelServer() throws Exception {
@@ -170,6 +196,7 @@ class FileInsightsTest {
             server.createContext("/v1/chat/completions",exchange->{
                 try(exchange){
                     requests.add(JSON.readTree(exchange.getRequestBody()));
+                    beforeReply.run();
                     byte[] bytes=JSON.writeValueAsBytes(Map.of("padding",padding,
                         "choices",List.of(Map.of("message",Map.of("content",reply)))));
                     exchange.sendResponseHeaders(status,padding.isEmpty()?bytes.length:0);
@@ -179,13 +206,75 @@ class FileInsightsTest {
             server.start();
         }
 
-        FileInsights client(){
+        Synthesis synthesis(SemanticSearch semantic){
             var env=new MockEnvironment()
                 .withProperty("LIBRARY_LLM_URL","http://127.0.0.1:"+server.getAddress().getPort()+"/v1/chat/completions")
                 .withProperty("LIBRARY_LLM_MODEL","synthetic-model");
-            return service(owner,new Synthesis(JSON,owner,env,null));
+            return new Synthesis(JSON,owner,env,semantic);
         }
+        FileInsights client(){return service(owner,synthesis(null));}
         @Override public void close(){server.stop(0);}
+    }
+
+    @Test void generationRequiresAnExactVersionSetOnlyWhenSupplied() throws Exception {
+        String id=upload(PRIVATE);
+        String second=tx.execute(s->owner.create(PRIVATE,"","另一份.txt",BODY.getBytes(UTF_8),null));
+        String url="/api/v1/library/"+PRIVATE+"/generate";
+        String legacy=JSON.writeValueAsString(Map.of("ids",List.of(id,second),"mode","summary"));
+        String guarded=legacy.substring(0,legacy.length()-1)+",\"useModel\":true,\"expected\":%s}";
+        String one="{\"id\":\""+id+"\",\"revision\":1,\"tagVersion\":0}";
+        String two=one.replace(id,second);
+        String pair="["+two+","+one+"]";
+        try(var server=new ModelServer()){
+            var mvc=controller(server.synthesis(null));
+            server.reply=BODY;
+            mvc.perform(post(url).contentType("application/json").content(legacy)).andExpect(status().isOk());
+            for(String invalid:List.of("null","{}","[]","[null,null]","["+one+"]","["+one+","+one+"]",
+                pair.replace(id,"elsewhere"),pair.replace("\"revision\":1","\"revision\":1.5"),
+                pair.replace("\"tagVersion\":0","\"tagVersion\":\"0\""),pair.replace("\"tagVersion\":0","\"tagVersion\":-1"),
+                pair.replace("\"revision\":1","\"revision\":0"),pair.replace(",\"tagVersion\":0",""))){
+                mvc.perform(post(url).contentType("application/json").content(guarded.formatted(invalid)))
+                    .andExpect(status().isBadRequest());
+            }
+            String request=guarded.formatted(pair);
+            mvc.perform(post(url.replace(PRIVATE,"p9")).contentType("application/json").content(request))
+                .andExpect(status().isForbidden());
+            assertTrue(server.requests.isEmpty());
+            mvc.perform(post(url).contentType("application/json").content(request)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sources[0].tagVersion").doesNotExist());
+            assertEquals(1,server.requests.size());
+            assertFalse(server.requests.get(0).toString().contains("未公开标签"));
+            replace(id);
+            mvc.perform(post(url).contentType("application/json").content(request)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("刷新")));
+            assertEquals(1,server.requests.size());
+        }
+    }
+
+    @Test void tagOnlyChangesBeforeSendingOrDuringInferenceRejectTheAnswer() throws Exception {
+        String id=upload(PRIVATE);
+        String url="/api/v1/library/"+PRIVATE+"/generate";
+        String request=JSON.writeValueAsString(Map.of("ids",List.of(id),"mode","ask","query","雪岭项目",
+            "useModel",true,"hybrid",true,"expected",List.of(Map.of("id",id,"revision",1,"tagVersion",0))));
+        try(var server=new ModelServer()){
+            var semantic=org.mockito.Mockito.mock(SemanticSearch.class);
+            var mvc=controller(server.synthesis(semantic));
+            server.reply=BODY;
+            Runnable change=()->tx.executeWithoutResult(s->owner.updateTags(PRIVATE,
+                new Library.TagBatch(List.of(new Library.TagChange(id,1,0,List.of("另一个标签"))))));
+            org.mockito.Mockito.when(semantic.score(org.mockito.Mockito.anyString(),org.mockito.Mockito.anyList()))
+                .thenAnswer(call->{change.run();return null;});
+            mvc.perform(post(url).contentType("application/json").content(request)).andExpect(status().isConflict());
+            mvc.perform(post(url).contentType("application/json").content(request)).andExpect(status().isConflict());
+            assertTrue(server.requests.isEmpty());
+            String current=request.replace("\"tagVersion\":0","\"tagVersion\":1").replace("\"hybrid\":true","\"hybrid\":false");
+            server.beforeReply=()->tx.executeWithoutResult(s->owner.updateTags(PRIVATE,
+                new Library.TagBatch(List.of(new Library.TagChange(id,1,1,List.of())))));
+            mvc.perform(post(url).contentType("application/json").content(current)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.data").doesNotExist());
+            assertEquals(1,server.requests.size());
+            assertEquals(2,owner.list(PRIVATE).get(0).tagVersion());
+        }
     }
 
     @Test void onlyExplicitRequestsSendSampledTextAndModelCannotSupplySummaryOrPrivateMetadata() throws Exception {

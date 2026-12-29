@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.teampulse.common.exception.BizException;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -81,6 +82,23 @@ class InsightExtractorTest {
             assertEquals(List.of(first,"语义检索"),tags(rows(body),model));
             assertEquals(List.of(first,"语义检索"),tags(rows(body),List.of(first,other)));
         }
+    }
+
+    @Test void aSampleCutOrPassageBreakCannotCreateAnEnglishKeyword(){
+        var model=new Synthesis(JSON,null,new MockEnvironment(),null){
+            @Override String suggestTags(String system,String prompt){
+                assertTrue(prompt.contains(" AI\n"));
+                assertTrue(prompt.contains("\nPORT "));
+                assertFalse(prompt.contains("SECRET"));
+                return "{\"tags\":[\"AI\",\"PORT\",\"SECRET\",\"雪岭\"]}";
+            }
+        };
+        // AI at the first window's end, PORT at the last window's start.
+        String text="雪岭 "+"x".repeat(980)+" AIRPORT "+"x".repeat(700)+" SECRET "+
+            "x".repeat(1700)+" AIRPORT "+"x".repeat(985);
+        assertEquals(List.of("雪岭"),modelTags(rows(text),model,JSON));
+        assertEquals(List.of("AI","雪岭"),modelTags(rows(text.replace("雪岭 xxx","雪岭 AI ")),model,JSON));
+        assertFalse(sample(rows("x".repeat(447)+" AIRPORT")).contains("AI\n"));
     }
 
     @Test void samplesThreeRemoteRegionsWithoutBreakingUnicodeOrUsingMetadata(){
