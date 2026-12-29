@@ -29,7 +29,7 @@ const router = useRouter()
 
 // 基础首页映射
 function homeCrumb(path) {
-  if (path.startsWith('/u')) {
+  if (path.startsWith('/u/')) {
     return { title: '首页', path: '/u/home' }
   }
   return { title: '仪表盘', path: '/dashboard' }
@@ -68,6 +68,6 @@ const crumbs = computed(() => {
 
 <style scoped>
 .breadcrumb { padding: 12px 20px 0 20px; }
-.crumb-text.active { font-weight: 600; color: #303133; }
+.crumb-text.active { font-weight: 600; color: var(--tp-ink); }
 .crumb-text { font-size: 13px; }
 </style>

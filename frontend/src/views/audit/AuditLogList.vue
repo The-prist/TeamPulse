@@ -8,20 +8,21 @@
 <template>
   <div class="audit-page">
     <el-card shadow="never" class="filter-card">
-      <el-form :inline="true" size="small">
-        <el-form-item label="操作人 ID">
-          <el-input v-model="query.actorId" placeholder="留空=全部" clearable style="width: 130px" />
+      <el-form label-position="top" class="filter-form" @submit.prevent="reload">
+        <el-form-item label="操作人编号">
+          <el-input v-model="query.actorId" placeholder="输入用户编号" inputmode="numeric" clearable />
         </el-form-item>
         <el-form-item label="模块">
-          <el-select v-model="query.module" placeholder="全部" clearable style="width: 130px">
+          <el-select v-model="query.module" placeholder="全部" clearable>
             <el-option v-for="m in options.modules" :key="m.value" :label="m.label" :value="m.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="动作">
-          <el-input v-model="query.action" placeholder="如 user.delete" clearable style="width: 170px" />
+        <el-form-item>
+          <template #label>操作代码 <HelpTip label="操作代码" text="用日志中的操作代码查找同类记录，例如 user.delete 表示删除用户。只想浏览时可留空。" /></template>
+          <el-input v-model="query.action" placeholder="如 user.delete" clearable />
         </el-form-item>
         <el-form-item label="结果">
-          <el-select v-model="query.result" placeholder="全部" clearable style="width: 110px">
+          <el-select v-model="query.result" placeholder="全部" clearable>
             <el-option v-for="r in options.results" :key="r.value" :label="r.label" :value="r.value" />
           </el-select>
         </el-form-item>
@@ -33,14 +34,14 @@
             range-separator="至"
             start-placeholder="开始"
             end-placeholder="结束"
-            style="width: 240px"
           />
         </el-form-item>
-        <el-form-item label="traceId">
-          <el-input v-model="query.traceId" placeholder="精确匹配" clearable style="width: 170px" />
-        </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="reload">查询</el-button>
+          <template #label>请求编号 <HelpTip label="请求编号" text="一次操作对应的追踪编号，也称 traceId。可从报错提示或审计详情复制完整编号，查找这次请求的记录。" /></template>
+          <el-input v-model="query.traceId" placeholder="粘贴完整编号" clearable />
+        </el-form-item>
+        <el-form-item class="filter-actions">
+          <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
           <el-button @click="resetQuery">重置</el-button>
         </el-form-item>
       </el-form>
@@ -49,7 +50,7 @@
     <el-card shadow="never" class="list-card">
       <div class="result-bar">
         <span>共 <b>{{ total }}</b> 条审计记录</span>
-        <span class="logic-hint">审计表只追加不修改；点击行可看详情与 traceId</span>
+        <span class="logic-hint">记录仅供查阅。点击任一行查看详情。</span>
       </div>
 
       <el-alert
@@ -65,8 +66,10 @@
 
       <el-table :data="rows" v-loading="loading" size="small" stripe empty-text="没有符合条件的审计记录"
                 @row-click="openDetail">
-        <el-table-column label="时间" width="150">
-          <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+        <el-table-column label="时间" width="176">
+          <template #default="{ row }">
+            <el-button link type="primary" :aria-label="'查看 ' + formatTime(row.createdAt) + ' 的审计详情'" @click.stop="openDetail(row)">{{ formatTime(row.createdAt) }}</el-button>
+          </template>
         </el-table-column>
         <el-table-column label="操作人" width="130">
           <template #default="{ row }">
@@ -96,7 +99,7 @@
           <template #default="{ row }">{{ row.costMs != null ? row.costMs + ' ms' : '—' }}</template>
         </el-table-column>
         <el-table-column prop="ip" label="IP" width="120" />
-        <el-table-column label="traceId" width="150">
+        <el-table-column label="请求编号" width="150">
           <template #default="{ row }">
             <span class="mono">{{ row.traceId || '—' }}</span>
           </template>
@@ -117,9 +120,9 @@
       </div>
     </el-card>
 
-    <el-drawer v-model="drawer.visible" title="审计详情" size="42%">
-      <el-descriptions v-if="drawer.row" :column="1" border size="small">
-        <el-descriptions-item label="记录 ID">{{ drawer.row.id }}</el-descriptions-item>
+    <el-drawer v-model="drawer.visible" title="审计详情" size="min(560px, 100vw)">
+      <el-descriptions v-if="drawer.row" class="audit-detail" :column="1" border size="small">
+        <el-descriptions-item label="记录编号">{{ drawer.row.id }}</el-descriptions-item>
         <el-descriptions-item label="时间">{{ formatTime(drawer.row.createdAt) }}</el-descriptions-item>
         <el-descriptions-item label="操作人">
           {{ drawer.row.actorName || '未知' }}（ID {{ drawer.row.actorId || '—' }}，角色 {{ drawer.row.actorRole || '—' }}）
@@ -138,8 +141,8 @@
         </el-descriptions-item>
         <el-descriptions-item label="耗时">{{ drawer.row.costMs != null ? drawer.row.costMs + ' ms' : '—' }}</el-descriptions-item>
         <el-descriptions-item label="来源 IP">{{ drawer.row.ip || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="User-Agent">{{ drawer.row.userAgent || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="traceId">
+        <el-descriptions-item label="设备与浏览器">{{ drawer.row.userAgent || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="请求编号">
           <span class="mono">{{ drawer.row.traceId || '—' }}</span>
           <el-button v-if="drawer.row.traceId" link type="primary" size="small"
                      style="margin-left:8px" @click="copyTrace(drawer.row.traceId)">复制</el-button>
@@ -213,6 +216,10 @@ async function load() {
 }
 
 function reload() {
+  if (query.actorId && !/^[1-9]\d*$/.test(query.actorId.trim())) {
+    ElMessage.warning('操作人编号应为正整数')
+    return
+  }
   query.page = 1
   load()
 }
@@ -236,7 +243,7 @@ async function openDetail(row) {
 async function copyTrace(traceId) {
   try {
     await navigator.clipboard.writeText(traceId)
-    ElMessage.success('traceId 已复制，可在服务端日志中检索')
+    ElMessage.success('请求编号已复制')
   } catch {
     ElMessage.warning('浏览器不允许自动复制，请手动选中')
   }
@@ -258,10 +265,27 @@ onMounted(async () => {
 <style scoped>
 .audit-page {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
 }
-.filter-card :deep(.el-form-item) {
-  margin-bottom: 6px;
+.filter-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 236px), 1fr));
+  gap: 12px 16px;
+  align-items: end;
+}
+.filter-form :deep(.el-form-item) { min-width: 0; margin: 0; }
+.filter-form :deep(.el-form-item__label) { font-size: 13px; margin-bottom: 5px; }
+.filter-form :deep(.el-range-editor) { min-width: 0; width: 100%; }
+.filter-actions :deep(.el-form-item__content) { flex-wrap: wrap; gap: 8px; }
+.filter-actions .el-button { margin: 0; }
+.audit-detail :deep(.el-descriptions__label) { width: 96px; }
+.audit-detail :deep(.el-descriptions__table) { table-layout: fixed; }
+.audit-detail :deep(.el-descriptions__content) { overflow-wrap: anywhere; }
+.list-card :deep(.el-table__row) { cursor: pointer; }
+.result-bar { flex-wrap: wrap; gap: 6px 14px; }
+@media (max-width: 600px) {
+  .filter-actions .el-button { flex: 1; min-height: 36px; }
 }
 .result-bar {
   display: flex;
@@ -272,7 +296,7 @@ onMounted(async () => {
   color: var(--tp-text-muted);
 }
 .logic-hint {
-  color: var(--tp-text-faint);
+  color: var(--tp-muted);
   font-size: 12px;
 }
 .load-error {
@@ -285,7 +309,7 @@ onMounted(async () => {
   font-size: 12px;
 }
 .muted {
-  color: var(--tp-text-faint);
+  color: var(--tp-muted);
   font-size: 12px;
 }
 .mono {
@@ -294,7 +318,7 @@ onMounted(async () => {
 }
 .error-text {
   margin-left: 8px;
-  color: #e5484d;
+  color: var(--el-color-danger);
   font-size: 12px;
 }
 .pager {

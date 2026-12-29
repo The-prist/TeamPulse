@@ -2,18 +2,18 @@
   <div class="admin-page">
     <div class="page-header">
       <h1 class="page-title">团队管理</h1>
-      <p class="page-subtitle">管理系统中的所有团队</p>
+      <p class="page-subtitle">查看团队信息，按名称或描述查找团队。</p>
     </div>
     
     <el-card class="content-card" shadow="never">
       <template #header>
         <div class="card-header">
           <span class="card-title">团队列表</span>
-          <div class="header-actions">
-            <el-input v-model="keyword" placeholder="搜索团队名称/描述" clearable style="width: 260px" @keyup.enter.native="onSearch" />
-            <el-button type="primary" @click="onSearch" style="margin-left: 8px">搜索</el-button>
-            <el-button type="success" @click="openCreate" style="margin-left: 8px" v-if="auth.hasPerm('team:manage')">新增团队</el-button>
-          </div>
+          <form class="search-box" @submit.prevent="onSearch">
+            <el-input v-model="keyword" placeholder="搜索团队名称/描述" aria-label="搜索团队" clearable @clear="onSearch" />
+            <el-button native-type="submit" :loading="loading">搜索</el-button>
+          </form>
+          <el-button type="primary" @click="openCreate" v-if="auth.hasPerm('team:manage')">新增团队</el-button>
         </div>
       </template>
       <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
@@ -29,8 +29,8 @@
       </el-alert>
       <el-table :data="teams" v-loading="loading" @sort-change="onSortChange" :default-sort="{ prop: 'teamId', order: 'ascending' }">
         <el-table-column prop="teamId" label="#" width="80" />
-        <el-table-column prop="teamName" label="团队名称" sortable="custom" />
-        <el-table-column prop="description" label="描述" sortable="custom" />
+        <el-table-column prop="teamName" label="团队名称" min-width="156" sortable="custom" />
+        <el-table-column prop="description" label="描述" min-width="180" sortable="custom" />
         <el-table-column prop="creatorId" label="创建者" width="120" sortable="custom">
           <template #default="{ row }">
             {{ getUserName(row.creatorId) }}
@@ -41,7 +41,7 @@
             {{ formatDateTime(row.createdAt) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="160">
+        <el-table-column v-if="auth.hasPerm('team:manage')" label="操作" width="144">
           <template #default="{ row }">
             <el-button link type="primary" @click="openEdit(row)" v-if="auth.hasPerm('team:manage')">编辑</el-button>
             <el-popconfirm title="确认删除该团队吗？" @confirm="remove(row)" v-if="auth.hasPerm('team:manage')">
@@ -52,17 +52,17 @@
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty description="暂无数据">
+          <el-empty :description="keyword ? '没有匹配的团队，请尝试其他关键词' : '暂无团队'">
             <el-button type="primary" @click="openCreate" v-if="auth.hasPerm('team:manage')">去创建</el-button>
           </el-empty>
         </template>
       </el-table>
     </el-card>
 
-    <el-drawer v-model="drawer.visible" :title="drawer.title" size="60%">
+    <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(820px, 100vw)">
       <el-tabs v-model="activeTab" type="border-card">
         <el-tab-pane label="基本信息" name="basic">
-          <el-form :model="form" label-width="88px">
+          <el-form :model="form" label-position="top">
             <el-form-item label="团队名称"><el-input v-model="form.teamName" /></el-form-item>
             <el-form-item label="描述"><el-input v-model="form.description" type="textarea" :rows="3" /></el-form-item>
           </el-form>
@@ -70,7 +70,7 @@
         <el-tab-pane label="成员管理" name="members" v-if="form.teamId">
           <div class="member-management">
             <div class="member-toolbar">
-              <el-button type="primary" size="small" @click="openAddMember" v-if="auth.hasPerm('team:manage')">添加成员</el-button>
+              <el-button type="primary" size="small" :disabled="membersLoading" @click="openAddMember" v-if="auth.hasPerm('team:manage')">添加成员</el-button>
             </div>
             <el-table :data="members" size="small" style="width: 100%; margin-top: 16px" v-loading="membersLoading">
               <template #empty>
@@ -113,8 +113,13 @@
     <!-- 添加成员对话框 -->
     <el-dialog v-model="memberDialog.visible" title="添加成员" width="400px">
       <el-form :model="memberForm" label-width="80px">
-        <el-form-item label="用户编号">
-          <el-input v-model="memberForm.userId" placeholder="请输入用户ID" />
+        <el-form-item label="选择成员">
+          <el-select v-if="!memberOptionsFailed" v-model="memberForm.userId" filterable clearable
+            placeholder="搜索用户名、姓名或编号" :loading="optionsLoading" no-data-text="没有可添加的成员">
+            <el-option v-for="person in memberOptions" :key="person.userId" :value="person.userId"
+              :label="[person.nickname, person.username, '#' + person.userId].filter(Boolean).join(' / ')" />
+          </el-select>
+          <el-input v-else v-model="memberForm.userId" placeholder="列表加载失败，请输入用户编号" inputmode="numeric" />
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="memberForm.role" placeholder="请选择角色" style="width: 100%">
@@ -125,7 +130,7 @@
       </el-form>
       <template #footer>
         <el-button @click="memberDialog.visible = false">取消</el-button>
-        <el-button type="primary" @click="addMember">确定</el-button>
+        <el-button type="primary" @click="addMember" :disabled="optionsLoading || !memberForm.userId">确定</el-button>
       </template>
     </el-dialog>
 
@@ -356,14 +361,29 @@ async function loadMembers(teamId) {
   }
 }
 
-function openAddMember() {
+const optionsLoading = ref(false)
+const memberOptionsFailed = ref(false)
+const memberOptions = ref([])
+async function openAddMember() {
   Object.assign(memberForm, { userId: '', role: 'member' })
   memberDialog.visible = true
+  memberOptions.value = []
+  memberOptionsFailed.value = false
+  optionsLoading.value = true
+  try {
+    const people = await userApi.options()
+    const present = new Set(members.value.map(member => member.userId))
+    memberOptions.value = people.filter(person => !present.has(person.userId))
+  } catch {
+    memberOptionsFailed.value = true
+  } finally {
+    optionsLoading.value = false
+  }
 }
 
 async function addMember() {
-  if (!memberForm.userId) {
-    ElMessage.error('请输入用户ID')
+  if (!memberForm.userId || !Number.isSafeInteger(Number(memberForm.userId))) {
+    ElMessage.warning('请选择要添加的成员')
     return
   }
   try {
@@ -420,151 +440,33 @@ onMounted(load)
 </script>
 
 <style scoped>
-.admin-page {
-  padding: 24px;
-  background: var(--tp-bg-subtle);
-  min-height: 100vh;
-}
-
-.page-header {
-  margin-bottom: 24px;
-}
-
-.page-title {
-  font-size: 24px;
-  font-weight: 600;
-  color: #1f2937;
-  margin: 0 0 8px 0;
-}
-
-.page-subtitle {
-  font-size: 14px;
-  color: #6b7280;
-  margin: 0;
-}
-
-.content-card {
-  border-radius: 12px;
-  border: 1px solid #e5e7eb;
-}
-
+.admin-page { min-width: 0; }
+.page-header { margin: 0 0 18px; }
+.page-title { color: var(--tp-ink); font-size: 22px; font-weight: 650; margin: 0; }
+.page-subtitle { color: var(--tp-muted); font-size: 14px; margin: 6px 0 0; line-height: 1.6; }
+.content-card { container: directory / inline-size; }
 .card-header {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
+  gap: 12px;
 }
-
-.card-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #374151;
+.card-title { font-size: 16px; font-weight: 600; color: var(--tp-ink); white-space: nowrap; }
+.search-box { width: min(100%, 360px); justify-self: end; min-width: 0; display: flex; gap: 8px; }
+.search-box .el-input { flex: 1; min-width: 0; }
+.card-header .el-button { margin: 0; }
+.load-error { margin-bottom: 10px; }
+@container directory (max-width: 600px) {
+  .card-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .search-box { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .card-header .el-button { min-height: 36px; }
 }
-
-.header-actions {
-  display: flex;
-  align-items: center;
+@media (max-width: 600px) {
+  .page-header { margin-bottom: 12px; }
+  .page-title { font-size: 19px; }
+  .page-subtitle { font-size: 13px; }
 }
-
-.member-management {
-  padding: 16px 0;
-}
-
-.member-toolbar {
-  display: flex;
-  justify-content: flex-start;
-  align-items: center;
-}
-
-:deep(.el-card__header) {
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--tp-border);
-  background: var(--tp-bg-subtle);
-}
-
-:deep(.el-card__body) {
-  padding: 24px;
-}
-
-.admin-page {
-  padding: 24px;
-  background-color: var(--tp-bg-page);
-  min-height: 100vh;
-}
-
-.page-header {
-  margin-bottom: 24px;
-}
-
-.page-title {
-  font-size: 24px;
-  font-weight: 600;
-  color: #1f2937;
-  margin: 0 0 8px 0;
-}
-
-.page-subtitle {
-  font-size: 14px;
-  color: #6b7280;
-  margin: 0;
-}
-
-.content-card {
-  border-radius: 8px;
-  border: 1px solid #e5e7eb;
-}
-
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.card-title {
-  font-size: 16px;
-  font-weight: 500;
-  color: #1f2937;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-}
-
-:deep(.el-card__header) {
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--tp-border);
-  background: var(--tp-bg-subtle);
-}
-
-:deep(.el-card__body) {
-  padding: 24px;
-}
-
-:deep(.el-table) {
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-:deep(.el-table th) {
-  background: var(--tp-bg-subtle);
-  color: #374151;
-  font-weight: 600;
-}
-
-:deep(.el-table td) {
-  border-bottom: 1px solid var(--tp-border);
-}
-
-:deep(.el-table tr:hover > td) {
-  background: var(--tp-bg-subtle);
-}
-
-:deep(.el-pagination) {
-  justify-content: flex-end;
-}
-
-.load-error {
-  margin-bottom: 10px;
-  border-radius: 8px;
-}
+.member-management { min-width: 0; }
+.member-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.member-toolbar .el-button { min-height: 32px; }
 </style>

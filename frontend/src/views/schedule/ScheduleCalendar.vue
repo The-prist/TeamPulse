@@ -14,20 +14,17 @@
       <div class="cal-header">
         <div class="cal-title-wrap">
           <el-button-group>
-            <el-button :icon="ArrowLeft" @click="shiftMonth(-1)" />
+            <el-button :icon="ArrowLeft" aria-label="上个月" @click="shiftMonth(-1)" />
             <el-button @click="goToday">今天</el-button>
-            <el-button :icon="ArrowRight" @click="shiftMonth(1)" />
+            <el-button :icon="ArrowRight" aria-label="下个月" @click="shiftMonth(1)" />
           </el-button-group>
-          <span class="cal-title">{{ monthTitle }}</span>
+          <span class="cal-title" aria-live="polite">{{ monthTitle }}</span>
           <el-tag v-if="loading" size="small" type="info">加载中</el-tag>
         </div>
         <div class="cal-legend">
-          <span class="legend-item">
-            <i class="legend-rainbow"></i>每个日程一种颜色，跨天会持续染色
-          </span>
-          <span class="legend-item">
-            <i class="legend-dot" style="background: #94a3b8"></i>标题划线＝已完成 / 已取消
-          </span>
+          <span class="legend-item"><i class="legend-rainbow"></i>同一日程跨天保持同色</span>
+          <span class="legend-item">划线表示已完成或已取消</span>
+          <span class="compact-guide">数字表示日程数，点日期查看或新增日程。</span>
           <el-tag v-if="truncated" size="small" type="warning">
             仅显示最近 200 条日程
           </el-tag>
@@ -53,8 +50,13 @@
         }"
         @dblclick="onCreate(cell.date)"
       >
-        <div class="cell-head">
+        <button type="button" class="compact-day" :aria-label="cell.date+'，'+cell.items.length+' 条日程'"
+          @click.stop="openDay(cell)" @dblclick.stop>
           <span class="cell-date">{{ cell.day }}</span>
+          <span v-if="cell.items.length" class="day-count">{{ cell.items.length }}</span>
+        </button>
+        <div class="cell-head">
+          <button type="button" class="cell-date" :aria-label="cell.date+'，'+cell.items.length+' 条日程'" @click="openDay(cell)">{{ cell.day }}</button>
           <!-- 日期右边的小色块：一条日程一个方块，颜色与下方胶囊一致。
                用来一眼看出"这天有几件事、分别是什么颜色"，不用读文字。 -->
           <span v-if="cell.items.length" class="cell-dots">
@@ -86,6 +88,9 @@
             :class="'st-' + (entry.item.status || 'todo')"
             :style="{ borderLeftColor: entry.color, background: entry.tint }"
             :title="entry.item.title + '（' + timeRange(entry.item) + '）'"
+            role="button" tabindex="0"
+            @keydown.enter.prevent="openDetail(entry.item)"
+            @keydown.space.prevent="openDetail(entry.item)"
             @click.stop="openDetail(entry.item)"
           >
             <span class="item-time">{{ timeLabel(entry) }}</span>
@@ -99,13 +104,17 @@
     </div>
 
     <!-- 某一天的完整清单 -->
-    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.title" size="420px">
+    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.title" size="min(420px, 96vw)" append-to-body>
+      <el-button type="primary" class="drawer-add" :icon="Plus" @click="dayDrawer.visible=false;onCreate(dayDrawer.date)">在这一天新增日程</el-button>
       <el-empty v-if="!dayDrawer.items.length" description="这一天没有日程" :image-size="70" />
       <div
         v-for="item in dayDrawer.items"
         :key="item.scheduleId"
         class="drawer-item"
         :style="{ borderLeftColor: item.__color, borderLeftWidth: '4px' }"
+        role="button" tabindex="0"
+        @keydown.enter.prevent="openDetail(item)"
+        @keydown.space.prevent="openDetail(item)"
         @click="openDetail(item)"
       >
         <div class="drawer-item-top">
@@ -174,7 +183,7 @@ const truncated = ref(false)
 /** 当前展示的月份（取该月 1 号） */
 const cursor = ref(startOfMonth(new Date()))
 
-const dayDrawer = reactive({ visible: false, title: '', items: [] })
+const dayDrawer = reactive({ visible: false, title: '', date: '', items: [] })
 
 function startOfMonth(d) {
   return new Date(d.getFullYear(), d.getMonth(), 1)
@@ -334,6 +343,7 @@ function openDetail(item) {
 }
 
 function openDay(cell) {
+  dayDrawer.date = cell.date
   // 格子里的元素是包装对象（含颜色/是否起点），抽屉里只要日程本体
   dayDrawer.title = `${cell.date} 的日程（${cell.items.length}）`
   dayDrawer.items = cell.items.map((e) => ({
@@ -350,11 +360,14 @@ function onCreate(dateKey) {
   emit('create', dateKey)
 }
 
+defineExpose({refresh:load})
 onMounted(load)
 </script>
 
 <style scoped>
 .cal-card {
+  container-type: inline-size;
+  min-width: 0;
   border-radius: 10px;
   border: 1px solid var(--tp-border);
 }
@@ -367,32 +380,28 @@ onMounted(load)
 }
 .cal-title-wrap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
 .cal-title {
   font-size: 16px;
   font-weight: 650;
-  color: #0f172a;
+  color: var(--tp-ink);
   letter-spacing: 0.5px;
 }
 .cal-legend {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 .legend-item {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-}
-.legend-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
 }
 /* 图例里的彩虹条：说明「颜色是按日程分配的」 */
 .legend-rainbow {
@@ -414,7 +423,7 @@ onMounted(load)
 
 .cal-weekdays {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   border: 1px solid var(--tp-border);
   border-bottom: none;
   background: var(--tp-bg-subtle);
@@ -424,16 +433,17 @@ onMounted(load)
   text-align: center;
   font-size: 12.5px;
   font-weight: 600;
-  color: #475569;
+  color: var(--tp-muted);
 }
 
 .cal-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   border-left: 1px solid var(--tp-border);
   border-top: 1px solid var(--tp-border);
 }
 .cal-cell {
+  min-width: 0;
   min-height: 108px;
   padding: 6px;
   border-right: 1px solid var(--tp-border);
@@ -448,7 +458,7 @@ onMounted(load)
   background: var(--tp-bg-card);
 }
 .cal-cell.is-weekend {
-  background: #f8fbff;
+  background: var(--tp-bg-subtle);
 }
 .cal-cell.is-other-month {
   background: var(--tp-bg-page);
@@ -456,7 +466,7 @@ onMounted(load)
 }
 .cal-cell.is-today {
   background: var(--tp-primary-soft);
-  box-shadow: inset 0 0 0 2px #93c5fd;
+  box-shadow: inset 0 0 0 2px var(--tp-accent);
 }
 
 .cell-head {
@@ -488,17 +498,23 @@ onMounted(load)
 .cell-date {
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--tp-ink);
+}
+button.cell-date {
+  padding: 2px 4px;
+  border: 0;
+  cursor: pointer;
+  background: transparent;
 }
 .is-today .cell-date {
-  color: #1d4ed8;
+  color: var(--tp-accent);
 }
 .cell-add {
   margin-left: auto;
   opacity: 0;
   transition: opacity 0.15s ease;
 }
-.cal-cell:hover .cell-add {
+.cal-cell:hover .cell-add, .cal-cell:focus-within .cell-add {
   opacity: 1;
 }
 
@@ -526,7 +542,7 @@ onMounted(load)
   filter: brightness(0.96);
 }
 .cal-item .item-time {
-  color: #64748b;
+  color: var(--tp-muted);
   font-variant-numeric: tabular-nums;
   flex: none;
 }
@@ -560,7 +576,7 @@ onMounted(load)
 .cell-more {
   border: none;
   background: none;
-  color: #2563eb;
+  color: var(--tp-accent);
   font-size: 11.5px;
   cursor: pointer;
   padding: 0 6px;
@@ -568,6 +584,7 @@ onMounted(load)
 }
 
 .drawer-item {
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--tp-border);
@@ -579,6 +596,7 @@ onMounted(load)
 }
 .drawer-item-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -590,7 +608,7 @@ onMounted(load)
   margin-top: 6px;
   font-size: 14px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--tp-ink);
 }
 .drawer-item-meta {
   margin-top: 4px;
@@ -603,5 +621,26 @@ onMounted(load)
   padding: 0 6px;
   border-radius: 4px;
   background: var(--tp-bg-subtle);
+}
+.drawer-item-time,.drawer-item-meta,.drawer-item-cont{color:var(--tp-muted)}
+.drawer-add{margin-bottom:14px}
+.compact-day,.compact-guide{display:none}
+@container (max-width: 840px){
+  .cal-title-wrap{justify-content:space-between;gap:8px;width:100%}
+  .cal-title{font-size:15px}
+  .cal-title-wrap .el-button{padding-inline:10px}
+  .legend-item,.cell-head,.cell-body{display:none}
+  .compact-guide{display:block;line-height:1.5}
+  .cal-cell{min-height:0;padding:0}
+  .compact-day{display:flex;flex-direction:column;align-items:center;gap:5px;
+    background:none;border:none;cursor:pointer;width:100%;min-height:61px;padding:8px 0;font:inherit}
+  .day-count{display:block;min-width:22px;padding:1px 3px;border-radius:6px;
+    font-size:12px;line-height:18px;background:var(--tp-action);color:white}
+  .compact-day:hover,.compact-day:focus-visible{background:var(--tp-tint)}
+  .compact-day:focus-visible{outline-offset:-2px}
+}
+@container (max-width: 360px){
+  .cal-title-wrap .el-button{padding-inline:8px}
+  .cal-title{font-size:14px;letter-spacing:0}
 }
 </style>

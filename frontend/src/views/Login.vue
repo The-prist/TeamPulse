@@ -1,204 +1,191 @@
-<!--
-  登录页。
-  - 走 /api/v1/auth/login 换取 JWT，不再像旧版那样先拿「登录成功」字符串再查角色
-  - 登录后按角色与面板偏好决定落点：管理员未选面板 → /entry；否则进入上次使用的面板
--->
 <template>
-  <div class="login-page">
-    <!-- 实时天空：底色、太阳位置与颜色、星星、云都按北京时间渲染；左上角是调试卡片 -->
-    <LoginSky />
+  <main class="login-page">
+    <header class="login-top">
+      <div class="brand-lockup"><PulseMark aria-hidden="true"/>TeamPulse</div>
+      <nav aria-label="显示选项">
+        <button class="weather-toggle" type="button" @click="weatherOpen = true">
+          <el-icon aria-hidden="true"><PartlyCloudy /></el-icon>天气
+        </button>
+        <button class="theme-btn" type="button" :aria-label="themeLabel" :title="themeLabel" @click="toggleTheme">
+          <el-icon aria-hidden="true"><component :is="dark ? Sunny : Moon" /></el-icon>
+        </button>
+      </nav>
+    </header>
 
-    <div class="login-panel">
-      <!-- 左侧品牌区 -->
-      <div class="brand">
-        <div class="brand-content">
-          <div class="logo-row">
-            <div class="logo-mark">TP</div>
-            <span class="logo-text">TeamPulse</span>
-          </div>
-          <h1 class="headline">团队协作<br />与物联网考勤</h1>
-          <p class="subline">
-            日程、看板、工作日志与 ESP32 打卡机共用一套账号体系，<br />
-            打卡数据经 MQTT 实时落到考勤看板。
-          </p>
-          <ul class="feature-list">
-            <li><span class="dot"></span>JWT 无状态认证，接口统一错误码</li>
-            <li><span class="dot"></span>设备 HMAC 签名 + nonce 防重放</li>
-            <li><span class="dot"></span>迟到/早退自动判定与日汇总</li>
-          </ul>
-
-          <!-- 访客位置与当前天气：登录页的天空就是按这里的数据渲染的 -->
-          <div class="sky-card">
-            <div class="sky-main">
-              <el-icon class="sky-icon" aria-hidden="true"><component :is="weatherIcon" /></el-icon>
-              <span class="sky-temp">{{ temperature === null ? '--' : temperature }}<em>°C</em></span>
-              <span class="sky-weather">{{ sky.bucketLabel }}</span>
-              <span v-if="sky.cloudCover !== null" class="sky-cover">云量 {{ sky.cloudCover }}%</span>
-            </div>
-            <div class="sky-place">
-              <span class="sky-pin" aria-hidden="true">◎</span>
-              <span class="sky-place-text">{{ sky.placeLabel }}</span>
-              <button type="button" class="sky-change" @click="openRegion">
-                {{ sky.isManual ? '已手动选择' : '修改' }}
-              </button>
-            </div>
-            <div class="sky-note">
-              <span v-if="sky.ipCity">IP 定位：{{ sky.ipCity }}</span>
-              <span v-else>IP 定位不可用，按默认城市展示</span>
-              <button v-if="sky.isManual" type="button" class="sky-reset" @click="resetRegion">
-                恢复 IP 定位
-              </button>
-            </div>
-          </div>
-        </div>
+    <section class="brand" aria-label="TeamPulse 文件与知识工作台">
+      <div class="brand-content">
+        <h2>文件与知识工作台</h2>
+        <p>整理团队文件，通过知识图谱发现资料之间的联系，从回答直接回到原文。</p>
+        <!-- 一组文件沿着图谱汇入同一个文件夹。 -->
+        <svg class="paper-graph" viewBox="0 0 510 340" fill="none" aria-hidden="true">
+          <defs>
+            <pattern id="tp-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+              <circle cx="11" cy="11" r="1" fill="#b1e8d5" opacity=".23"/>
+            </pattern>
+            <linearGradient id="tp-folder" x1="174" y1="166" x2="316" y2="299" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#36b69d"/><stop offset="1" stop-color="#0a806e"/>
+            </linearGradient>
+            <linearGradient id="tp-sheet" x1="186" y1="73" x2="283" y2="212" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#fbfffb"/><stop offset="1" stop-color="#b7e8d8"/>
+            </linearGradient>
+          </defs>
+          <rect x="0" y="0" width="510" height="340" fill="url(#tp-dots)"/>
+          <g stroke="#7cdcc1" stroke-width="1.6" stroke-linejoin="round">
+            <path d="M56 102h43c20 0 16 42 39 42h45M48 251h21c30 0 27-41 56-41h38M341 116h27c21 0 17-53 43-53h28M331 224h42c27 0 25 47 52 47h22"/>
+            <path d="M119 128V69c0-22 16-22 30-22h25M392 90v48c0 22 13 23 31 23h36M371 224v53c0 19-8 26-31 26h-30" stroke-dasharray="4 6" opacity=".7"/>
+            <g fill="#103f3b">
+              <circle cx="119" cy="123" r="6"/><circle cx="393" cy="90" r="6"/>
+              <circle cx="371" cy="224" r="6"/><circle cx="92" cy="234" r="5"/>
+              <circle cx="174" cy="47" r="5"/><circle cx="459" cy="161" r="5"/>
+            </g>
+          </g>
+          <g fill="#f6bf72"><circle cx="48" cy="251" r="7"/><circle cx="310" cy="303" r="4"/><circle cx="119" cy="123" r="3"/></g>
+          <g transform="translate(29 75)" stroke="#bcf5de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="54" height="54" rx="15" fill="#16544f" stroke="#488779" stroke-width="1.5"/>
+            <path d="M17 14h14l6 6v20H17zM30 14v8h7M22 28h10M22 33h7"/>
+          </g>
+          <g transform="translate(413 36)" stroke="#ffe0ac" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="54" height="54" rx="15" fill="#234c42" stroke="#bfa574" stroke-width="1.5"/>
+            <path d="M26 12c-1 10-4 13-13 15 9 1 12 4 13 14 2-10 5-13 14-14-9-2-12-5-14-15ZM38 12v7m-3-3h6"/>
+          </g>
+          <g transform="translate(420 244)" stroke="#bcf5de" stroke-width="2" stroke-linecap="round">
+            <rect width="54" height="54" rx="15" fill="#16544f" stroke="#488779" stroke-width="1.5"/>
+            <path d="M17 34l9-14 10 14H17"/><g fill="#16544f"><circle cx="17" cy="34" r="4"/><circle cx="37" cy="34" r="4"/><circle cx="26" cy="19" r="4"/></g>
+          </g>
+          <path d="M139 126q0-11 11-11h64l18 17h114q11 0 11 11v115H139z" fill="#087969" stroke="#61cfb0" stroke-width="1.6"/>
+          <g transform="rotate(12 265 144)">
+            <rect x="204" y="62" width="127" height="155" rx="8" fill="#eeb36e"/>
+            <path d="M229 84h77m-77 13h49" stroke="#fff3d3" stroke-width="5" stroke-linecap="round"/>
+          </g>
+          <g transform="rotate(-9 233 143)">
+            <path d="M171 61q0-9 9-9h102l27 27v142H171z" fill="url(#tp-sheet)"/>
+            <path d="M282 52v22q0 5 5 5h22" fill="#73c6b3"/>
+            <path d="M192 85h55" stroke="#117967" stroke-width="7" stroke-linecap="round"/>
+            <path d="M192 108h94m-94 14h69m-69 14h82" stroke="#80bdb2" stroke-width="5" stroke-linecap="round"/>
+          </g>
+          <path d="M129 166q-2-13 12-13h70q7 0 14 7l10 10h109q10 0 13 10l15 80q2 13-12 13H160q-10 0-12-11z" fill="url(#tp-folder)" stroke="#88e7ce" stroke-width="1.7"/>
+          <path d="M154 168h50" stroke="#e2fff3" stroke-width="4.5" stroke-linecap="round"/>
+          <path d="M220 223h18l7-14 9 28 10-22 4 8h14" stroke="#eafff7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
       </div>
+    </section>
 
-      <!-- 连续失败后要求过验证码 -->
-      <el-dialog
-        v-model="captchaOpen"
-        title="安全验证"
-        width="392px"
-        align-center
-        append-to-body
-        destroy-on-close
-        class="captcha-dialog"
-        @open="onCaptchaOpen"
-      >
-        <p class="captcha-tip">密码已连续输错 {{ failCount }} 次，拖动滑块完成验证后继续</p>
-        <p class="captcha-progress">
-          本机已失败 <b>{{ guard.ipFailures }}</b> / 10 次，达到 10 次将临时限制登录 10 分钟
-        </p>
-        <p class="captcha-forgot">忘记了您的密码？请联系您的主管或服务器管理员重置密码。</p>
-        <div class="captcha-body">
-          <CaptchaSlider ref="captchaRef" @verified="onCaptchaVerified" />
-        </div>
-      </el-dialog>
-
-      <!-- 城市选择：省 → 市 → 区 三级联动 -->
-      <el-dialog
-        v-model="regionOpen"
-        title="选择你所在的城市"
-        width="420px"
-        align-center
-        append-to-body
-        class="region-dialog"
-      >
-        <p class="region-tip">用于展示当地天气与天色；只保存城市名，不保存 IP。</p>
-        <el-cascader
-          v-model="regionPath"
-          :options="regionOptions"
-          :props="{ expandTrigger: 'click' }"
-          filterable
-          clearable
-          separator=" / "
-          placeholder="省 / 市 / 区"
-          style="width: 100%"
-          @change="onRegionChange"
-        />
-        <template #footer>
-          <el-button @click="regionOpen = false">取消</el-button>
-          <el-button type="primary" :loading="sky.loading" @click="applyRegion">确定</el-button>
-        </template>
-      </el-dialog>
-
-      <!-- 右侧表单区 -->
-      <div class="form-side">
-        <el-card class="form-card" shadow="never">
-          <h2 class="form-title">登录</h2>
-          <p class="form-subtitle">请使用企业账号登录</p>
-
-          <el-form
-            ref="formRef"
-            :model="form"
-            :rules="rules"
-            label-position="top"
-            @submit.prevent="handleLogin"
-          >
-            <el-form-item label="用户名" prop="username">
-              <el-input
-                v-model="form.username"
-                size="large"
-                placeholder="请输入用户名"
-                clearable
-                :prefix-icon="User"
-                autocomplete="username"
-              />
-            </el-form-item>
-
+    <section class="form-side" aria-labelledby="login-title">
+      <div class="form-card">
+        <h1 id="login-title">登录 TeamPulse</h1>
+        <p class="form-subtitle">使用团队分配的账号进入工作空间。</p>
+        <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="handleLogin">
+          <el-form-item label="用户名" prop="username">
+            <el-input ref="usernameRef" v-model="form.username" size="large" placeholder="请输入用户名" clearable
+              :prefix-icon="User" autocomplete="username" name="username" autocapitalize="none" spellcheck="false"
+              :readonly="loading" @input="loginError = ''" />
+          </el-form-item>
+          <div class="password-group">
             <el-form-item label="密码" prop="password">
-              <el-input
-                v-model="form.password"
-                type="password"
-                size="large"
-                placeholder="请输入密码"
-                show-password
-                :prefix-icon="Lock"
-                autocomplete="current-password"
-                @keyup.enter="handleLogin"
-              />
+              <el-input ref="passwordRef" v-model="form.password" type="password" size="large" placeholder="请输入密码"
+                show-password :prefix-icon="Lock" autocomplete="current-password" name="password" :readonly="loading"
+                @input="loginError = ''" @keydown="syncCaps" @keyup="syncCaps" @blur="capsOn = false" />
             </el-form-item>
-
-            <el-button
-              ref="loginBtnRef"
-              type="primary"
-              size="large"
-              class="submit-btn"
-              :class="{ 'is-failed': loginFailed }"
-              :loading="loading"
-              :disabled="isBlocked"
-              @click="handleLogin"
-            >
-              {{ loading ? '登录中…' : '登 录' }}
-            </el-button>
-          </el-form>
-
-          <div v-if="isBlocked" class="block-tip">
-            <el-icon><InfoFilled /></el-icon>
-            登录尝试过于频繁，已临时限制登录，请 {{ blockedMinutes }} 分钟后重试
+            <button type="button" class="link-btn forgot" @click="helpOpen = true">忘记密码？</button>
           </div>
-
-          <div v-else-if="guard.ipFailures > 0 || captchaTriggered" class="guard-tip">
-            <el-icon><InfoFilled /></el-icon>
-            本机连续失败 <b>{{ guard.ipFailures }}</b> / 10 次，达到 10 次将临时限制登录 10 分钟
+          <div class="notices" aria-live="polite">
+            <p v-if="capsOn" class="notice">大写锁定已开启，请检查密码大小写。</p>
+            <p v-if="isBlocked" class="notice error">登录尝试过于频繁，请在 {{ blockedMinutes }} 分钟后重试。</p>
+            <template v-else>
+              <p v-if="loginError" class="notice error">{{ loginError }}</p>
+              <p v-if="guard.ipFailures > 0" class="notice">当前网络已连续失败 {{ guard.ipFailures }} 次，达到 10 次将暂停登录 10 分钟。</p>
+            </template>
           </div>
-
-          <div v-if="captchaTriggered" class="forgot-tip">
-            <el-icon><InfoFilled /></el-icon>
-            忘记了您的密码？请联系您的主管或服务器管理员重置密码。
-          </div>
-
-          <div class="hint-box">
-            <el-icon><InfoFilled /></el-icon>
-            <div>
-              首次启动会自动创建管理员账号
-              <code>admin / admin123</code>，登录后请立即修改密码。
-            </div>
-          </div>
-        </el-card>
+          <el-button ref="loginBtnRef" type="primary" native-type="submit" size="large" class="submit-btn"
+            :class="{ 'is-failed': loginFailed }" :loading="loading" :disabled="isBlocked">
+            {{ loading ? '登录中…' : '登录' }}
+          </el-button>
+        </el-form>
+        <div class="form-footer">还没有账号？<button type="button" class="link-btn" @click="helpOpen = true">如何获取账号</button></div>
       </div>
-    </div>
-  </div>
+    </section>
+
+    <el-dialog v-model="helpOpen" title="账号与密码帮助" width="min(400px, 92vw)" align-center append-to-body>
+      <div class="help-copy">
+        <h3>获取账号</h3>
+        <p>请联系团队管理员创建账号并分配权限。登录时填写管理员提供的用户名。</p>
+        <h3>忘记密码</h3>
+        <p>请联系主管或管理员重置密码。登录后，在用户工作台的「个人信息」中修改密码。</p>
+      </div>
+      <template #footer><el-button type="primary" @click="helpOpen = false">返回登录</el-button></template>
+    </el-dialog>
+
+    <el-dialog v-model="captchaOpen" title="安全验证" width="min(392px, 100vw)" align-center append-to-body
+      destroy-on-close class="captcha-dialog" @open="onCaptchaOpen">
+      <p class="captcha-tip">请拖动滑块完成验证，再登录。</p>
+      <p class="captcha-tip">当前网络已连续失败 {{ guard.ipFailures }} 次，达到 10 次将暂停登录 10 分钟。</p>
+      <div class="captcha-body"><CaptchaSlider ref="captchaRef" @verified="onCaptchaVerified" /></div>
+    </el-dialog>
+
+    <el-dialog v-model="weatherOpen" title="天气与天空" fullscreen append-to-body destroy-on-close
+      :show-close="false" class="weather-view">
+      <template #header><span class="sr-weather">天气与天空</span></template>
+      <LoginSky/>
+      <button type="button" class="weather-back" @click="weatherOpen = false"><el-icon><Close /></el-icon>返回登录</button>
+      <div class="weather-panel login-panel">
+        <div class="weather-report">
+          <el-icon aria-hidden="true"><component :is="weatherIcon" /></el-icon>
+          <strong>{{ temperature === null ? '--' : temperature }} °C</strong>
+          {{ sky.bucketLabel }}<span v-if="sky.cloudCover !== null">云量 {{ sky.cloudCover }}%</span>
+        </div>
+        <div>{{ sky.placeLabel }} <button type="button" @click="openRegion">更换城市</button></div>
+        <div v-if="sky.isManual"><button type="button" @click="resetRegion">恢复自动定位</button></div>
+        <div v-else>{{ sky.ipCity ? '网络定位到' + sky.ipCity : '未获取到位置，按默认城市展示' }}</div>
+      </div>
+    </el-dialog>
+    <el-dialog v-model="regionOpen" title="选择城市" width="min(420px, 92vw)" align-center append-to-body class="region-dialog">
+      <p class="captcha-tip">选择用于显示天气的城市，偏好保存在当前浏览器。</p>
+      <el-cascader v-model="regionPath" :options="regionOptions" :props="{ expandTrigger: 'click' }"
+        filterable clearable separator=" / " placeholder="省 / 市 / 区" style="width: 100%" />
+      <template #footer>
+        <el-button @click="regionOpen = false">取消</el-button>
+        <el-button type="primary" :loading="sky.loading" :disabled="!regionPath?.[1]" @click="applyRegion">确定</el-button>
+      </template>
+    </el-dialog>
+  </main>
 </template>
 
 <script setup>
 import CaptchaSlider from '@/components/CaptchaSlider.vue'
-import LoginSky from '@/components/LoginSky.vue'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { InfoFilled, Lock, User } from '@element-plus/icons-vue'
-import { Cloudy, Drizzling, Lightning, Moon, MostlyCloudy, PartlyCloudy, Pouring, Sunny, Sunrise } from '@element-plus/icons-vue'
+import { Close, Lock, User } from '@element-plus/icons-vue'
+import { Cloudy, Drizzling, Lightning, Moon, MostlyCloudy, PartlyCloudy, Pouring, Sunny } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { loginGuardApi } from '@/api'
 import { useSkyStore } from '@/stores/sky'
-import { applyTimeBasedTheme } from '@/utils/theme'
+import { applyTimeBasedTheme, currentTheme, markThemeManual, setTheme } from '@/utils/theme'
 import { circleTransition } from '@/utils/pageTransition'
-import { computed, nextTick } from 'vue'
 
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 
+const dark = ref(currentTheme() === 'dark')
+const themeLabel = computed(() => dark.value ? '切换到浅色模式' : '切换到深色模式')
+function toggleTheme() {
+  dark.value = !dark.value
+  markThemeManual()
+  setTheme(dark.value ? 'dark' : 'light')
+}
+
+const usernameRef = ref(null)
+const passwordRef = ref(null)
+const helpOpen = ref(false)
+const weatherOpen = ref(false)
+const capsOn = ref(false)
+const loginError = ref('')
+function syncCaps(event) {
+  capsOn.value = Boolean(event.getModifierState?.('CapsLock'))
+}
+
+const LoginSky = defineAsyncComponent(() => import('@/components/LoginSky.vue'))
 const sky = useSkyStore()
 const regionOpen = ref(false)
 const regionPath = ref([])
@@ -224,10 +211,6 @@ async function openRegion() {
   regionPath.value = sky.manual
     ? [sky.manual.province, sky.manual.city, sky.manual.district].filter(Boolean)
     : [sky.province, sky.city, sky.district].filter(Boolean)
-}
-
-function onRegionChange(value) {
-  regionPath.value = value || []
 }
 
 async function applyRegion() {
@@ -257,11 +240,8 @@ const FAIL_KEY = 'tp_login_fail_count'
 const CAPTCHA_THRESHOLD = 5
 const failCount = ref(Number(sessionStorage.getItem(FAIL_KEY) || 0))
 const captchaOpen = ref(false)
-const captchaPassed = ref(false)
 /** 服务端发放的一次性票据（一次性，用掉就要重新验） */
 const captchaTicket = ref('')
-/** 是否已经触发过验证码：一旦触发，之后每次登录都要重新验证 */
-const captchaTriggered = ref(false)
 /** 服务端返回的防护状态（失败计数 / 是否拉黑 / 剩余秒数） */
 const guard = ref({ userFailures: 0, ipFailures: 0, captchaRequired: false, blocked: false, blockedRemainingSeconds: 0 })
 
@@ -289,23 +269,20 @@ const blockedMinutes = computed(() => Math.max(1, Math.round(blockedSeconds.valu
 const isBlocked = computed(() => blockedSeconds.value > 0)
 const captchaRef = ref(null)
 
-/**
- * 每次打开验证码弹窗都要重置：
- * ticket 是一次性的（上次已经用掉了），滑块也要换一道新题，
- * 否则第二次会看到上一次「已验证」的状态。
- */
-window.setInterval(() => {
-  nowTick.value = Date.now()
-}, 1000)
-
+let tickTimer
+let flashTimer
 onMounted(() => {
   refreshGuard()
+  tickTimer = window.setInterval(() => { nowTick.value = Date.now() }, 1000)
+})
+onBeforeUnmount(() => {
+  window.clearInterval(tickTimer)
+  window.clearTimeout(flashTimer)
 })
 
+// 票据只供下一次登录使用，每次重开验证都换新题。
 function onCaptchaOpen() {
-  captchaTriggered.value = true
   captchaTicket.value = ''
-  captchaPassed.value = false
   nextTick(() => captchaRef.value?.reload?.())
 }
 
@@ -320,7 +297,6 @@ function bumpFail() {
 
 function resetFail() {
   failCount.value = 0
-  captchaPassed.value = false
   try {
     sessionStorage.removeItem(FAIL_KEY)
   } catch {
@@ -329,9 +305,9 @@ function resetFail() {
 }
 
 function onCaptchaVerified(ticket) {
-  captchaPassed.value = true
   captchaTicket.value = ticket || ''
   captchaOpen.value = false
+  loginError.value = ''
   // 刻意不重置失败计数：票据一次性，验证只对紧接着这一次登录有效，
   // 再错一次就要重新验（符合「触发之后每错一次验一次」的要求）
   ElMessage.success('验证通过，请重新登录')
@@ -340,13 +316,14 @@ const loading = ref(false)
 const form = reactive({ username: '', password: '' })
 
 const rules = {
-  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
+  username: [{ required: true, whitespace: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 }
 
 /** 登录成功后要去哪 */
 function targetAfterLogin() {
-  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+  const back = route.query.redirect
+  const redirect = typeof back === 'string' && back.startsWith('/u/') ? back : ''
   if (!auth.canUseAdminPanel) return redirect || '/u/home'
   const preferred = localStorage.getItem('preferredPanel')
   if (!preferred) return '/entry'
@@ -358,7 +335,8 @@ function flashLoginError() {
   loginFailed.value = false
   nextTick(() => {
     loginFailed.value = true
-    window.setTimeout(() => {
+    window.clearTimeout(flashTimer)
+    flashTimer = window.setTimeout(() => {
       loginFailed.value = false
     }, 560)
   })
@@ -370,11 +348,24 @@ function flashLoginError() {
  */
 async function playLoginTransition(target) {
   const btn = loginBtnRef.value?.$el ?? loginBtnRef.value
-  await circleTransition({ origin: btn, navigate: () => router.replace(target).catch(() => {}) })
+  const navigate = () => router.replace(target)
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return navigate()
+  await circleTransition({ origin: btn, navigate, expandMs: 230, shrinkMs: 180 })
 }
 
+let submitting = false
 async function handleLogin() {
-  if (loading.value) return
+  if (submitting) return
+  submitting = true
+  try {
+    await login()
+  } finally {
+    submitting = false
+  }
+}
+
+async function login() {
+  loginError.value = ''
 
   // ① IP 被拉黑中：直接提示，不发请求
   if (isBlocked.value) {
@@ -387,10 +378,12 @@ async function handleLogin() {
   //    让后端把这次失败计入 IP 计数，否则 10 次拉黑永远触发不到。
   //    没有 ticket 时后端会返回 40101，前端收到后再弹新题。
 
-  // ② 表单没填/格式不对：同样算一次"点了没进去"，变红并计数
+  // ③ 表单没填/格式不对：同样算一次"点了没进去"，变红并计数
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) {
     flashLoginError()
+    if (!form.username.trim()) usernameRef.value?.focus()
+    else passwordRef.value?.focus()
     bumpFail()
     // 表单没填/格式不对时请求不会到认证接口，服务端统计不到，
     // 这里显式登记一次，保证「N/10」与服务端一致
@@ -403,7 +396,6 @@ async function handleLogin() {
       /* 登记失败不影响登录流程 */
     }
     if (failCount.value >= CAPTCHA_THRESHOLD) {
-      captchaTriggered.value = true
       captchaOpen.value = true
     }
     return
@@ -419,8 +411,11 @@ async function handleLogin() {
     ElMessage.success('登录成功')
   } catch (error) {
     flashLoginError()
+    if (error?.code === 40100) {
+      loginError.value = '登录失败，请核对用户名和密码。'
+      passwordRef.value?.focus()
+    }
     bumpFail()
-    captchaPassed.value = false
     captchaTicket.value = ''
     // 40103 / HTTP 429：IP 被拉黑，设置倒计时
     if (error?.code === 40103 || error?.code === 429) {
@@ -430,10 +425,8 @@ async function handleLogin() {
     } else if (error?.code === 40101 || error?.code === 423) {
       // 40101：只弹验证码，不额外提示（避免和拦截器重复）
       // 服务端要求验证码：被动弹出新题（说明这次请求已被计入失败次数）
-      captchaTriggered.value = true
       captchaOpen.value = true
     } else if (failCount.value >= CAPTCHA_THRESHOLD) {
-      captchaTriggered.value = true
       captchaOpen.value = true
       ElMessage.warning('连续输错 5 次，请完成安全验证')
     }
@@ -448,399 +441,131 @@ async function handleLogin() {
 
 <style scoped>
 .login-page {
-  position: relative;
-  /* 100vh + 上下 padding 会撑出竖向滚动条，用 border-box 把 padding 算进高度 */
-  box-sizing: border-box;
+  --edge: clamp(32px, 5vw, 100px);
+  color: var(--tp-ink);
+  background: var(--tp-surface);
+  display: grid;
+  grid-template-columns: 49% 1fr;
   min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 32px 20px;
-  /* 兜底底色：实际天空由 LoginSky 的 canvas 整片绘制 */
-  background: #0a1729;
-  overflow: hidden;
-}
-
-.login-panel {
+  min-height: 100svh;
   position: relative;
-  z-index: 1;
-  /* 暗色下多出 1px 边框：用 border-box 保证昼夜两种状态的几何完全一致 */
-  box-sizing: border-box;
-  display: grid;
-  grid-template-columns: 1.05fr 1fr;
-  width: 100%;
-  max-width: 940px;
-  min-height: 520px;
-  border-radius: 18px;
-  overflow: hidden;
-  background: #fff;
-  box-shadow: 0 24px 64px -16px rgba(2, 6, 23, 0.65);
-}
-
-/* ---------- 品牌区 ---------- */
-.brand {
-  position: relative;
-  display: flex;
-  align-items: center;
-  padding: 48px 44px;
-  color: #f8fafc;
-  background: linear-gradient(150deg, #1d4ed8 0%, #0ea5e9 55%, #06b6d4 100%);
-}
-.brand::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle at 78% 18%, rgba(255, 255, 255, 0.32), transparent 58%);
-  pointer-events: none;
-}
-.brand-content {
-  position: relative;
-  z-index: 1;
-}
-.logo-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 28px;
-}
-.logo-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
-  display: grid;
-  place-items: center;
-  font-weight: 700;
-  font-size: 15px;
-  letter-spacing: 0.5px;
-  background: rgba(255, 255, 255, 0.22);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-}
-.logo-text {
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-}
-.headline {
-  margin: 0 0 14px;
-  font-size: 30px;
-  line-height: 1.32;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-}
-.subline {
-  margin: 0 0 26px;
-  font-size: 13px;
-  line-height: 1.75;
-  color: rgba(248, 250, 252, 0.86);
-}
-.feature-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 11px;
-}
-.feature-list li {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 12.5px;
-  color: rgba(248, 250, 252, 0.9);
-}
-.dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #a5f3fc;
-  box-shadow: 0 0 0 3px rgba(165, 243, 252, 0.26);
-  flex: none;
-}
-
-/* ---------- 表单区 ---------- */
-.sky-card {
-  margin-top: 26px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(6px);
-  max-width: 380px;
-}
-
-.sky-main {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.sky-icon {
-  font-size: 24px;
-  line-height: 1;
-  color: #ffffff;
-}
-
-.sky-temp {
-  font-size: 26px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  color: #ffffff;
-}
-
-.sky-temp em {
-  font-size: 13px;
-  font-style: normal;
-  opacity: 0.8;
-  margin-left: 2px;
-}
-
-.sky-weather {
   font-size: 14px;
-  font-weight: 500;
-  color: #eaf4ff;
 }
-
-.sky-cover {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.72);
+.login-top, .login-top nav, .login-top button, .brand-lockup, .form-footer,
+.weather-report, .weather-back { display: flex; align-items: center; }
+.login-top {
+  box-sizing: border-box;
+  position: absolute;
+  top: clamp(20px, 5vh, 56px);
+  width: 100%;
+  padding: 0 var(--edge);
+  justify-content: space-between;
 }
-
-.sky-place {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.9);
-}
-
-.sky-pin {
-  opacity: 0.8;
-}
-
-.sky-place-text {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sky-change {
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-  font-size: 12px;
-  padding: 2px 9px;
-  border-radius: 8px;
+.login-top nav { gap: 12px; color: var(--tp-muted); }
+.brand-lockup { color: #f6fffb; gap: 11px; font: 650 23px/1.2 'Segoe UI', sans-serif; letter-spacing: -.7px; }
+.brand-lockup :deep(svg) { outline: 1px solid #80d9be70; border-radius: 10px; }
+.login-top button, .link-btn, .weather-panel button, .weather-back {
   cursor: pointer;
-  transition: background 0.2s ease;
-}
-
-.sky-change:hover {
-  background: rgba(255, 255, 255, 0.24);
-}
-
-.sky-note {
-  margin-top: 7px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.62);
-}
-
-.sky-reset {
-  border: none;
   background: none;
-  color: rgba(255, 255, 255, 0.78);
-  text-decoration: underline;
-  font-size: 11.5px;
-  cursor: pointer;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  font: inherit;
+}
+.login-top button { justify-content: center; border-radius: 8px; gap: 6px; min-height: 40px; padding-inline: 10px; }
+.login-top button:hover { background: var(--tp-tint); color: var(--tp-accent); }
+.login-top .el-icon { font-size: 18px; }
+.login-page button:focus-visible, .weather-back:focus-visible, .weather-panel button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.brand {
+  display: grid;
+  align-items: center;
+  padding: 112px var(--edge) 48px;
+  background: #103f3b;
+  color: #f1fffa;
+}
+.brand-content { max-width: 540px; margin: auto; width: 100%; }
+.brand h2 { font-size: clamp(30px, 3vw, 46px); line-height: 1.35; font-weight: 650; margin: 0; }
+.brand p { max-width: 26em; font-size: clamp(15px, 1.14vw, 18px); line-height: 1.85; color: #b8dcd1; margin: 18px 0 0; }
+.paper-graph { display: block; width: 100%; max-height: 44vh; margin: clamp(32px, 6vh, 84px) auto 0; }
+.form-side { display: grid; align-items: center; justify-items: center; padding: 110px var(--edge) 76px; min-width: 0; }
+.form-card { width: min(100%, 388px); min-width: 0; }
+.form-card h1 { margin: 0; font-size: clamp(26px, 2.2vw, 32px); letter-spacing: -.5px; line-height: 1.45; }
+.form-subtitle { color: var(--tp-muted); margin: 9px 0 34px; line-height: 1.65; }
+.form-card :deep(.el-form-item) { margin-bottom: 25px; }
+.form-card :deep(.el-form-item__label) { font-size: 14px; color: var(--tp-ink); font-weight: 550; }
+.form-card :deep(.el-form-item__error) { padding-top: 5px; }
+.form-card :deep(.el-input__wrapper) { min-height: 45px; border-radius: 9px; }
+.form-card :deep(.el-input__prefix) { color: var(--tp-muted); font-size: 17px; }
+.form-card :deep(.el-input__inner) { font-size: 15px; }
+.password-group { position: relative; }
+.link-btn { color: var(--tp-accent); font-weight: 550; min-height: 32px; }
+.link-btn:hover, .weather-panel button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.forgot { position: absolute; top: -5px; right: -5px; font-size: 13px; }
+.notices { color: var(--el-color-warning); font-size: 13px; line-height: 1.6; }
+.notice { margin: 0 0 8px; }
+.notice.error { color: var(--el-color-danger); }
+.form-card .submit-btn { width: 100%; min-height: 46px; font-size: 16px; font-weight: 600; border-radius: 9px; margin-top: 4px; }
+.form-card .submit-btn.is-failed { background: var(--el-color-danger); border-color: var(--el-color-danger); color: white; }
+.form-footer { margin-top: 24px; justify-content: center; gap: 4px; color: var(--tp-muted); }
+.help-copy h3 { margin: 0 0 6px; font-size: 15px; color: var(--tp-ink); }
+.help-copy p, .captcha-tip { line-height: 1.75; color: var(--tp-muted); margin: 0 0 14px; }
+.captcha-body { display: grid; justify-content: center; }
+.captcha-body :deep(.cap-track) { border-color: var(--tp-line); background: var(--tp-canvas); }
+.captcha-body :deep(.cap-handle:not(.ok,.bad)) { background: var(--tp-action); }
+.captcha-body :deep(.cap-fill:not(.ok,.bad)) { background: var(--tp-tint); }
+.captcha-body :deep(.cap-hint), .captcha-body :deep(.cap-foot) { color: var(--tp-muted); }
+.captcha-body :deep(.cap-refresh) { color: var(--tp-accent); min-height: 28px; }
+.sr-weather { position: absolute; clip-path: inset(100%); }
+:global(.weather-view.el-dialog.is-fullscreen) {
+  max-width: none;
+  overflow: hidden;
+  background: #163e3b;
+  margin: 0;
+  border-radius: 0;
   padding: 0;
 }
-
-.region-tip {
-  margin: 0 0 12px;
-  font-size: 12.5px;
-  color: #64748b;
+.weather-back, .weather-panel {
+  position: fixed;
+  z-index: 1;
+  right: 24px;
+  background: #0b2c2bd9;
+  color: white;
+  border: 1px solid #ffffff45;
 }
-
-.form-side {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px 48px;
-  background: #fff;
+.weather-back { top: 20px; border-radius: 8px; padding: 10px 14px; gap: 6px; }
+.weather-panel { bottom: 24px; border-radius: 14px; padding: 16px 20px; line-height: 1.8; }
+.weather-panel button { color: #9df4d8; }
+.weather-report { gap: 10px; font-size: 15px; }
+.weather-report strong, .weather-report .el-icon { font-size: 20px; }
+@media (max-width: 780px) {
+  .login-page { --edge: clamp(22px, 6vw, 44px); display: flex; flex-direction: column; }
+  .login-top { position: static; padding-block: 20px; border-bottom: 1px solid var(--tp-line); }
+  .login-top nav { gap: 2px; }
+  .brand-lockup { color: var(--tp-ink); font-size: 20px; gap: 8px; }
+  .brand-lockup :deep(svg) { outline: none; }
+  .brand { display: none; }
+  .form-side { padding-block: clamp(52px, 10vh, 112px) 52px; }
+  .form-card :deep(.el-input__inner) { font-size: 16px; }
+  .weather-back { right: 12px; }
+  .weather-panel { bottom: 12px; right: 12px; }
 }
-.form-card {
-  width: 100%;
-  border: none;
-  /* 登录页的卡片嵌在白色表单区里，跟随全局淡蓝底会露出色块，这里保持透明 */
-  background: transparent;
-  box-shadow: none;
+@media (max-width: 360px) {
+  .login-page { --edge: 16px; }
+  .login-top button { padding-inline: 7px; }
+  :global(.captcha-dialog.el-dialog) { max-width: 100vw; }
 }
-/*
-  登录页的卡片固定亮色（天空负责氛围）。但全局暗色主题里有
-  `html.dark .el-input__wrapper { background:#131a22 }` 这类规则，
-  会把卡片里的输入框染黑，看起来像"只有输入框变了色"。
-  这里用更高的选择器权重把它固定成亮色。
-*/
-.form-card :deep(.el-input__wrapper) {
-  background-color: #ffffff;
-  box-shadow: 0 0 0 1px #c4d9f1 inset;
+@media (min-width: 361px) and (max-width: 380px) {
+  :global(.captcha-dialog.el-dialog) { max-width: calc(100vw - 8px); }
 }
-
-.form-card :deep(.el-input__wrapper:hover) {
-  box-shadow: 0 0 0 1px #a9c9ec inset;
+@media (max-height: 580px) {
+  .form-side { padding-block: 85px 30px; }
+  .form-subtitle { margin-bottom: 20px; }
 }
-
-.form-card :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 1px var(--tp-primary) inset;
-}
-
-.form-card :deep(.el-input__inner) {
-  color: #0f172a;
-}
-
-.form-card :deep(.el-input__inner::placeholder) {
-  color: #94a3b8;
-}
-
-.form-card :deep(.el-form-item__label) {
-  color: #334155;
-}
-
-.form-card :deep(.el-card__body) {
-  padding: 0;
-}
-.form-title {
-  margin: 0 0 6px;
-  font-size: 24px;
-  font-weight: 650;
-  color: #0f172a;
-}
-.form-subtitle {
-  margin: 0 0 26px;
-  font-size: 13px;
-  color: #64748b;
-}
-/* 登录失败：按钮变红（不抖动） */
-.submit-btn.is-failed {
-  background-color: #d64545 !important;
-  border-color: #d64545 !important;
-}
-
-/* 验证码弹窗 */
-.captcha-progress {
-  margin: -8px 0 10px;
-  font-size: 12px;
-  color: #2c5282;
-  text-align: center;
-}
-
-.captcha-progress b {
-  color: #c53030;
-}
-
-.captcha-forgot {
-  margin: -6px 0 14px;
-  font-size: 12px;
-  color: #b45309;
-  text-align: center;
-}
-
-.guard-tip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 2px 0 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  background: #eef4ff;
-  border: 1px solid #cddff8;
-  color: #2c5282;
-}
-
-.guard-tip b {
-  color: #c53030;
-}
-
-.forgot-tip,
-.block-tip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 2px 0 12px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.forgot-tip {
-  background: #fff7e6;
-  border: 1px solid #f5d9a8;
-  color: #8a5a00;
-}
-
-.block-tip {
-  background: #fdecec;
-  border: 1px solid #f3bcbc;
-  color: #a32b2b;
-}
-
-.captcha-body {
-  display: flex;
-  justify-content: center;
-}
-
-.captcha-tip {
-  margin: 0 0 14px;
-  font-size: 12.5px;
-  color: #64748b;
-  text-align: center;
-}
-
-.submit-btn {
-  width: 100%;
-  height: 44px;
-  margin-top: 4px;
-  font-size: 15px;
-  letter-spacing: 3px;
-  border-radius: 9px;
-}
-.hint-box {
-  display: flex;
-  gap: 8px;
-  margin-top: 22px;
-  padding: 11px 13px;
-  border-radius: 9px;
-  background: #f1f5f9;
-  color: #475569;
-  font-size: 12px;
-  line-height: 1.6;
-}
-.hint-box code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #e2e8f0;
-  color: #1d4ed8;
-  font-size: 11.5px;
-}
-
-/* 窄屏只保留表单 */
-@media (max-width: 860px) {
-  .login-panel {
-    grid-template-columns: 1fr;
-    max-width: 430px;
-    min-height: unset;
-  }
-  .brand {
-    display: none;
-  }
-  .form-side {
-    padding: 38px 30px;
-  }
+@media (max-height: 580px) and (max-width: 780px) {
+  .form-side { padding-block: 24px; }
+  .login-top { padding-block: 10px; }
 }
 </style>

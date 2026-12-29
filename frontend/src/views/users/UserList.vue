@@ -2,18 +2,18 @@
   <div class="admin-page">
     <div class="page-header">
       <h1 class="page-title">用户管理</h1>
-      <p class="page-subtitle">管理系统中的所有用户</p>
+      <p class="page-subtitle">查看成员的部门、角色和账号状态。</p>
     </div>
     
     <el-card class="content-card" shadow="never">
       <template #header>
         <div class="card-header">
           <span class="card-title">用户列表</span>
-          <div class="header-actions">
-            <el-input v-model="keyword" placeholder="搜索用户名/邮箱/昵称" clearable style="width: 260px" @keyup.enter.native="onSearch" />
-            <el-button type="primary" @click="onSearch" style="margin-left: 8px">搜索</el-button>
-            <el-button type="success" @click="openCreate" style="margin-left: 8px" v-if="auth.hasPerm('user:manage')">新增用户</el-button>
-          </div>
+          <form class="search-box" @submit.prevent="onSearch">
+            <el-input v-model="keyword" placeholder="搜索用户名/邮箱/昵称" aria-label="搜索用户" clearable @clear="onSearch" />
+            <el-button native-type="submit" :loading="loading">搜索</el-button>
+          </form>
+          <el-button type="primary" @click="openCreate" v-if="auth.hasPerm('user:manage')">新增用户</el-button>
         </div>
       </template>
   <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
@@ -29,10 +29,13 @@
   </el-alert>
   <el-table :data="users" size="small" style="width: 100%" :row-key="row => row.userId" v-loading="loading">
         <template #empty>
-          <el-empty description="暂无数据" />
+          <el-empty :description="keyword ? '没有匹配的用户，请尝试其他关键词' : '暂无用户'" />
         </template>
         <el-table-column prop="username" label="账号" width="120" />
         <el-table-column prop="nickname" label="姓名" width="110" />
+        <el-table-column prop="employeeNo" label="工号" width="104" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.employeeNo || '—' }}</template>
+        </el-table-column>
         <el-table-column label="部门" width="120">
           <template #default="{ row }">{{ deptName(row.departmentId) }}</template>
         </el-table-column>
@@ -74,19 +77,26 @@
     </el-card>
   </div>
 
-  <el-drawer v-model="drawer.visible" :title="drawer.title" size="40%">
-      <el-form :model="form" label-width="88px">
-        <el-form-item label="用户名"><el-input v-model="form.username" :disabled="!!form.userId"/></el-form-item>
-        <el-form-item label="密码"><el-input v-model="form.password" type="password" :placeholder="form.userId ? '留空则不修改密码' : '请输入初始密码'" /></el-form-item>
+  <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(490px, 100vw)" destroy-on-close :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving" @closed="form.password = ''">
+      <el-form ref="accountForm" :model="form" :rules="validation" :disabled="saving" label-position="top" scroll-to-error @submit.prevent>
+        <el-form-item label="用户名" prop="username"><el-input v-model.trim="form.username" maxlength="50" :disabled="!!form.userId"/></el-form-item>
+        <el-form-item v-if="!form.userId" label="密码" prop="password">
+          <el-input v-model="form.password" type="password" autocomplete="new-password" show-password placeholder="请输入 6 至 64 位初始密码" />
+        </el-form-item>
+        <el-form-item prop="employeeNo">
+          <template #label>工号 <HelpTip label="工号与考勤" text="工号用于匹配打卡记录。仅使用文件空间时可以不填。填写后如需更正，输入新的唯一工号即可。" /></template>
+          <el-input v-model.trim="form.employeeNo" placeholder="选填，可使用字母、数字、短横线和下划线" maxlength="32" />
+        </el-form-item>
         <el-form-item label="昵称"><el-input v-model="form.nickname"/></el-form-item>
-        <el-form-item label="邮箱"><el-input v-model="form.email"/></el-form-item>
+        <el-form-item label="邮箱" prop="email"><el-input v-model.trim="form.email"/></el-form-item>
         <el-form-item label="电话"><el-input v-model="form.phone"/></el-form-item>
         <el-form-item label="部门">
-          <el-select v-model="form.departmentId" placeholder="请选择部门" clearable style="width: 100%">
+          <el-select v-model="form.departmentId" placeholder="请选择部门" :clearable="!original.departmentId" style="width: 100%">
             <el-option v-for="d in departments" :key="d.departmentId" :label="d.deptName" :value="d.departmentId" />
           </el-select>
         </el-form-item>
-        <el-form-item label="角色">
+        <el-form-item>
+          <template #label>角色 <HelpTip label="角色与数据范围" text="角色决定可用的业务功能。括号内标明业务数据范围，个人文件始终保存在账号自己的空间中。" /></template>
           <el-select v-model="form.role" style="width: 100%">
             <el-option v-for="r in roles" :key="r.roleKey" :label="r.roleName + '（' + scopeText(r.dataScope) + '）'" :value="r.roleKey" />
           </el-select>
@@ -97,11 +107,12 @@
       <el-option label="停用" value="inactive" />
           </el-select>
         </el-form-item>
+        <p v-if="form.userId" class="account-note">用户可在自己的工作台打开「个人信息」修改密码。</p>
       </el-form>
       <template #footer>
         <div style="flex: 1; text-align: right">
-          <el-button @click="drawer.visible=false">取消</el-button>
-          <el-button type="primary" @click="submit">保存</el-button>
+          <el-button :disabled="saving" @click="drawer.visible=false">取消</el-button>
+          <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
         </div>
       </template>
     </el-drawer>
@@ -121,7 +132,20 @@ const currentPage = ref(1)
 const pageSize = ref(10)
 const keyword = ref('')
 const drawer = reactive({ visible: false, title: '' })
-const form = reactive({ userId: null, username: '', password: '', nickname: '', email: '', phone: '', role: 'employee', departmentId: null, status: 'active' })
+const form = reactive({ userId: null, username: '', password: '', employeeNo: '', nickname: '', email: '', phone: '', role: 'employee', departmentId: null, status: 'active' })
+
+const accountForm = ref()
+const saving = ref(false)
+const original = reactive({employeeNo:'', departmentId:null})
+const validation = {
+  username: [{required:true, min:3, max:50, message:'用户名需为 3 至 50 个字符', trigger:'blur'}],
+  email: [{required:true, type:'email', message:'请输入有效的邮箱地址', trigger:'blur'}],
+  password: [{required:true, min:6, max:64, whitespace:true, message:'请输入 6 至 64 位初始密码', trigger:'blur'}],
+  employeeNo: [
+    {pattern:/^[A-Za-z0-9_-]{0,32}$/, message:'工号只能包含字母、数字、短横线和下划线', trigger:'blur'},
+    {validator:(_,value,done)=>done(original.employeeNo && !value ? new Error('已有工号只能更换，不能留空') : undefined),trigger:'blur'}
+  ],
+}
 
 // 部门与角色字典（下拉选项）
 const departments = ref([])
@@ -198,16 +222,17 @@ function onSizeChange(val) {
 }
 
 function openCreate() {
-  Object.assign(form, { userId: null, username: '', password: '', nickname: '', email: '', phone: '', role: 'employee', status: 'active' })
+  Object.assign(original, {employeeNo:'', departmentId:null})
+  Object.assign(form, { userId: null, username: '', password: '', employeeNo: '', nickname: '', email: '', phone: '', role: 'employee', departmentId: null, status: 'active' })
   drawer.title = '新增用户'
   drawer.visible = true
 }
 
 async function openEdit(row) {
   try {
-    // 获取完整的用户信息，包括密码
     const userDetail = await userApi.detail(row.userId)
-    Object.assign(form, userDetail)
+    Object.assign(original, {employeeNo:userDetail.employeeNo, departmentId:userDetail.departmentId})
+    Object.assign(form, userDetail, { password: '', employeeNo: userDetail.employeeNo || '' })
     drawer.title = '编辑用户'
     drawer.visible = true
   } catch (e) {
@@ -216,31 +241,37 @@ async function openEdit(row) {
 }
 
 async function submit() {
+  if (saving.value || !await accountForm.value?.validate().catch(()=>false)) return
+  saving.value = true
   try {
+    const { nickname, email, phone, employeeNo, role, departmentId, status } = form
+    const details = { nickname, email, phone, employeeNo, role, status }
     if (form.userId) {
-      // 编辑用户：包含密码字段，如果密码为空则后端不更新密码
-      const payload = { username: form.username, nickname: form.nickname, email: form.email, phone: form.phone, role: form.role, departmentId: form.departmentId, status: form.status }
-      if (form.password && form.password.trim()) {
-        payload.password = form.password
-      }
-      await userApi.update(form.userId, payload)
+      await userApi.update(form.userId, { ...details, departmentId })
       ElMessage.success('更新成功')
     } else {
-      // 新增用户：密码必填
-      if (!form.password || !form.password.trim()) {
-        ElMessage.warning('请输入初始密码')
-        return
+      const created = await userApi.create({ ...details, username:form.username, password:form.password })
+      form.userId = created.userId
+      form.password = ''
+      original.employeeNo = employeeNo
+      // Department assignment belongs to the update endpoint. On partial success
+      // stay in edit mode so retrying cannot create another account.
+      if (departmentId != null) {
+        try {
+          await userApi.update(created.userId, { departmentId })
+        } catch {
+          drawer.title = '编辑用户'
+          ElMessage.warning('账号已创建，部门未保存。请确认部门后再点保存。')
+          await load()
+          return
+        }
       }
-      const payload = { username: form.username, password: form.password, nickname: form.nickname, email: form.email, phone: form.phone, role: form.role, departmentId: form.departmentId, status: form.status }
-      // POST /user 返回 { userId }
-      const res = await userApi.create(payload)
-      if (res && res.userId) form.userId = res.userId
       ElMessage.success('创建成功')
     }
     drawer.visible = false
     await load()
-  } catch (e) {
-    ElMessage.error('保存失败：' + (e.message || ''))
+  } finally {
+    saving.value = false
   }
 }
 
@@ -261,53 +292,31 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.admin-page {
-  padding: 24px;
-  background-color: var(--tp-bg-page);
-  min-height: 100vh;
-}
-
-.page-header {
-  margin-bottom: 24px;
-}
-
-.page-title {
-  font-size: 24px;
-  font-weight: 600;
-  color: #1f2937;
-  margin: 0 0 8px 0;
-}
-
-.page-subtitle {
-  font-size: 14px;
-  color: #6b7280;
-  margin: 0;
-}
-
-.content-card {
-  border-radius: 8px;
-  border: 1px solid #e5e7eb;
-}
-
+.admin-page { min-width: 0; }
+.page-header { margin: 0 0 18px; }
+.page-title { color: var(--tp-ink); font-size: 22px; font-weight: 650; margin: 0; }
+.page-subtitle { color: var(--tp-muted); font-size: 14px; margin: 6px 0 0; line-height: 1.6; }
+.content-card { container: directory / inline-size; }
 .card-header {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
+  gap: 12px;
 }
-
-.card-title {
-  font-size: 16px;
-  font-weight: 500;
-  color: #1f2937;
+.card-title { font-size: 16px; font-weight: 600; color: var(--tp-ink); white-space: nowrap; }
+.search-box { width: min(100%, 360px); justify-self: end; min-width: 0; display: flex; gap: 8px; }
+.search-box .el-input { flex: 1; min-width: 0; }
+.card-header .el-button { margin: 0; }
+.load-error { margin-bottom: 10px; }
+@container directory (max-width: 600px) {
+  .card-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .search-box { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .card-header .el-button { min-height: 36px; }
 }
-
-.header-actions {
-  display: flex;
-  align-items: center;
+@media (max-width: 600px) {
+  .page-header { margin-bottom: 12px; }
+  .page-title { font-size: 19px; }
+  .page-subtitle { font-size: 13px; }
 }
-
-.load-error {
-  margin-bottom: 10px;
-  border-radius: 8px;
-}
+.account-note { line-height: 1.65; color: var(--tp-muted); font-size: 13px; }
 </style>

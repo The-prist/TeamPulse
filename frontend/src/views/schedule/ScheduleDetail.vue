@@ -14,7 +14,7 @@
       <div v-if="loading">加载中...</div>
       <div v-else-if="error" class="err">{{ error }}</div>
       <div v-else>
-        <el-descriptions :column="2" border>
+        <el-descriptions :column="narrow?1:2" border>
           <el-descriptions-item label="标题">{{ d.title }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ scheduleStatusText(d.status) }}</el-descriptions-item>
           <el-descriptions-item label="优先级">{{ priorityText(d.priority) }}</el-descriptions-item>
@@ -53,7 +53,7 @@
 <script setup>
 import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
-import { computed, reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { scheduleApi } from '@/api'
 import { scheduleStatusText, priorityText } from '@/utils/dict'
@@ -62,6 +62,11 @@ import { ElMessage } from 'element-plus'
 import CommentsPanel from '@/components/CommentsPanel.vue'
 
 const route = useRoute()
+const screen = window.matchMedia('(max-width:760px)')
+const narrow = ref(screen.matches)
+function resize(event) { narrow.value=event.matches }
+onMounted(() => screen.addEventListener('change',resize))
+onBeforeUnmount(() => screen.removeEventListener('change',resize))
 const loading = ref(false)
 const error = ref('')
 const d = reactive({})
@@ -154,15 +159,19 @@ const canDelete = computed(() => {
 </script>
 
 <style scoped>
-.schedule-detail-page { padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+.schedule-detail-page { padding: 0; display: flex; min-width:0; flex-direction: column; gap: 16px; overflow-wrap:anywhere; }
+.detail-card :deep(.el-descriptions__label) { min-width:78px; white-space:nowrap }
+.detail-card :deep(.el-descriptions__content) { overflow-wrap:anywhere }
 .detail-card, .comments-card { border-radius: 12px; }
 .err { color: #f56c6c; }
 .header { display: flex; justify-content: space-between; align-items: center; }
 .header-left { display: flex; align-items: center; gap: 12px; }
-.back-btn { color: #606266; font-size: 14px; padding: 8px 12px; }
-.back-btn:hover { color: #409eff; background-color: #ecf5ff; }
+.back-btn { color: var(--tp-muted); font-size: 14px; padding: 8px 12px; }
+.back-btn:hover { color: var(--tp-accent); background-color: var(--tp-tint); }
 .header-title { font-weight: 600; font-size: 16px; }
-.actions { margin-top: 20px; display: flex; align-items: center; gap: 12px; }
-.actions-label { color: #909399; font-size: 13px; }
+.actions { margin-top: 20px; display: flex; align-items: center; flex-wrap:wrap; gap: 12px; }
+.actions-label { color: var(--tp-muted); font-size: 13px; }
 .status-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.status-buttons .el-button+.el-button{margin-left:0}
+@media(max-width:520px){.status-buttons .el-button{min-height:32px}}
 </style>

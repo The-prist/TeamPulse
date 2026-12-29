@@ -7,18 +7,22 @@ import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
+import HelpTip from './components/HelpTip.vue'
+import PulseMark from './components/PulseMark.vue'
 import router from './router'
 import './styles/index.css'
 import './styles/theme.css'
 import './styles/dark-fixes.css'
 import './styles/tabs.css'
-import './styles/light.css'
+import './styles/workspace.css'
 import { initTheme } from './utils/theme'
 
 // 必须在 mount 之前确定主题，否则暗色用户会看到一帧白屏
 initTheme()
 
 const app = createApp(App)
+app.component('HelpTip', HelpTip)
+app.component('PulseMark', PulseMark)
 
 // 图标全局注册，模板里可直接写 <el-icon><Calendar /></el-icon>
 for (const [name, component] of Object.entries(ElementPlusIconsVue)) {

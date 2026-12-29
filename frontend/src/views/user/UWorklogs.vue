@@ -4,17 +4,17 @@
     <div class="page-header">
       <div class="header-content">
         <div class="header-left">
-          <h1 class="page-title">我的工作日志</h1>
-          <p class="page-subtitle">记录每日工作与沉淀</p>
+          <h1 class="page-title"><el-icon><Document/></el-icon>我的工作日志</h1>
+          <p class="page-subtitle">点击日志查看全文和关联资料。</p>
         </div>
         <div class="header-stats">
           <div class="stat-item">
             <div class="stat-number">{{ total }}</div>
-            <div class="stat-label">总日志数</div>
+            <div class="stat-label">当前结果</div>
           </div>
           <div class="stat-item">
             <div class="stat-number">{{ thisMonthCount }}</div>
-            <div class="stat-label">本月新增</div>
+            <div class="stat-label">本页本月日志</div>
           </div>
         </div>
       </div>
@@ -24,30 +24,14 @@
     <el-card class="search-card" shadow="never">
       <div class="search-content">
         <div class="search-filters">
-          <div class="filter-item">
-            <el-icon class="filter-icon"><Search /></el-icon>
-            <el-input 
-              v-model="q.keyword" 
-              placeholder="搜索日志标题或内容" 
-              clearable 
-              class="search-input"
-              @keyup.enter="onSearch"
-            />
-          </div>
-          <div class="filter-item">
-            <el-icon class="filter-icon"><Calendar /></el-icon>
-            <el-date-picker 
-              v-model="q.date" 
-              type="date" 
-              placeholder="选择日期" 
-              class="date-picker"
-            />
-          </div>
+          <el-input v-model="q.keyword" placeholder="搜索日志标题或内容" clearable class="search-input"
+            :prefix-icon="Search" aria-label="搜索日志" @keyup.enter="onSearch"/>
+          <el-date-picker v-model="q.date" type="date" placeholder="日志日期" value-format="YYYY-MM-DD" aria-label="日志日期"/>
         </div>
         <div class="search-actions">
-          <el-button type="primary" @click="onSearch" :icon="Search">搜索</el-button>
+          <el-button @click="onSearch" :icon="Search">搜索</el-button>
           <el-button @click="resetSearch">重置</el-button>
-          <el-button type="success" @click="openCreate" :icon="Plus">新增日志</el-button>
+          <el-button type="primary" @click="openCreate" :icon="Plus">新增日志</el-button>
         </div>
       </div>
     </el-card>
@@ -73,9 +57,9 @@
         <!-- 空状态 -->
         <div v-else-if="list.length === 0" class="empty-state">
           <el-icon class="empty-icon"><Document /></el-icon>
-          <h3>暂无工作日志</h3>
-          <p>开始记录你的第一条工作日志吧</p>
-          <el-button type="primary" @click="openCreate" :icon="Plus">新增日志</el-button>
+          <h3>{{ q.keyword||q.date?'没有匹配的日志':'暂无工作日志' }}</h3>
+          <p>{{ q.keyword||q.date?'换一个关键词或日期试试。':'点击“新增日志”，记录今天的工作。' }}</p>
+          <el-button v-if="q.keyword||q.date" @click="resetSearch">清除筛选</el-button>
         </div>
 
         <!-- 日志列表 -->
@@ -92,17 +76,17 @@
                 {{ worklog.title || '无标题' }}
               </div>
               <div class="worklog-actions" @click.stop>
-                <el-button size="small" text @click="openEdit(worklog)">
+                <el-button size="small" text aria-label="编辑日志" title="编辑日志" @click="openEdit(worklog)">
                   <el-icon><Edit /></el-icon>
                 </el-button>
                 <el-popconfirm title="确认删除该日志吗？" @confirm="remove(worklog)">
                   <template #reference>
-                    <el-button size="small" text type="danger">
+                    <el-button size="small" text type="danger" aria-label="删除日志" title="删除日志">
                       <el-icon><Delete /></el-icon>
                     </el-button>
                   </template>
                 </el-popconfirm>
-                <el-button size="small" text type="primary">
+                <el-button size="small" text type="primary" aria-label="查看日志详情" title="查看日志详情" @click="$router.push('/u/worklogs/'+worklog.worklogId)">
                   <el-icon><ArrowRight /></el-icon>
                 </el-button>
               </div>
@@ -131,7 +115,7 @@
         <div v-if="list.length > 0" class="pagination-wrapper">
           <el-pagination
             background
-            layout="total, sizes, prev, pager, next, jumper"
+            layout="total, sizes, prev, pager, next" :pager-count="5"
             :total="total"
             v-model:current-page="currentPage"
             v-model:page-size="pageSize"
@@ -142,13 +126,13 @@
         </div>
       </div>
     </el-card>
-    <el-drawer v-model="drawer.visible" :title="drawer.title" size="40%">
-      <el-form :model="form" label-width="100px">
-        <el-form-item label="标题"><el-input v-model="form.title"/></el-form-item>
-        <el-form-item label="内容"><el-input v-model="form.content" type="textarea" rows="5"/></el-form-item>
-        <el-form-item label="日期"><el-date-picker v-model="form.logDate" type="date"/></el-form-item>
-        <el-form-item label="关联日程"><el-input v-model.number="form.relatedScheduleId"/></el-form-item>
-        <el-form-item label="所属团队"><el-input v-model.number="form.relatedTeamId"/></el-form-item>
+    <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(520px, 96vw)" append-to-body>
+      <el-form :model="form" label-position="top">
+        <el-form-item label="标题" required><el-input v-model="form.title"/></el-form-item>
+        <el-form-item label="内容" required><el-input v-model="form.content" type="textarea" rows="5"/></el-form-item>
+        <el-form-item label="日期" required><el-date-picker v-model="form.logDate" type="date" value-format="YYYY-MM-DD" style="width:100%"/></el-form-item>
+        <el-form-item label="关联日程"><el-input v-model.number="form.relatedScheduleId" inputmode="numeric" placeholder="关联日程编号（可选）"/></el-form-item>
+        <el-form-item label="所属团队"><el-input v-model.number="form.relatedTeamId" inputmode="numeric" placeholder="所属团队编号（可选）"/></el-form-item>
       </el-form>
       <template #footer>
         <div style="text-align:right">
@@ -218,7 +202,7 @@ async function load() {
     if (q.keyword) params.keyword = q.keyword
     if (q.date) {
       // /worklog 的日期区间参数是 from / to（yyyy-MM-dd），不再是 date
-      const ymd = new Date(q.date).toISOString().slice(0,10)
+      const ymd = q.date
       params.from = ymd
       params.to = ymd
     }
@@ -252,19 +236,12 @@ function openEdit(row) {
 }
 
 async function submit() {
+  if (!form.title?.trim() || !form.content?.trim() || !form.logDate) return ElMessage.warning('请填写标题、内容和日志日期')
   try {
     // 记录人由后端从 JWT 取
     const payload = { ...form }
 
-    // 统一日期为 YYYY-MM-DD，避免后端 LocalDate 解析 400
-    if (payload.logDate) {
-      if (payload.logDate instanceof Date) {
-        payload.logDate = payload.logDate.toISOString().slice(0, 10)
-      } else if (typeof payload.logDate === 'string') {
-        payload.logDate = payload.logDate.includes('T') ? payload.logDate.slice(0, 10) : payload.logDate
-      }
-    }
-
+    // 两处日期选择器都直接提交本地日历日期，避免转换为 UTC 后提前一天。
     // 去除空值，避免把空字符串/空关联传给后端
     Object.keys(payload).forEach(k => {
       if (payload[k] === '' || payload[k] == null) delete payload[k]
@@ -305,317 +282,67 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 </script>
 
 <style scoped>
-.worklogs-container {
-  padding: 20px;
-  background: var(--tp-bg-subtle);
-  min-height: 100vh;
+.worklogs-container{min-width:0;max-width:1200px;margin:0 auto}
+.page-title{margin:0;color:var(--tp-ink);font-size:25px;line-height:1.35;display:flex;align-items:center;gap:10px}
+.page-title .el-icon{color:var(--tp-accent)}
+.page-subtitle{margin:6px 0 0;color:var(--tp-muted);font-size:14px;line-height:1.55}
+.header-content,.header-stats,.stat-item,.search-content,.search-filters,.action-buttons,.search-actions{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0
 }
-
-/* 页面头部 */
-.page-header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  border-radius: 16px;
-  padding: 32px;
-  margin-bottom: 24px;
-  color: white;
-  position: relative;
-  overflow: hidden;
+.header-content{justify-content:space-between;margin-bottom:18px}
+.header-stats{gap:20px}
+.stat-item{gap:7px;flex-direction:row-reverse}
+.stat-number{color:var(--tp-accent);font-size:21px;font-variant-numeric:tabular-nums;font-weight:650}
+.stat-label{font-size:13px;color:var(--tp-muted)}
+.search-card{margin-bottom:16px}
+.search-filters{flex:1 1 400px}
+.search-input{flex:1 1 150px;min-width:120px}
+.search-filters :deep(.el-date-editor.el-input){flex:1 1 155px;width:auto;min-width:0;max-width:210px}
+.search-content :deep(.el-button+.el-button){margin-left:0}
+.search-content :deep(.el-button){gap:5px}
+.empty-state{text-align:center;color:var(--tp-muted);padding:54px 10px}
+.empty-state h3{font-size:17px;color:var(--tp-ink);margin:8px 0}
+.empty-icon{color:var(--tp-accent);font-size:36px}
+.empty-state p{line-height:1.65;margin:0 0 12px}
+.meta-item{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--tp-muted)}
+@media(max-width:860px){
+ .search-filters{flex-basis:100%;width:100%}
+ .search-filters :deep(.el-date-editor.el-input){max-width:none}
 }
-
-.page-header::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><filter id="noiseFilter"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter></defs><rect width="100%" height="100%" filter="url(%23noiseFilter)" opacity="0.1"/></svg>') repeat;
-  pointer-events: none;
+@media(max-width:570px){
+ .header-content{flex-direction:column;align-items:flex-start;gap:6px;margin-bottom:12px}
+ .page-title{font-size:21px}
+ .stat-number{font-size:18px}
+ .search-filters{gap:8px}
+ .search-input{flex-basis:100%}
+ .action-buttons,.search-actions{width:100%;gap:8px}
+ .search-content :deep(.el-button){padding:8px;flex:1 1 auto}
+ .search-content :deep(.el-button span){gap:4px}
 }
-
-.header-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  position: relative;
-  z-index: 1;
+@media(max-width:360px){
+ .search-content :deep(.el-button){font-size:13px;padding-inline:6px}
+ .search-content :deep(.el-button .el-icon){display:none}
 }
-
-.page-title {
-  font-size: 28px;
-  font-weight: 600;
-  margin: 0 0 8px 0;
-  text-shadow: 0 2px 4px rgba(0,0,0,0.1);
-}
-
-.page-subtitle {
-  font-size: 16px;
-  opacity: 0.9;
-  margin: 0;
-}
-
-.header-stats {
-  display: flex;
-  gap: 32px;
-}
-
-.stat-item {
-  text-align: center;
-}
-
-.stat-number {
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1;
-  margin-bottom: 4px;
-}
-
-.stat-label {
-  font-size: 14px;
-  opacity: 0.8;
-}
-
-/* 搜索卡片 */
-.search-card {
-  margin-bottom: 24px;
-  border-radius: 12px;
-  border: none;
-}
-
-.search-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 24px;
-}
-
-.search-filters {
-  display: flex;
-  gap: 16px;
-  flex: 1;
-}
-
-.filter-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.filter-icon {
-  color: #909399;
-  font-size: 16px;
-}
-
-.search-input {
-  width: 280px;
-}
-
-.date-picker {
-  width: 200px;
-}
-
-.search-actions {
-  display: flex;
-  gap: 12px;
-}
-
-/* 列表卡片 */
-.list-card {
-  border-radius: 12px;
-  border: none;
-  min-height: 400px;
-}
-
-.list-content {
-  min-height: 300px;
-}
-
-/* 加载骨架屏 */
-.loading-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.skeleton-worklog {
-  padding: 20px;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-}
-
-/* 空状态 */
-.empty-state {
-  text-align: center;
-  padding: 80px 20px;
-  color: #909399;
-}
-
-.empty-icon {
-  font-size: 64px;
-  color: var(--tp-border-strong);
-  margin-bottom: 16px;
-}
-
-.empty-state h3 {
-  font-size: 18px;
-  color: #606266;
-  margin: 0 0 8px 0;
-}
-
-.empty-state p {
-  font-size: 14px;
-  margin: 0 0 24px 0;
-}
-
-/* 日志列表 */
-.worklogs-list {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.worklog-item {
-  background: var(--tp-bg-card);
-  border: 1px solid #f0f0f0;
-  border-radius: 12px;
-  padding: 20px;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  position: relative;
-}
-
-.worklog-item:hover {
-  border-color: #409eff;
-  box-shadow: 0 4px 12px rgba(64, 158, 255, 0.1);
-  transform: translateY(-2px);
-}
-
-.worklog-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-}
-
-.worklog-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 16px;
-  font-weight: 600;
-  color: #303133;
-}
-
-.title-icon {
-  color: #409eff;
-  font-size: 18px;
-}
-
-.worklog-actions {
-  display: flex;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.worklog-item:hover .worklog-actions {
-  opacity: 1;
-}
-
-.worklog-content {
-  margin-bottom: 16px;
-}
-
-.content-preview {
-  color: #606266;
-  line-height: 1.6;
-  margin: 0;
-  font-size: 14px;
-}
-
-.worklog-meta {
-  display: flex;
-  gap: 24px;
-  flex-wrap: wrap;
-}
-
-.meta-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: #909399;
-}
-
-.meta-item .el-icon {
-  font-size: 14px;
-}
-
-/* 分页 */
-.pagination-wrapper {
-  display: flex;
-  justify-content: center;
-  margin-top: 32px;
-  padding-top: 24px;
-  border-top: 1px solid #f0f0f0;
-}
-
-/* 响应式设计 */
-@media (max-width: 768px) {
-  .worklogs-container {
-    padding: 16px;
-  }
-  
-  .page-header {
-    padding: 24px 20px;
-  }
-  
-  .header-content {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 20px;
-  }
-  
-  .header-stats {
-    gap: 20px;
-  }
-  
-  .page-title {
-    font-size: 24px;
-  }
-  
-  .search-content {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 16px;
-  }
-  
-  .search-filters {
-    flex-direction: column;
-    gap: 12px;
-  }
-  
-  .search-input,
-  .date-picker {
-    width: 100%;
-  }
-  
-  .search-actions {
-    justify-content: center;
-  }
-  
-  .worklog-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-  }
-  
-  .worklog-actions {
-    opacity: 1;
-  }
-  
-  .worklog-meta {
-    gap: 16px;
-  }
+.skeleton-worklog{padding:16px 0;border-bottom:1px solid var(--tp-line)}
+.worklog-item{padding:16px 10px;cursor:pointer;overflow-wrap:anywhere}
+.worklog-item+.worklog-item{border-top:1px solid var(--tp-line)}
+.worklog-item:hover,.worklog-item:focus-within{background:var(--tp-bg-subtle)}
+.worklog-header,.worklog-title,.worklog-actions,.worklog-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.worklog-header{justify-content:space-between}
+.worklog-title{min-width:0;flex:1 1 200px;flex-wrap:nowrap;font-weight:600;font-size:16px;line-height:1.55;color:var(--tp-ink)}
+.title-icon{font-size:18px;color:var(--tp-accent)}
+.worklog-actions{gap:2px;flex-wrap:nowrap}
+.worklog-actions :deep(.el-button){margin:0;padding:5px;min-width:32px;min-height:32px;font-size:16px}
+.content-preview{font-size:14px;line-height:1.75;margin:7px 0 10px;color:var(--tp-ink)}
+.worklog-meta{gap:7px 16px}
+.pagination-wrapper{display:flex;justify-content:flex-end;margin-top:14px;padding-top:14px;border-top:1px solid var(--tp-line)}
+.pagination-wrapper :deep(.el-pagination){flex-wrap:wrap;justify-content:center;max-width:100%;row-gap:8px}
+@media(max-width:570px){
+ .worklog-item{padding:12px 0}
+ .worklog-title{font-size:15px}
+ .worklog-header{gap:4px}
+ .worklog-actions{margin-left:auto}
+ .pagination-wrapper :deep(.el-pagination__sizes){margin:0}
+ .pagination-wrapper :deep(.el-pager li),.pagination-wrapper :deep(.el-pagination button){margin:0 1px;min-width:28px}
 }
 </style>

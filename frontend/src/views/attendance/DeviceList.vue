@@ -325,7 +325,7 @@ onMounted(load)
 .secret-tip {
   margin-top: 12px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--tp-muted);
   line-height: 1.7;
 }
 .secret-tip code {

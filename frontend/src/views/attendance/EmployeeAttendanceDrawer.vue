@@ -267,7 +267,7 @@ watch(
   color: #059669;
 }
 .stat-item.warn .stat-num {
-  color: #d97706;
+  color: var(--tp-amber);
 }
 .stat-item.danger .stat-num {
   color: #dc2626;
@@ -287,7 +287,7 @@ watch(
   color: var(--tp-text-faint);
 }
 .warn-text {
-  color: #d97706;
+  color: var(--tp-amber);
   font-size: 12.5px;
 }
 .muted {

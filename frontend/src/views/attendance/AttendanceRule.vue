@@ -8,7 +8,7 @@
       <template #header>
         <div class="header">
           <div class="title">考勤规则</div>
-          <div class="subtitle">当前系统为全局单条规则；修改后立即对新的打卡生效</div>
+          <div class="subtitle">所有员工共用这套规则，保存后从下一次打卡开始生效。</div>
         </div>
       </template>
 
@@ -32,11 +32,13 @@
         </el-form-item>
 
         <el-form-item label="迟到宽限" prop="lateGraceMinutes">
+          <template #label><span>迟到宽限</span><HelpTip label="迟到宽限" text="超出宽限时间后，迟到分钟数从上班时间开始计算。例如 9 点上班，宽限 5 分钟，9 点 8 分打卡会记迟到 8 分钟。"/></template>
           <el-input-number v-model="form.lateGraceMinutes" :min="0" :max="240" :step="5" />
           <span class="unit">分钟</span>
         </el-form-item>
 
         <el-form-item label="早退宽限" prop="earlyGraceMinutes">
+          <template #label><span>早退宽限</span><HelpTip label="早退宽限" text="提前离开超过宽限时间时，按实际离开至下班时间的全部分钟数计算早退。"/></template>
           <el-input-number v-model="form.earlyGraceMinutes" :min="0" :max="240" :step="5" />
           <span class="unit">分钟</span>
         </el-form-item>
@@ -179,12 +181,12 @@ onMounted(load)
 .header .title {
   font-size: 15px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--tp-ink);
 }
 .header .subtitle {
   margin-top: 4px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 .rule-form {
   max-width: 640px;
@@ -192,7 +194,7 @@ onMounted(load)
 .unit {
   margin-left: 8px;
   font-size: 12.5px;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 .explain {
   margin-top: 8px;
@@ -209,5 +211,13 @@ onMounted(load)
   color: var(--tp-primary);
   padding: 1px 5px;
   border-radius: 4px;
+}
+.rule-form :deep(.el-form-item__label) { align-items:center }
+@media(max-width:540px) {
+ .rule-form :deep(.el-form-item) { display:block }
+ .rule-form :deep(.el-form-item__content) { margin-left:0!important; row-gap:6px }
+ .rule-form :deep(.el-form-item__label) { width:auto!important; justify-content:flex-start; margin-bottom:4px }
+ .rule-form :deep(.el-checkbox-group) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:100% }
+ .rule-form :deep(.el-checkbox) { margin-right:0 }
 }
 </style>

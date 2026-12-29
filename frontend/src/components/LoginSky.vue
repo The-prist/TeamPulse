@@ -1505,16 +1505,16 @@ onBeforeUnmount(() => {
   <!-- 积水/积雪层：要盖在登录卡片之上（z-index 高于卡片），只做展示不接收事件 -->
   <canvas ref="overlayRef" class="sky-accum" aria-hidden="true"></canvas>
 
-  <!-- 主页调试卡片：北京时间 / 太阳位置 / 0–24 时间轴 / 触发按钮 -->
-  <section class="debug-card" aria-label="天空调试">
+  <section class="debug-card" aria-label="天空预览设置">
     <header class="dc-head">
-      <span class="dc-title">调试 · 天空</span>
+      <span class="dc-title">天空预览</span>
       <span class="dc-right">
         <span class="dc-clock">{{ clock }}</span>
         <button
           type="button"
           class="dc-collapse"
-          :aria-label="collapsed ? '展开调试卡片' : '折叠调试卡片'"
+          :aria-label="collapsed ? '展开预览设置' : '折叠预览设置'"
+          :aria-expanded="!collapsed"
           :title="collapsed ? '展开' : '折叠'"
           @click="collapsed = !collapsed"
         >{{ collapsed ? '▸' : '▾' }}</button>
@@ -1538,7 +1538,7 @@ onBeforeUnmount(() => {
 
     <div v-show="!collapsed" class="dc-row dc-weather">
       <span class="dc-weather-label">天气</span>
-      <select class="dc-select" :value="skyStore.override" @change="onWeatherChange">
+      <select class="dc-select" aria-label="模拟天气" :value="skyStore.override" @change="onWeatherChange">
         <option value="auto">自动（{{ skyStore.bucketLabel }}）</option>
         <option v-for="b in BUCKETS" :key="b" :value="b">{{ BUCKET_LABEL[b] }}</option>
       </select>
@@ -1548,6 +1548,7 @@ onBeforeUnmount(() => {
       <span class="dc-weather-label">强度</span>
       <select
         class="dc-select"
+        aria-label="模拟降水强度"
         :value="String(skyStore.intensityOverride)"
         :disabled="!intensityApplies"
         :title="intensityApplies ? '降水强度' : '当前天气没有降水，强度不适用'"
@@ -1633,7 +1634,9 @@ onBeforeUnmount(() => {
   padding: 12px 14px 10px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(8, 18, 34, 0.62);
+  background: #0b2c2bd9;
+  max-height: calc(100dvh - 70px);
+  overflow: auto;
   backdrop-filter: blur(10px);
   box-shadow: 0 12px 32px -12px rgba(2, 6, 23, 0.7);
   color: rgba(255, 255, 255, 0.92);
@@ -1785,7 +1788,7 @@ onBeforeUnmount(() => {
   height: 28px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.26);
-  background: rgba(47, 111, 208, 0.75);
+  background: #087869;
   color: #fff;
   font-size: 12px;
   cursor: pointer;
@@ -1793,7 +1796,7 @@ onBeforeUnmount(() => {
 }
 
 .dc-btn:hover {
-  background: rgba(47, 111, 208, 0.95);
+  background: #08675b;
 }
 
 .dc-btn:active {
@@ -1812,6 +1815,16 @@ onBeforeUnmount(() => {
 .dc-hint {
   margin: 8px 0 0;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.55);
+  color: #c9e8df;
+}
+@media (max-width: 590px) {
+  .debug-card {
+    left: 12px;
+    top: 72px;
+    max-height: calc(100dvh - 270px);
+  }
+}
+@media (max-height: 480px) and (min-width: 591px) {
+  .debug-card { max-height: calc(100dvh - 62px); }
 }
 </style>

@@ -59,6 +59,12 @@ const path=computed(()=>treePath(parent.value))
 const directory=ref(), hits=ref(new Map()), searching=ref(false), searchError=ref('')
 const deep=ref(true), layout=ref('专题报告'), withActivity=ref(false)
 const batchRows=ref([]), moveBatch=ref(false), reportOutline=ref('')
+const checkedRows=computed(()=>batchRows.value.filter(row=>row.take))
+function invalidLabel(row){
+ const label=row.label.trim()
+ return !label || label.length>60 || /^\.+$/.test(label) || /[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]/.test(label)
+}
+const invalidRows=computed(()=>checkedRows.value.filter(invalidLabel))
 const reportSettings=computed(()=>({
  layout:layout.value,query:query.value.trim(),intro:reportOutline.value.trim(),
  activity:withActivity.value,model:useModel.value
@@ -76,9 +82,25 @@ const results=computed(()=>files.value.filter(f=>{
  if(!term.value)return true
  return (f.name+' '+f.category).toLowerCase().includes(term.value)||hits.value.has(f.id)
 }))
-const filtered=computed(()=>results.value.filter(f=>term.value||category.value||included.value||f.parent===parent.value))
 const documents=computed(()=>results.value.filter(f=>f.kind!=='folder'))
 const count=computed(()=>documents.value.length)
+// 分层浏览时只显示本层文件，分析范围可能更大。允许就地展开，核对实际会分析的文件。
+const flatView=ref(false)
+const filtering=computed(()=>Boolean(term.value||category.value||included.value))
+const nestedCount=computed(()=>documents.value.filter(f=>f.parent!==parent.value).length)
+const canExpand=computed(()=>!filtering.value && deep.value && nestedCount.value>0)
+const flattened=computed(()=>canExpand.value && flatView.value)
+const filtered=computed(()=>flattened.value?documents.value:
+ results.value.filter(f=>filtering.value||f.parent===parent.value))
+const scopeCount=computed(()=>selected.value.length||count.value)
+const analysisDisabled=computed(()=>searching.value||relatedError.value||!scopeCount.value||scopeCount.value>60)
+const hasSubfolders=computed(()=>folders.value.some(f=>f.parent===parent.value))
+const pickedIds=computed(()=>new Set(selected.value.map(f=>f.id)))
+const rowStyle=({row})=>pickedIds.value.has(row.id)?'is-picked':''
+function resetFilters(){
+ category.value='';search.value=''
+}
+watch([parent,deep,key],()=>{flatView.value=false})
 watch([term,key,files],([q,space],_,cleanup)=>{
  hits.value=new Map()
  searchError.value=''
@@ -121,7 +143,9 @@ async function prepareBatch(){
 }
 async function suggestBatch(){
  let failed=0
- for(const row of batchRows.value.filter(r=>r.take)){
+ const checked=checkedRows.value
+ for(const [i,row] of checked.entries()){
+  progress.value='正在核对分类 '+(i+1)+' / '+checked.length
   try{
    const r=await http.post(url.value+'/generate',{ids:[row.id],mode:'classify',useModel:true},{timeout:85000,silent:true})
    const v=r.text.replace(/^分类[：: ]*/,'').replace(/[。.]$/,'').trim()
@@ -132,8 +156,8 @@ async function suggestBatch(){
  if(failed)ElMessage.warning(failed+' 份未获得有效建议，保留原分类')
 }
 async function organize(){
- const changes=batchRows.value.filter(r=>r.take).map(r=>({id:r.id,parent:r.parent,revision:r.revision,category:r.label.trim()}))
- if(!changes.length||changes.some(r=>!r.category))return ElMessage.warning('请勾选文件并补全分类')
+ if(!checkedRows.value.length||invalidRows.value.length)return ElMessage.warning('请勾选文件并核对目标分类')
+ const changes=checkedRows.value.map(r=>({id:r.id,parent:r.parent,revision:r.revision,category:r.label.trim()}))
  await http.post(url.value+'/organize',{changes,destination:parent.value,move:moveBatch.value})
  for(const change of changes)pendingLabels.value.delete(change.id)
  panel.value=''
@@ -224,7 +248,9 @@ async function promptName(title,initial=''){
 }
 async function create(){
  const name=await promptName('新建文件夹')
- await http.post(url.value+'/folder',null,{params:{name,parent:parent.value}});await refresh()
+ await http.post(url.value+'/folder',null,{params:{name,parent:parent.value}})
+ flatView.value=false;await refresh()
+ ElMessage.success('已在当前目录新建「'+name+'」')
 }
 const semantic=ref(false)
 const pendingLabels=ref(new Map())
@@ -312,7 +338,7 @@ async function maintain(op,row){
  if(mode!=='versions')await inspect(mode)
 }
 async function action(op,f){
- focus.value=f;destination.value=''
+ focus.value=f;destination.value=op==='move'?undefined:''
  const base=url.value+'/'+f.id
  if(op==='versions')return inspect(op,f)
  if(op==='preview'){
@@ -337,12 +363,19 @@ async function action(op,f){
   panel.value=op;return
  }
  await refresh()
+ if(op==='delete')ElMessage.success('已移入回收站，可在回收站还原')
+ if(op==='category')ElMessage.success('已更新分类')
+ if(op==='rename')ElMessage.success('已重命名')
 }
+const moveDestinations=computed(()=>folders.value.filter(f=>
+ !treePath(f.id).some(p=>p.id===focus.value?.id)))
+const shareDestinations=computed(()=>spaces.value.filter(s=>s.key.startsWith('t')))
 async function confirmAction(){
  const base=url.value+'/'+focus.value.id
- if(panel.value==='move')await http.put(base,{parent:destination.value})
+ const moving=panel.value==='move'
+ if(moving)await http.put(base,{parent:destination.value})
  else await http.post(base+'/share',null,{params:{target:destination.value}})
- panel.value='';await refresh();ElMessage.success('操作完成')
+ panel.value='';await refresh();ElMessage.success(moving?'已移动到目标目录':'团队副本已创建')
 }
 const hasLink=t=>linked.value.some(v=>v.kind===t.kind&&v.target===t.target)
 async function toggle(t){
@@ -387,6 +420,7 @@ async function openTool(op,batch=selectedDocs()){
  else{operation.value=op;panel.value='ai'}
 }
 async function generate(){
+ if(operation.value==='ask'&&query.value.trim().length<2)return ElMessage.warning('请输入至少两个字的问题')
  const report=operation.value==='report'
  if(!report)result.value=null
  const settings=reportSettings.value
@@ -489,7 +523,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   <el-button link @click="reviewFiles.forEach(f=>pendingLabels.delete(f.id))">保留原分类</el-button>
  </el-alert>
  <div class="search-line">
-  <el-input class="file-search" maxlength="120" prefix-icon="Search" aria-label="搜索文件" placeholder="查找文件名、分类或正文" clearable v-model="search"/>
+  <el-input class="file-search" maxlength="120" prefix-icon="Search" aria-label="搜索文件" :placeholder="narrow?'查找名称或正文':'查找文件名、分类或正文'" clearable v-model="search"/>
   <el-select v-model="category" aria-label="按分类筛选" placeholder="全部分类" clearable class="category-filter">
    <el-option v-for="c in categories" :key="c" :label="c" :value="c"/>
   </el-select>
@@ -504,41 +538,51 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-alert>
  <nav class="path" aria-label="文件夹路径">
   <el-button v-if="parent" link icon="Back" aria-label="上一级目录" @click="navigate(path.at(-2)?.id)"/>
-  <el-button link @click="included?router.push('/u/library'):navigate()">全部文件</el-button>
+  <el-button link icon="FolderOpened" @click="included?router.push('/u/library'):navigate()">全部文件</el-button>
   <span v-if="included">/ 已关联资料</span>
   <template v-for="p in path" :key="p.id"><span>/</span><el-button link @click="navigate(p.id)">{{p.name}}</el-button></template>
-  <el-checkbox v-model="deep">包含子目录</el-checkbox>
+  <div class="folder-view">
+   <el-button v-if="canExpand" class="expand" link type="primary" :aria-pressed="flattened" @click="flatView=!flatView">
+    {{flattened?'恢复分层':'展开子目录文件'}}
+   </el-button>
+   <el-checkbox v-model="deep">包含子目录</el-checkbox>
+   <HelpTip label="子目录范围" text="开启后，搜索和分析会包含下级文件夹里的资料。平时列表只显示本层，展开后可以直接查看和勾选下级文件。"/>
+  </div>
  </nav>
- <div class="tools">
+ <div class="tools" :class="{'has-picks':selected.length}">
   <div class="scope" aria-live="polite">
    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 3q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9Z"/><path d="M19 1v7M15.5 4.5h7"/></svg>
    <strong>资料分析</strong>
-   <span v-if="searching">检索中…</span><span v-else>{{selected.length?'已选 '+selected.length+' 份':'当前 '+count+' 份'}}</span>
+   <span v-if="searching">检索中…</span><span v-else class="amount">{{selected.length?'已选 '+selected.length+' 份':'当前 '+count+' 份'}}</span>
+   <HelpTip label="分析范围" text="勾选后只分析已选文件。没有勾选时，使用当前目录内符合筛选条件的全部资料，每次最多 60 份。语义检索可以用自己的话找相关段落，图谱可以查找文件间的共同主题。"/>
    <el-button v-if="selected.length" link @click="fileTable.clearSelection()">清空选择</el-button>
+   <small v-else-if="nestedCount&&!searching" class="nested-note">含子目录 {{nestedCount}} 份</small>
   </div>
   <div class="analysis-actions">
-   <el-button v-for="tool in analysisTools" :key="tool.op" :icon="tool.icon" :disabled="searching||relatedError" text @click="run(()=>openTool(tool.op))">{{tool.label}}</el-button>
-   <el-button text icon="Collection" :disabled="searching||relatedError" @click="run(prepareBatch)">批量归类</el-button>
+   <el-button v-for="tool in analysisTools" :key="tool.op" :icon="tool.icon" :disabled="analysisDisabled" text @click="run(()=>openTool(tool.op))">{{tool.label}}</el-button>
+   <el-button text icon="Collection" :disabled="analysisDisabled" @click="run(prepareBatch)">批量归类</el-button>
    <el-button v-if="model && selected.length===1 && selected[0].editable" text icon="PriceTag" @click="useModel=true;run(()=>openTool('classify'))">模型归类</el-button>
   </div>
  </div>
- <div class="scope-warning" v-if="!searching && !selected.length && (count>60||(!count&&folders.length&&!deep))">
-  {{count>60?'当前范围超过 60 份，请勾选文件或缩小检索范围。':'本级没有匹配的文件，可开启“包含子目录”扩大范围。'}}
+ <div class="scope-warning" v-if="!searching && !relatedError && (scopeCount>60||(!count&&hasSubfolders&&!deep))">
+  <el-icon><InfoFilled/></el-icon>
+  {{scopeCount>60?'当前范围超过 60 份，请减少勾选的文件或缩小检索范围。':'本层没有匹配的文件，可开启“包含子目录”扩大范围。'}}
+  <el-button v-if="!count" link type="primary" @click="deep=true">查找下级文件</el-button>
  </div>
- <el-table class="file-list" ref="fileTable" :data="filtered" @selection-change="v=>selected=v" row-key="id">
+ <el-table class="file-list" ref="fileTable" :data="filtered" :row-class-name="rowStyle" @selection-change="v=>selected=v" row-key="id">
  <el-table-column type="selection" width="44" :selectable="f=>f.kind!=='folder'"/>
- <el-table-column label="名称" min-width="126"><template #default="{row:f}">
+ <el-table-column label="名称" prop="name" sortable min-width="116"><template #default="{row:f}">
  <button class="file" @click="run(()=>action('preview',f))"><FileMark :kind="f.kind"/><span>{{f.name}}</span></button>
  <small v-if="narrow" class="compact-meta">{{f.kind==='folder'?folderSize(f):[f.category,formatSize(f.size),f.updated.slice(5,10)].join(' · ')}}</small>
- <small v-if="(term||category||included)&&fullPath(f)" class="file-path">{{fullPath(f)}}</small>
+ <small v-if="(filtering||flattened)&&fullPath(f)" class="file-path">{{fullPath(f)}}</small>
  <div v-if="hits.has(f.id)" class="excerpt">{{hits.get(f.id).locator}} · {{hits.get(f.id).excerpt}}</div>
  </template></el-table-column>
  <el-table-column v-if="!narrow" label="分类" width="134"><template #default="{row:f}"><span class="tag" v-if="f.category" :title="f.category">{{f.category}}</span><small v-else>文件夹</small></template></el-table-column>
  <el-table-column v-if="roomy" label="大小" width="110"><template #default="{row:f}">{{f.kind==='folder'?folderSize(f):formatSize(f.size)}}</template></el-table-column>
- <el-table-column v-if="!narrow" label="修改时间" width="166"><template #default="{row:f}">{{f.updated.slice(0,16).replace('T',' ')}}</template></el-table-column>
+ <el-table-column v-if="!narrow" label="修改时间" prop="updated" sortable width="166"><template #default="{row:f}">{{f.updated.slice(0,16).replace('T',' ')}}</template></el-table-column>
  <el-table-column label="操作" :width="narrow?92:112" fixed="right"><template #default="{row:f}">
  <el-dropdown trigger="click" @command="op=>run(()=>action(op,f))">
- <el-button link type="primary">更多操作⌄</el-button>
+ <el-button link type="primary">更多操作<el-icon><ArrowDown/></el-icon></el-button>
  <template #dropdown><el-dropdown-menu>
  <el-dropdown-item command="preview">{{f.kind==='folder'?'打开':'预览原文'}}</el-dropdown-item>
  <template v-if="f.kind!=='folder'">
@@ -548,12 +592,29 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-dropdown-item command="link">关联日程与日志</el-dropdown-item></template></template>
  <template v-if="f.editable"><el-dropdown-item command="rename">重命名</el-dropdown-item><el-dropdown-item command="move">移动</el-dropdown-item><el-dropdown-item command="delete" divided>移入回收站</el-dropdown-item></template>
  </el-dropdown-menu></template></el-dropdown></template></el-table-column>
- <template #empty><el-empty :description="search||category||included?'没有匹配的资料':'上传文件后，将根据正文自动归类'" :image-size="84"/></template>
+ <template #empty>
+  <div v-if="searching" role="status">正在查找正文…</div>
+  <div v-else-if="relatedError">请先重新加载关联资料</div>
+  <div v-else class="empty">
+   <el-icon aria-hidden="true"><Search v-if="term||category"/><FolderOpened v-else/></el-icon>
+   <strong>{{term||category?'没有匹配的资料':included?'暂时没有关联资料':'这里还没有文件'}}</strong>
+   <template v-if="term||category">
+    <small>可以换一个关键词，或清除筛选后查看当前目录。</small>
+    <el-button type="primary" plain @click="resetFilters">清除筛选</el-button>
+   </template>
+   <small v-else-if="included">从文件的“更多操作”中关联日程或日志，再回到这里查看。</small>
+   <template v-else>
+    <small>上传文件或整个文件夹，系统会按正文自动归类。</small>
+    <el-button type="primary" icon="Upload" plain @click="choose(null)">选择本地文件</el-button>
+   </template>
+  </div>
+ </template>
  </el-table>
  <footer>
   <div class="setting" v-if="model">
    <el-checkbox v-model="semantic">上传时使用模型归类</el-checkbox>
-   <small>{{semantic?'正文片段将发送给 '+model+'，仅自动细分“其他资料”，不同建议请核对。':'默认按正文关键词归类，可手动校正。'}}</small>
+   <HelpTip label="自动归类" text="默认按正文关键词分类。开启后仅自动细分“其他资料”。若模型与已有分类意见不同，先核对建议，再决定是否更新。"/>
+   <small>{{semantic?'正文片段将发送给 '+model+'，仅自动细分“其他资料”。':'默认按正文关键词归类，可手动校正。'}}</small>
   </div>
   <el-button link @click="showHelp=!showHelp" :aria-expanded="showHelp">上传与分析说明</el-button>
   <div class="help" v-if="showHelp">
@@ -564,30 +625,45 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </section>
  <el-dialog :model-value="!!panel" :title="title" :width="panel==='graph'?'min(1120px,96vw)':['ai','preview','batch','related'].includes(panel)?'min(860px,95vw)':'min(500px,95vw)'" destroy-on-close @opened="graphReady=true" @close="panel=''" :close-on-click-modal="false">
  <div v-loading="busy" :element-loading-text="progress">
- <div v-if="panel==='preview'" class="scroll"><article v-for="p in pages" :key="p.seq"><small>{{p.locator}} · v{{p.revision}}</small><p>{{p.body}}</p></article></div>
+ <div v-if="panel==='preview'" class="scroll preview">
+  <div class="preview-meta"><span>{{focus.category}} · {{pages.length}} 个片段</span><el-button link type="primary" icon="Download" @click="run(()=>action('download',focus))">下载原件</el-button></div>
+  <article v-for="p in pages" :key="p.seq"><small>{{p.locator}} · v{{p.revision}}</small><p>{{p.body}}</p></article>
+  <el-empty v-if="!pages.length" :image-size="58" description="没有可预览的正文，请下载原件查看"/>
+ </div>
  <template v-if="panel==='move'||panel==='share'">
+ <div class="source-file"><FileMark :kind="focus.kind"/>{{focus.name}}</div>
  <p v-if="panel==='share'">团队成员将获得独立副本。个人原件之后的修改和删除不会同步。</p>
- <el-select v-model="destination" placeholder="选择目标">
- <template v-if="panel==='move'"><el-option label="根目录" value=""/><el-option v-for="f in folders.filter(i=>i.id!==focus.id)" :key="f.id" :value="f.id" :label="treePath(f.id).map(p=>p.name).join(' / ')"/></template>
- <template v-else><el-option v-for="s in spaces.filter(s=>s.key.startsWith('t'))" :key="s.key" :value="s.key" :label="s.name"/></template>
- </el-select><p/><el-button type="primary" :disabled="panel==='share'&&!destination" @click="run(confirmAction)">确认{{panel==='move'?'移动':'共享'}}</el-button>
+ <p v-else>当前目录为 {{fullPath(focus)||'根目录'}}。</p>
+ <p v-if="panel==='share'&&!shareDestinations.length">还没有可共享的团队，请先到“我的团队”加入或创建团队。</p>
+ <template v-else>
+ <el-select v-model="destination" filterable :empty-values="[null,undefined]" :placeholder="panel==='move'?'选择目标目录':'选择目标团队'" aria-label="选择目标">
+ <template v-if="panel==='move'"><el-option label="根目录" value=""/><el-option v-for="f in moveDestinations" :key="f.id" :value="f.id" :label="treePath(f.id).map(p=>p.name).join(' / ')"/></template>
+ <template v-else><el-option v-for="s in shareDestinations" :key="s.key" :value="s.key" :label="s.name"/></template>
+ </el-select>
+ <div class="dialog-actions"><el-button @click="panel=''">取消</el-button>
+ <el-button type="primary" :disabled="panel==='share'?!destination:destination==null||focus.parent===destination" @click="run(confirmAction)">确认{{panel==='move'?'移动':'共享'}}</el-button></div>
+ </template>
  </template>
  <div class="scroll" v-if="panel==='link'"><small>仅列出本空间内你创建的日程和日志</small><p v-for="t in targets" :key="t.kind+t.target"><el-button link type="primary" @click="run(()=>toggle(t))">{{hasLink(t)?'解除':'关联'}}</el-button> {{t.kind==='schedule'?'日程':'日志'}} · {{t.title}}</p><el-empty v-if="!targets.length" description="没有可关联的记录"/></div>
  <template v-if="panel==='batch'">
- <p>只更新已勾选的文件。核对右侧建议后可编辑分类，勾选移动会在当前目录按分类建文件夹。</p>
- <nav><el-checkbox v-model="moveBatch">按分类移动文件</el-checkbox>
- <el-button v-if="model" @click="run(suggestBatch)">逐份请求模型建议</el-button>
- <el-button type="primary" :disabled="!batchRows.some(r=>r.take)" @click="run(organize)">确认整理</el-button></nav>
+ <p>只更新勾选的文件。可直接修改目标分类{{model?'，或让模型先给出建议':''}}。</p>
+ <nav class="batch-options"><el-checkbox v-model="moveBatch">按分类移动文件</el-checkbox>
+ <HelpTip label="整理位置" text="默认只改分类，文件仍在原位置。开启后，会在当前目录按目标分类创建文件夹，并将勾选的文件移进去。"/>
+ <el-button v-if="model" :disabled="!checkedRows.length" @click="run(suggestBatch)">逐份请求模型建议</el-button>
+ <el-button type="primary" :disabled="!checkedRows.length||invalidRows.length>0" @click="run(organize)">确认整理</el-button></nav>
+ <div v-if="moveBatch&&checkedRows.length" class="move-preview">将把 {{checkedRows.length}} 份文件移动到「{{path.at(-1)?.name||'根目录'}}」下对应的分类文件夹。</div>
+ <div class="batch-head"><span>已选 {{checkedRows.length}} / {{batchRows.length}} 份</span><span>目标分类</span></div>
+ <div class="invalid-note" role="alert" v-if="invalidRows.length">{{invalidRows.length}} 个分类需要修改。请输入 1 至 60 个字，不能全是句点或含有 \ / : * ? " &lt; &gt; | 等符号。</div>
  <div class="scroll"><div class="batchrow" v-for="r in batchRows" :key="r.id">
- <el-checkbox v-model="r.take"/><div>{{r.name}}<br><small>{{fullPath(r)||'根目录'}} · {{r.category}}</small></div>
- <el-input v-model="r.label" maxlength="60" aria-label="目标分类"/></div></div>
+ <el-checkbox v-model="r.take" :aria-label="'整理 '+r.name"/><div>{{r.name}}<br><small>{{fullPath(r)||'根目录'}} · {{r.category}}</small></div>
+ <el-input v-model="r.label" maxlength="60" aria-label="目标分类" :class="{'invalid-label':r.take&&invalidLabel(r)}" :aria-invalid="r.take&&invalidLabel(r)"/></div></div>
  </template>
  <section v-if="panel==='related'" v-loading="busy" class="ranked">
-  <p>在当前 {{scope.length}} 份资料中按含义查找。相似度用于排序，请核对原文。</p>
+  <p>在当前 {{scope.length}} 份资料中按含义查找。即使不记得原词，也可以描述想找的内容。<HelpTip label="相关度" text="相似度表示问题与该段文字的含义有多接近，只用于排序。点文件名核对原文，或按命中的资料生成摘要。"/></p>
   <el-input v-model="phrase" maxlength="120" clearable placeholder="例如，忘记登录密码怎么办" @input="matches=null" @keyup.enter="run(rankFiles)">
    <template #append><el-button @click="run(rankFiles)">查找相关段落</el-button></template>
   </el-input>
-  <el-empty v-if="matches && !matches.length" description="没有达到相似度阈值的段落，请换个说法"/>
+  <el-empty v-if="matches && !matches.length" description="没有找到含义相近的段落，请换个说法"/>
   <div v-if="matches?.length" class="entry">
    <div>命中 {{matches.length}} 份资料 · 每份显示最相关的段落</div>
    <el-button @click="run(()=>openTool('graph',matches.map(h=>h.file)))">查看关联图谱</el-button>
@@ -601,22 +677,25 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   </article>
  </section>
  <EvidenceGraph v-if="panel==='graph' && graphReady" :pages="pages" :space="key" @report="reportFromGraph"/>
- <div v-if="panel==='ai'" class="scroll">
- <nav><span>{{scope.length}} 份资料</span><el-checkbox v-if="operation==='ask'" v-model="graph">图谱辅助</el-checkbox>
+ <div v-if="panel==='ai'" class="scroll analysis-panel">
+ <nav class="analysis-options"><span class="analysis-count">{{scope.length}} 份资料</span>
+ <div class="option" v-if="operation==='ask'"><el-checkbox v-model="graph">图谱辅助</el-checkbox>
+ <HelpTip label="共同主题" text="根据不同资料提到的同一名称，优先展示相关的原文。只有图谱关联、没有命中问题的段落仅供参考。"/></div>
  <el-checkbox v-if="model" :disabled="operation==='classify'" v-model="useModel">使用 {{model}}</el-checkbox><small v-else>未配置模型，仅摘录原文</small></nav>
  <small v-if="useModel">生成时会将相关原文发送给已配置的模型服务，请核对资料授权和引用。</small>
  <template v-if="operation==='report'">
  <el-alert v-if="anchors" type="info" :closable="false" :title="'图谱限定范围 · '+anchors.length+' 个片段，仅从这些片段提取报告正文'"/>
- <nav><el-select style="width:170px" v-model="layout"><el-option v-for="v in ['专题报告','课程结课报告','项目验收报告']" :value="v" :key="v"/></el-select>
+ <nav class="report-settings"><div class="option"><span>报告模板</span><el-select style="width:152px" aria-label="报告模板" v-model="layout"><el-option v-for="v in ['专题报告','课程结课报告','项目验收报告']" :value="v" :key="v"/></el-select>
+ <HelpTip label="模板" text="模板决定章节结构。正文从资料中整理并附出处，前言会原样写入。生成后可编辑正文，检查引用后再导出。"/></div>
  <el-checkbox v-model="withActivity">附上本人关联的日程和日志</el-checkbox></nav>
- <el-input v-model="reportOutline" type="textarea" :rows="2" maxlength="1800" placeholder="自定义章节或前言（可选，直接写入报告）"/>
+ <el-input v-model="reportOutline" type="textarea" :rows="2" maxlength="1800" aria-label="自定义章节或前言" placeholder="自定义章节或前言（可选，直接写入报告）"/>
  </template>
- <el-input v-if="['ask','report'].includes(operation)" v-model="query" :placeholder="operation==='ask'?'输入问题，例如 交付批次的测试结果如何？':'报告主题（可选）'" maxlength="300" @keyup.enter="run(generate)"/>
- <p><el-button type="primary" @click="run(generate)">{{useModel?'生成':'提取原文'}}</el-button>
+ <el-input v-if="['ask','report'].includes(operation)" class="question" v-model="query" :aria-label="operation==='ask'?'输入问题':'报告主题'" :placeholder="operation==='ask'?'输入问题，例如 交付批次的测试结果如何？':'报告主题（可选）'" maxlength="300" @keyup.enter="!$event.isComposing && run(generate)"/>
+ <div class="dialog-actions"><el-button type="primary" :disabled="busy||operation==='ask'&&query.trim().length<2" @click="run(generate)">{{useModel?'生成':'提取原文'}}</el-button>
  <el-button v-if="result" :disabled="staleReport||busy" @click="run(exportWord)">导出 Word</el-button>
  <el-button v-if="result&&operation==='report'" :disabled="staleReport||busy" @click="run(archive)">保存到当前目录</el-button>
  <el-button v-if="result" :disabled="staleReport||busy" @click="exportText">导出 Markdown</el-button>
- <el-button v-if="result&&operation==='classify'" @click="run(applyLabel)">校正并应用分类</el-button></p>
+ <el-button v-if="result&&operation==='classify'" @click="run(applyLabel)">校正并应用分类</el-button></div>
  <el-alert v-if="staleReport" type="warning" :closable="false" title="报告设置已变更。请重新生成或还原设置后再导出，当前草稿仍保留。"/>
  <template v-if="result"><small>{{result.retrieval}} {{result.engine}} · 内容可直接编辑</small>
  <div v-if="operation==='report'" class="report-status">
@@ -624,7 +703,8 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   <span>{{result.sources.length}} 条原文依据</span>
   <span>{{result.text.length}} 字符</span>
  </div>
- <el-input type="textarea" :rows="9" v-model="result.text"/>
+ <el-input type="textarea" :rows="operation==='classify'?2:9" aria-label="可编辑的分析结果" v-model="result.text"/>
+ <h4 v-if="result.sources.length">引用原文 <small>展开编号核对出处</small></h4>
  <details v-for="(p,i) in result.sources" :key="i"><summary>[{{i+1}}] {{p.name}} · {{p.locator}} · v{{p.revision}}</summary>
  <small>{{result.reasons?.[i]}}</small><p>{{p.body}}</p>
  <SourceContext :space="key" :source="p"/></details></template>
@@ -647,60 +727,94 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 .entry>div{flex:1;min-width:120px}
 .entry small{margin-bottom:0}
 .excerpt{line-height:1.6;font-size:13px;overflow-wrap:anywhere;margin-top:4px}
-.batchrow{display:grid;grid-template-columns:28px minmax(0,1fr) 32%;gap:8px;align-items:center;border-bottom:1px solid var(--tp-border);padding:9px 0;overflow-wrap:anywhere}
+.source-file,.preview-meta,.batch-head,.dialog-actions,.option,.folder-view{display:flex;align-items:center;gap:8px;min-width:0}
+.source-file,.preview-meta,.batch-head{padding:10px 12px;background:var(--el-fill-color-light);border-radius:8px;overflow-wrap:anywhere}
+.preview-meta,.batch-head{justify-content:space-between;font-size:13px;color:var(--tp-muted,var(--el-text-color-secondary))}
+.preview-meta{position:sticky;top:0;z-index:1}
+.preview p{margin:6px 0;font-size:15px;line-height:1.85}
+.dialog-actions{margin:14px 0 8px;flex-wrap:wrap}
+.batch-head span:last-child{width:32%}
+.invalid-note{color:var(--el-color-danger);padding:8px 0 0;line-height:1.65}
+.invalid-label :deep(.el-input__wrapper){box-shadow:inset 0 0 0 1px var(--el-color-danger)}
+.batchrow{display:grid;grid-template-columns:24px minmax(0,1fr) minmax(88px,32%);gap:8px;align-items:center;border-bottom:1px solid var(--tp-line);padding:9px 0;overflow-wrap:anywhere}
+.batch-options,.move-preview{margin:0 0 10px}
+.batch-options :deep(.el-checkbox),.analysis-options :deep(.el-checkbox){margin-right:0}
+.move-preview{background:var(--el-color-warning-light-9);padding:9px 12px;border-radius:8px;line-height:1.6;overflow-wrap:anywhere}
+.analysis-options{gap:6px 16px;overflow-wrap:anywhere}
+.analysis-options :deep(.el-checkbox){height:auto;min-height:32px;max-width:100%}
+.analysis-options :deep(.el-checkbox__label){white-space:normal;overflow-wrap:anywhere}
+.analysis-count{background:var(--tp-tint);color:var(--tp-accent);padding:3px 10px;border-radius:6px;font-weight:600}
+.analysis-panel h4{margin:14px 0 0;color:var(--tp-ink)}
+.analysis-panel h4 small{font-weight:400;margin-left:6px}
+.analysis-panel :deep(.el-textarea__inner){line-height:1.75;padding:10px 12px}
+.analysis-panel .question,.analysis-panel .report-settings{margin-top:10px}
+.analysis-panel :deep(.question .el-input__wrapper){min-height:38px}
+.analysis-panel details{overflow-wrap:anywhere}
+.analysis-panel details[open] summary{color:var(--tp-accent);font-weight:600}
 
 .library{max-width:1320px;margin:auto;padding:4px;color:var(--tp-text);--el-border-radius-base:8px}
 .library-head,.heading,.imports,.maintenance,.scope,.analysis-actions,.setting,.search-line,nav,.tools,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .library-head{margin:0 0 20px;justify-content:space-between;gap:14px}
 .heading{gap:16px}
-h2{margin:0;font-size:25px;letter-spacing:.3px;color:var(--tp-text-strong)}
+h2{margin:0;font-size:25px;letter-spacing:.3px;color:var(--tp-ink)}
 .space-picker{width:180px}
 .imports :deep(.el-button){height:37px}
-.imports :deep(.el-button--primary){background:#08776e;border-color:#08776e;color:white}
-.imports :deep(.el-button--primary:hover){background:#045e58}
-.paper{background:var(--tp-surface);border:1px solid var(--tp-border);border-radius:15px;box-shadow:0 3px 12px #17344b05;overflow:hidden}
+.paper{background:var(--tp-surface);border:1px solid var(--tp-line);border-radius:15px;box-shadow:0 3px 12px #163f3705;overflow:hidden}
 .search-line{padding:20px 20px 0}
 .file-search{flex:1;max-width:480px;min-width:140px}
 .category-filter{width:148px}
 .search-line :deep(.el-input__wrapper),.search-line :deep(.el-select__wrapper){min-height:38px;box-sizing:border-box}
-.library :deep(.el-input__wrapper:focus-within),.library :deep(.el-select__wrapper:focus-within){outline:2px solid var(--workspace-teal)}
+.library :deep(.el-input__wrapper:focus-within),.library :deep(.el-select__wrapper:focus-within){outline:2px solid var(--tp-accent)}
 .maintenance{margin-left:auto;gap:0}
-.maintenance :deep(.el-button){color:var(--tp-text-muted);padding:8px 10px}
-.path{padding:10px 20px;color:var(--tp-text-muted);font-size:14px}
-.path :deep(.el-button){max-width:100%;height:auto;white-space:normal;text-align:left;overflow-wrap:anywhere}
-.path :deep(.el-button:last-of-type){font-weight:600;color:var(--tp-text-strong)}
-.path :deep(.el-checkbox){margin-left:auto}
-.tools{background:color-mix(in srgb,var(--workspace-soft) 64%,var(--tp-surface));margin:0 18px 16px;padding:10px 12px 10px 16px;border-radius:10px;color:var(--workspace-teal);font-size:14px;gap:6px 14px}
+.maintenance :deep(.el-button){color:var(--tp-muted);padding:8px 10px}
+.path{padding:10px 20px;color:var(--tp-muted);font-size:14px}
+.path>.el-button{max-width:100%;height:auto;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.path>.el-button:last-of-type{font-weight:600;color:var(--tp-ink)}
+.folder-view{margin-left:auto;flex-wrap:wrap;gap:4px}
+.folder-view .expand{font-size:13px;margin-right:10px}
+.folder-view :deep(.el-checkbox){margin-right:0}
+.tools{background:color-mix(in srgb,var(--tp-tint) 68%,var(--tp-surface));margin:0 18px 16px;padding:10px 12px 10px 16px;border-radius:10px;color:var(--tp-accent);font-size:14px;gap:6px 12px}
 .scope{gap:7px}
-.scope span{font-size:12px;color:var(--tp-text-muted);margin-left:3px}
+.scope .amount{color:var(--tp-ink);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;line-height:24px}
+.scope .nested-note{font-size:12px}
+.tools.has-picks{background:var(--tp-tint);box-shadow:inset 3px 0 0 var(--tp-accent)}
 .analysis-actions{gap:2px;margin-left:auto}
-.analysis-actions :deep(.el-button){color:var(--tp-text);font-weight:500;padding:8px 10px}
-.analysis-actions :deep(.el-button:hover){color:var(--workspace-teal);background:var(--tp-surface)}
-.analysis-actions :deep(.el-icon){color:var(--workspace-teal);font-size:16px}
-.scope-warning{margin:0 20px 12px;font-size:13px;color:var(--tp-text-muted)}
-small,footer{color:var(--tp-text-muted);font-size:13px}
-footer{border-top:1px solid var(--tp-border);padding:10px 20px;justify-content:space-between;gap:6px}
-.setting{gap:4px 14px}
+.analysis-actions :deep(.el-button){color:var(--tp-text);font-weight:500;padding:8px}
+.analysis-actions :deep(.el-button:hover:not(:disabled)){color:var(--tp-accent);background:var(--tp-surface)}
+.analysis-actions :deep(.el-button:disabled){opacity:.55}
+.analysis-actions :deep(.el-icon){color:var(--tp-accent);font-size:16px}
+.scope-warning{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 20px 12px;font-size:13px;color:var(--tp-muted)}
+.scope-warning .el-icon{color:var(--el-color-warning)}
+.empty{display:flex;flex-direction:column;align-items:center;gap:8px;line-height:1.65;padding:32px 0}
+.empty .el-icon{font-size:30px;color:var(--tp-accent)}
+.empty strong{color:var(--tp-ink);font-size:16px}
+.empty .el-button{margin-top:6px}
+small,footer{color:var(--tp-muted);font-size:13px}
+footer{border-top:1px solid var(--tp-line);padding:10px 20px;justify-content:space-between;gap:6px}
+.setting{gap:4px 8px;overflow-wrap:anywhere}
+.setting :deep(.el-checkbox){margin-right:0}
 .help{width:100%;line-height:1.7}
 .help p{margin:3px 0}
-.file-list{--tp-divider:var(--tp-border);--tp-border-strong:var(--tp-border);--tp-bg-card-head:var(--el-fill-color-lighter);--el-table-row-hover-bg-color:var(--el-fill-color-light);--el-table-text-color:var(--tp-text);font-variant-numeric:tabular-nums}
+.file-list{--tp-divider:var(--tp-line);--tp-border-strong:var(--tp-line);--tp-bg-card-head:var(--el-fill-color-lighter);--el-table-row-hover-bg-color:var(--el-fill-color-light);--el-table-text-color:var(--tp-text);font-variant-numeric:tabular-nums}
 .library .paper :deep(.el-table){border:0;border-radius:0}
 .paper :deep(.el-table__inner-wrapper:before){display:none}
 .library .paper :deep(.el-table .el-table__cell){padding:9px 0}
+.library .paper :deep(.el-table .is-picked>td.el-table__cell){background:color-mix(in srgb,var(--tp-tint) 56%,var(--tp-surface))}
 .paper :deep(.el-table .cell){padding:0 8px}
 .paper :deep(.el-table .el-table-column--selection .cell){text-align:center}
-.paper :deep(.el-table th .cell){color:var(--tp-text-muted);font-weight:500;font-size:13px}
-.paper :deep(.el-table td:nth-child(n+3)){color:var(--tp-text-muted);font-size:13px}
-.paper :deep(.el-table .el-dropdown button){color:var(--tp-text-muted);font-size:13px}
-.paper :deep(.el-table .el-dropdown button:hover){color:var(--workspace-teal)}
-.file{display:flex;align-items:center;gap:12px;background:none;border:0;cursor:pointer;font:inherit;font-weight:500;color:var(--tp-text-strong);text-align:left;overflow-wrap:anywhere;padding:5px 0;max-width:100%}
+.paper :deep(.el-table th .cell){color:var(--tp-muted);font-weight:500;font-size:13px}
+.paper :deep(.el-table td:nth-child(n+3)){color:var(--tp-muted);font-size:13px}
+.paper :deep(.el-table .el-dropdown button){color:var(--tp-muted);font-size:13px;min-height:32px}
+.paper :deep(.el-dropdown .el-icon){margin-left:3px;font-size:12px}
+.paper :deep(.el-table .el-dropdown button:hover){color:var(--tp-accent)}
+.file{display:flex;align-items:center;gap:12px;background:none;border:0;cursor:pointer;font:inherit;font-weight:500;color:var(--tp-ink);text-align:left;overflow-wrap:anywhere;padding:5px 0;max-width:100%}
 .file span{white-space:normal;min-width:0;line-height:1.5}
 .file-path,.compact-meta{display:block;overflow-wrap:anywhere;white-space:normal;line-height:1.5;padding:1px 0 4px 42px}
-.excerpt{background:var(--el-fill-color-light);border-left:3px solid var(--workspace-teal);padding:6px 10px;white-space:normal}
-.tag{display:inline-block;max-width:106px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 9px;border-radius:6px;color:var(--workspace-teal);background:var(--workspace-soft);font-size:12px;vertical-align:middle}
-.file:hover{color:var(--workspace-teal)}
+.excerpt{background:var(--el-fill-color-light);border-left:3px solid var(--tp-accent);padding:6px 10px;white-space:normal}
+.tag{display:inline-block;max-width:106px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:1px 9px;border-radius:6px;color:var(--tp-accent);background:var(--tp-tint);font-size:12px;vertical-align:middle}
+.file:hover{color:var(--tp-accent)}
 .library :deep(.el-button+.el-button){margin-left:0}
-.library :deep(button:focus-visible){outline:2px solid var(--workspace-teal);outline-offset:1px}
+.library :deep(button:focus-visible){outline:2px solid var(--tp-accent);outline-offset:1px}
 @media(max-width:1100px){
  .analysis-actions{margin-left:0}
  .library{padding:0}
@@ -718,13 +832,17 @@ footer{border-top:1px solid var(--tp-border);padding:10px 20px;justify-content:s
  .maintenance{margin:0;width:100%;justify-content:flex-end}
  .maintenance :deep(.el-button){height:28px;font-size:13px;padding:4px 6px}
  .path{padding:3px 12px 8px;gap:5px}
+ .folder-view{gap:3px;justify-content:flex-end}
+ .folder-view .expand{margin-right:4px}
+ .folder-view :deep(.el-checkbox__label){font-size:13px;padding-left:5px}
  .tools{margin:0 9px 10px;padding:10px;gap:6px}
  .analysis-actions{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
  .analysis-actions :deep(.el-button){padding:5px 0;font-size:13px;justify-content:start}
  .analysis-actions :deep(.el-icon){font-size:14px}
  .scope strong{font-size:13px}
  .scope{gap:5px}
- .setting{gap:0}
+ .setting{gap:0 6px}
+ .setting small{width:100%}
  .file{gap:8px;font-size:14px}
  .file :deep(.mark){width:23px;height:25px}
  .file-path,.compact-meta{font-size:11.5px;padding-left:31px}
@@ -732,11 +850,23 @@ footer{border-top:1px solid var(--tp-border);padding:10px 20px;justify-content:s
  .scroll{padding:0!important}
  .library :deep(.el-dialog){margin:5vh auto}
  .library :deep(.el-dialog__body){overflow-wrap:anywhere}
- .scroll p{display:flex;gap:6px;flex-wrap:wrap}
+ .batchrow{grid-template-columns:22px minmax(0,1fr) minmax(80px,34%);gap:5px}
+ .batch-options{gap:4px 8px}
+ .batch-options :deep(.el-button){padding:7px}
+ .analysis-panel .dialog-actions :deep(.el-button){padding:8px 10px}
+ .analysis-panel .report-settings,.analysis-panel .analysis-options{gap:4px 12px}
+ .scope .nested-note{margin-left:auto;white-space:nowrap}
+ .paper :deep(.el-table__empty-text){width:86%}
 }
 @media(max-width:360px){
  .imports :deep(.el-icon){display:none}
  .analysis-actions :deep(.el-button){font-size:12px}
+ .analysis-actions :deep(.el-button .el-icon+span){margin-left:3px}
+ .scope .nested-note{font-size:11px}
+ .scope{gap:3px}
+ .folder-view{width:100%;justify-content:space-between}
+ .folder-view .expand{margin-right:auto}
+ .folder-view .el-checkbox{margin-left:auto}
 }
 .scroll{max-height:60vh;overflow:auto;line-height:1.75;padding:0 12px}.scroll nav{padding:0 0 12px}
 article,details{padding:10px 0;border-bottom:1px solid var(--el-border-color-lighter)}

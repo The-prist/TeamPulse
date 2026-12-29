@@ -15,7 +15,7 @@ const route = useRoute()
 const auth = useAuthStore()
 const PulseAssistant = defineAsyncComponent(() => import('@/components/PulseAssistant.vue'))
 // 登录页的天空由北京时间驱动，不再提供手动昼夜切换
-const showToggle = computed(() => route.path !== '/login')
+const showToggle = computed(() => route.path !== '/login' && route.matched.length < 2)
 </script>
 
 <template>

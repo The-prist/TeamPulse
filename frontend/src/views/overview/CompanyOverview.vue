@@ -2,7 +2,9 @@
   <div class="admin-page">
     <div class="page-header">
       <h1 class="page-title">公司概览</h1>
-      <p class="page-subtitle">管理员视角：全公司团队与近期活动</p>
+      <el-select v-model="days" aria-label="统计时段" :disabled="loading" style="width:110px" @change="load">
+        <el-option v-for="n in [7,14,30]" :key="n" :value="n" :label="'近 '+n+' 天'" />
+      </el-select>
     </div>
 
     <!-- 打卡分析：把考勤数据变成「结论 + 可执行的改进提醒」 -->
@@ -71,14 +73,7 @@
     <el-card class="content-card" shadow="never">
       <template #header>
         <div class="card-header">
-          <span class="card-title">关键指标（近 {{ days }} 天）</span>
-          <div class="header-actions">
-            <el-select v-model="days" size="small" style="width: 120px" @change="load">
-              <el-option :value="7" label="近7天" />
-              <el-option :value="14" label="近14天" />
-              <el-option :value="30" label="近30天" />
-            </el-select>
-          </div>
+          <span class="card-title">团队与协作总览<HelpTip label="统计时段" text="团队、日程、日志数量均为累计值。页面上方的时段切换影响打卡分析、日志趋势和每日动态。"/></span>
         </div>
       </template>
 
@@ -95,13 +90,25 @@
       </el-row>
 
       <div class="trend-wrap">
-        <div class="trend-title">近期工作日志趋势</div>
-        <div class="bars">
-          <div v-for="(p,i) in trend" :key="i" class="bar">
-            <div class="bar-col" :style="{ height: Math.max(6, (p.worklogs || 0) * scale) + 'px' }" />
-            <div class="bar-label">{{ p.date }}</div>
+        <div class="trend-title">近 {{ days }} 天新增日志</div>
+        <div v-if="trend.length" class="trend">
+            <div class="bars" :class="{dense:trend.length>7}">
+              <button v-for="(p,i) in trend" :key="p.date" type="button" class="bar"
+                :aria-label="p.date+'，新增日志 '+p.worklogs+' 篇'"
+                :aria-pressed="dayIndex===i" @focus="dayIndex=i" @mouseenter="dayIndex=i" @click="dayIndex=i">
+                <span class="bar-value">{{ p.worklogs }}</span>
+                <span class="bar-col" :style="{height: p.worklogs ? Math.max(3,p.worklogs*scale)+'px' : '0px'}"></span>
+                <span class="bar-label">{{ String(p.date || '').slice(5) }}</span>
+              </button>
+            </div>
+            <div class="date-axis" v-if="trend.length>7">
+              <span>{{ trend[0]?.date }}</span><span>{{ trend[trend.length-1]?.date }}</span>
+            </div>
+            <div class="reading" aria-live="polite">
+              {{ trend[dayIndex]?.date }} 新增日志 {{ trend[dayIndex]?.worklogs }} 篇
+            </div>
           </div>
-        </div>
+          <el-empty v-else description="暂无日志趋势" :image-size="60" />
       </div>
 
       <div class="teams-wrap">
@@ -132,8 +139,8 @@
         <el-card class="kanban-card" shadow="never">
           <template #header>
             <div class="card-header">
-              <span class="card-title">公司看板概览</span>
-              <el-button type="primary" size="small" :icon="Refresh" @click="refreshKanbanData">刷新</el-button>
+              <span class="card-title">日程概览</span>
+              <el-button :loading="loading" type="primary" size="small" :icon="Refresh" @click="refreshKanbanData">刷新</el-button>
             </div>
           </template>
           <div class="kanban-stats">
@@ -143,7 +150,7 @@
               </div>
               <div class="stat-content">
                 <div class="stat-value">{{ companyKanbanData.totalTasks }}</div>
-                <div class="stat-label">总任务数</div>
+                <div class="stat-label">未取消的日程</div>
               </div>
             </div>
             <div class="kanban-stat-item">
@@ -169,8 +176,8 @@
                 <el-icon><Warning /></el-icon>
               </div>
               <div class="stat-content">
-                <div class="stat-value">{{ companyKanbanData.overdueTasks }}</div>
-                <div class="stat-label">逾期任务</div>
+                <div class="stat-value">{{ companyKanbanData.todoTasks }}</div>
+                <div class="stat-label">待办</div>
               </div>
             </div>
           </div>
@@ -182,13 +189,13 @@
         <div class="charts-grid">
           <el-card class="chart-card" shadow="never">
             <template #header>
-              <span class="card-title">任务指派分布</span>
+              <span class="card-title">日程状态占比</span>
             </template>
             <div ref="assigneePieChart" class="pie-chart"></div>
           </el-card>
           <el-card class="chart-card" shadow="never">
             <template #header>
-              <span class="card-title">近 {{ days }} 天任务趋势</span>
+              <span class="card-title">近 {{ days }} 天日程与日志趋势</span>
             </template>
             <div ref="completionLineChart" class="line-chart"></div>
           </el-card>
@@ -282,10 +289,10 @@
         <el-row :gutter="12" style="margin-top: 12px;">
           <el-col :span="24">
             <el-card shadow="never" class="sub-card">
-              <template #header><span class="sub-title">最近任务更新</span></template>
+              <template #header><span class="sub-title">每日动态</span></template>
               <div class="task-updates-list">
                 <div v-if="companyTaskUpdates.length === 0" class="empty-state">
-                  <el-empty description="暂无任务更新记录" :image-size="80" />
+                  <el-empty description="暂无日程或日志动态" :image-size="80" />
                 </div>
                 <div v-else class="updates-container">
                   <div v-for="update in companyTaskUpdates" :key="update.id" class="update-item">
@@ -322,7 +329,7 @@ import { ElMessage } from 'element-plus'
 import { Document, CircleCheck, Clock, Warning, Refresh } from '@element-plus/icons-vue'
 import { dashboardApi, scheduleApi, teamApi, worklogApi, attendanceApi } from '@/api'
 import { scheduleStatusText, priorityText } from '@/utils/dict'
-import * as echarts from 'echarts'
+import { drawPie, drawLines, useOverviewCharts } from '@/utils/useOverviewCharts'
 import { InfoFilled, CircleCheckFilled } from '@element-plus/icons-vue'
 
 const loading = ref(false)
@@ -331,6 +338,7 @@ const loadError = ref(false)
 const days = ref(7)
 const stats = ref({ teamCount: 0, scheduleCount: 0, worklogCount: 0 })
 const trend = ref([])
+const dayIndex = ref(0)
 /** 原样保留 /dashboard/admin 的 recentDays，供趋势图取多列真实数据 */
 const dailyPoints = ref([])
 const teams = ref([])
@@ -345,7 +353,7 @@ const companyKanbanData = ref({
   totalTasks: 0,
   completedTasks: 0,
   inProgressTasks: 0,
-  overdueTasks: 0
+  todoTasks: 0
 })
 const companyTaskUpdates = ref([])
 
@@ -387,9 +395,7 @@ function buildKanbanData(data) {
     totalTasks: todo + doing + done,
     completedTasks: done,
     inProgressTasks: doing,
-    overdueTasks: todo, // 旧接口把「待办」当作逾期口径，新接口无逾期统计
-    teamStats: [],
-    statusCounts: { todo, doing, done }
+    todoTasks: todo,
   }
 }
 
@@ -606,6 +612,7 @@ async function load() {
     }
     // recentDays[].worklogCreated → 模板沿用的 trend[].worklogs
     trend.value = (data?.recentDays || []).map((p) => ({ date: p.date, worklogs: Number(p.worklogCreated || 0) }))
+    dayIndex.value=Math.max(0,trend.value.length-1)
     dailyPoints.value = Array.isArray(data?.recentDays) ? data.recentDays : []
 
     // 团队列表：/team/list 分页返回，管理端一次取足够展示的条数
@@ -707,6 +714,7 @@ async function load() {
     // 初始化图表
     await nextTick()
     initCharts()
+    return true
   } catch (e) {
     ElMessage.error('加载失败：' + (e.message||''))
   } finally {
@@ -716,100 +724,22 @@ async function load() {
 
 // 「刷新」按钮：重新拉取 /dashboard/admin 与 /dashboard/trend
 async function refreshKanbanData() {
-  try {
-    await load()
-    ElMessage.success('数据已刷新')
-  } catch (e) {
-    ElMessage.error('刷新失败：' + (e.message || ''))
-  }
+  if(await load())ElMessage.success('数据已刷新')
 }
 
-function initCharts() {
-  // 初始化任务指派分布饼图
-  if (assigneePieChart.value) {
-    const pieChart = echarts.init(assigneePieChart.value)
-    
-    // 使用后端返回的团队统计数据
-    let pieData = []
-    if (companyKanbanData.value.teamStats && Array.isArray(companyKanbanData.value.teamStats)) {
-      pieData = companyKanbanData.value.teamStats
-        .filter(team => team.totalTasks > 0)
-        .slice(0, 8) // 只显示前8个团队
-        .map(team => ({
-          value: team.totalTasks,
-          name: team.teamName || `团队${team.teamId}`
-        }))
-    }
-    
-    // 如果没有团队数据，使用状态分布
-    if (pieData.length === 0) {
-      pieData = [
-        { value: companyKanbanData.value.completedTasks, name: '已完成' },
-        { value: companyKanbanData.value.inProgressTasks, name: '进行中' },
-        { value: companyKanbanData.value.overdueTasks, name: '待办' }
-      ].filter(item => item.value > 0)
-    }
-    
-    const pieOption = {
-      tooltip: {
-        trigger: 'item',
-        formatter: '{a} <br/>{b}: {c} ({d}%)'
-      },
-      series: [{
-        name: '任务分布',
-        type: 'pie',
-        radius: '50%',
-        data: pieData
-      }]
-    }
-    pieChart.setOption(pieOption)
-  }
-  
-  // 初始化任务完成趋势折线图
-  if (completionLineChart.value) {
-    const lineChart = echarts.init(completionLineChart.value)
-    
-    // 真实数据：日期轴与三条曲线全部来自后端 recentDays，不做任何补数/造数
-    const points = dailyPoints.value
-    const dateLabels = points.map((p) => String(p.date || '').slice(5))
-    const trendData = points.map((p) => Number(p.scheduleDone || 0))
-    const createdData = points.map((p) => Number(p.scheduleCreated || 0))
-    const logData = points.map((p) => Number(p.worklogCreated || 0))
-    
-    const lineOption = {
-      tooltip: {
-        trigger: 'axis'
-      },
-      legend: {
-        data: ['新增日程', '完成日程', '新增日志'],
-        bottom: 0,
-        itemWidth: 12,
-        itemHeight: 8
-      },
-      grid: {
-        top: 20,
-        left: 10,
-        right: 18,
-        bottom: 46,
-        containLabel: true
-      },
-      xAxis: {
-        type: 'category',
-        boundaryGap: false,
-        data: dateLabels
-      },
-      yAxis: {
-        type: 'value',
-        minInterval: 1
-      },
-      series: [
-        { name: '新增日程', type: 'line', smooth: true, data: createdData, itemStyle: { color: '#409EFF' } },
-        { name: '完成日程', type: 'line', smooth: true, data: trendData, itemStyle: { color: '#67C23A' } },
-        { name: '新增日志', type: 'line', smooth: true, data: logData, itemStyle: { color: '#E6A23C' } }
-      ]
-    }
-    lineChart.setOption(lineOption)
-  }
+const {observeCharts}=useOverviewCharts(assigneePieChart,completionLineChart,initCharts)
+
+function initCharts(){
+  if(!assigneePieChart.value||!completionLineChart.value)return
+  const statuses=Object.entries(scheduleStatus.value).map(([key,value])=>({name:scheduleStatusText(key),value}))
+  drawPie(assigneePieChart.value,'日程分布',statuses.filter(item=>item.value>0))
+  const points=dailyPoints.value
+  drawLines(completionLineChart.value,points.map(p=>String(p.date||'').slice(5)),[
+    {name:'新增日程',data:points.map(p=>Number(p.scheduleCreated||0))},
+    {name:'完成日程',data:points.map(p=>Number(p.scheduleDone||0))},
+    {name:'新增日志',data:points.map(p=>Number(p.worklogCreated||0))},
+  ])
+  observeCharts()
 }
 
 function formatDateTime(timestamp) {
@@ -841,7 +771,11 @@ onMounted(load)
 </script>
 
 <style scoped>
-.admin-page { padding: 12px; background: var(--tp-bg-page); min-height: 100%; display: grid; gap: 10px; }
+.admin-page {display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:16px;color:var(--tp-ink)}
+.page-header,.card-header {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.page-title {font-size:24px;font-weight:650;line-height:1.5;margin:0}
+.admin-page :deep(.el-col),.admin-page :deep(.el-card),.admin-page :deep(.el-card__body){min-width:0}
+.admin-page :deep(.el-row){row-gap:12px;margin-inline:0!important}
 .content-card { border-radius: 10px; }
 .card-header { display: flex; justify-content: space-between; align-items: center; }
 .card-title { font-size: 15px; font-weight: 600; color: var(--tp-text); }
@@ -850,45 +784,46 @@ onMounted(load)
 .kpi-title { color: var(--tp-text-muted); margin-top:4px; font-size:12px }
 .trend-wrap { margin-top: 12px; }
 .trend-title { font-weight: 600; margin-bottom: 8px; }
-.bars { display:flex; gap:8px; align-items:flex-end; height: 110px; }
-.bar { display:flex; flex-direction:column; align-items:center; gap:6px; }
-.bar-col { width: 18px; background:#409eff; border-radius:4px; transition:height .2s; }
-.bar-label { font-size:12px; color:#6b7280 }
-.teams-wrap { margin-top: 12px; }
+.trend { min-width:0; font-variant-numeric:tabular-nums }
+.bars { display:flex;align-items:flex-end;min-height:138px;gap:0 }
+.bar {
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;
+  flex:1;min-width:0;height:138px;cursor:pointer;font:inherit;color:var(--tp-muted);
+  background:none;border:0;border-radius:5px;padding:0
+}
+.bar[aria-pressed=true],.bar:focus-visible { background:var(--tp-tint);color:var(--tp-ink) }
+.bar-value,.bar-label { font-size:11px;line-height:15px;white-space:nowrap }
+.bar-col { width:60%;max-width:26px;background:var(--tp-accent);border-radius:4px 4px 0 0 }
+.dense { border-bottom:1px solid var(--tp-line) }
+.dense .bar-label,.dense .bar-value { display:none }
+.dense .bar { border-bottom:2px solid var(--tp-line) }
+.dense .bar[aria-pressed=true] { border-color:var(--tp-accent) }
+.date-axis { display:flex;justify-content:space-between;margin-top:5px;font-size:12px;color:var(--tp-muted) }
+.reading { margin-top:10px;font-size:13px;line-height:1.5;color:var(--tp-ink);text-align:center }
 
-/* 公司看板样式 */
-.company-kanban-section { margin: 20px 0; }
-.kanban-card { border-radius: 8px; }
-.kanban-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
-.kanban-stat-item { display: flex; align-items: center; padding: 12px; border-radius: 8px; background: var(--tp-bg-subtle); transition: all 0.25s ease; }
-.kanban-stat-item:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); }
-.stat-icon { width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin-right: 12px; font-size: 20px; }
-.stat-icon.total { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; }
-.stat-icon.completed { background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%); color: white; }
-.stat-icon.progress { background: linear-gradient(135deg, #ffecd2 0%, #fcb69f 100%); color: #d68910; }
-.stat-icon.overdue { background: linear-gradient(135deg, #ff9a9e 0%, #fecfef 100%); color: #e74c3c; }
-.stat-content .stat-value { font-size: 24px; font-weight: bold; margin-bottom: 4px; color: #303133; }
-.stat-content .stat-label { font-size: 14px; color: #909399; }
-
-/* 图表区域样式 */
-.charts-section { margin: 20px 0; }
-.charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 16px; }
-.chart-card { border-radius: 8px; }
-.pie-chart, .line-chart { height: 220px; width: 100%; }
-
-/* 任务更新样式 */
+.teams-wrap,.company-kanban-section,.charts-section{margin:20px 0}
+.teams-title{font-size:15px;font-weight:600;margin:0 0 10px}
+.kanban-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.kanban-stat-item{display:flex;gap:10px;align-items:center;padding:12px;border-radius:8px;background:var(--tp-bg-subtle)}
+.stat-icon{font-size:22px;color:var(--tp-accent)}
+.stat-value{font-size:22px;font-weight:650;color:var(--tp-ink)}
+.stat-label{font-size:13px;color:var(--tp-muted)}
+.charts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(370px,100%),1fr));gap:16px}
+.pie-chart,.line-chart{height:240px;width:100%;min-width:0;contain:inline-size paint}
+@media(max-width:767px){
+  .admin-page :deep(.el-row>.el-col){padding-inline:0!important}
+}
 .task-updates-list { max-height: 220px; overflow-y: auto; }
 .updates-container { display: flex; flex-direction: column; gap: 8px; }
 .update-item { display: flex; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: var(--tp-bg-subtle); transition: all 0.25s ease; }
-.update-item:hover { background: #e9ecef; }
+
 .update-avatar { margin-right: 12px; flex-shrink: 0; }
-.update-content { flex: 1; }
-.update-header { margin-bottom: 4px; }
-.user-name { font-weight: 600; color: #303133; margin-right: 8px; }
-.update-action { color: #409eff; margin-right: 8px; }
-.task-title { color: #606266; font-weight: 500; }
-.update-meta { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #909399; }
-.team-name { background: #e1f3ff; color: #409eff; padding: 2px 6px; border-radius: 4px; }
+.update-content{flex:1;min-width:0;overflow-wrap:anywhere}
+.update-header {display:flex;gap:6px;flex-wrap:wrap;margin-bottom:5px}
+.user-name {font-weight:600}
+.update-action {color:var(--tp-accent)}
+.task-title {color:var(--tp-ink)}
+.update-meta {display:flex;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--tp-muted)}
 .empty-state { text-align: center; padding: 40px 20px; }
 
 .detail-sections { margin-top: 16px; }
@@ -925,10 +860,10 @@ onMounted(load)
   color: var(--tp-text-muted);
 }
 .as-item.warn .as-num {
-  color: #d97706;
+  color: var(--tp-amber);
 }
 .as-item.danger .as-num {
-  color: #dc2626;
+  color: var(--el-color-danger);
 }
 .mini-title {
   font-size: 12px;
@@ -962,7 +897,7 @@ onMounted(load)
   background: #fff5f5;
 }
 .tip-item.tip-info {
-  border-left-color: #3b82f6;
+  border-left-color: var(--tp-accent);
 }
 .tip-item.tip-success {
   border-left-color: #10b981;
@@ -974,16 +909,16 @@ onMounted(load)
   flex: none;
 }
 .tip-warning .tip-icon {
-  color: #d97706;
+  color: var(--tp-amber);
 }
 .tip-error .tip-icon {
-  color: #dc2626;
+  color: var(--el-color-danger);
 }
 .tip-info .tip-icon {
-  color: #2563eb;
+  color: var(--tp-accent);
 }
 .tip-success .tip-icon {
-  color: #059669;
+  color: var(--tp-accent);
 }
 .tip-title {
   font-size: 13px;
@@ -1000,5 +935,19 @@ onMounted(load)
 .load-error {
   margin-bottom: 10px;
   border-radius: 8px;
+}
+.tip-body {min-width:0;overflow-wrap:anywhere}
+@media(max-width:1180px) and (min-width:992px), (max-width:610px){
+  .analysis-stats,.kanban-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:610px){
+  .page-title{font-size:21px}
+  .kanban-stats{gap:8px}
+  .kanban-stat-item{flex-direction:column;align-items:flex-start;gap:4px}
+  .stat-icon{display:none}
+  .stat-label{font-size:12px}
+  .trend-wrap{margin-top:22px}
+  .charts-grid{grid-template-columns:minmax(0,1fr)}
+  .admin-page :deep(.el-descriptions__label){min-width:0;padding:5px;white-space:normal}
 }
 </style>

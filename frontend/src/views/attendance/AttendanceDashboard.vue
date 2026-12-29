@@ -64,11 +64,11 @@
               <div class="panel-title">
                 <span class="live-dot" :class="{ active: polling }"></span>
                 实时打卡流
-                <span class="panel-sub">每 5 秒自动刷新</span>
+                <span class="panel-sub">{{ polling ? '每 5 秒刷新' : '已暂停刷新' }}</span>
               </div>
               <div class="panel-actions">
                 <el-button link :loading="loadingRecent" @click="loadRecent">立即刷新</el-button>
-                <el-switch v-model="polling" active-text="轮询" inline-prompt />
+                <el-switch v-model="polling" active-text="自动刷新" aria-label="自动刷新打卡记录" />
               </div>
             </div>
           </template>
@@ -232,22 +232,25 @@ function renderTrend() {
   const absent = trend.value.map((d) => d.absentCount || 0)
   const normal = trend.value.map((d) => d.normalCount || 0)
 
+  const theme = getComputedStyle(document.documentElement)
+  const textColor = theme.getPropertyValue('--tp-muted').trim()
+  const gridColor = theme.getPropertyValue('--tp-line').trim()
   chart.setOption(
     {
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-      legend: { bottom: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11 } },
+      tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'shadow' } },
+      legend: { bottom: 0, itemWidth: 10, itemHeight: 10, textStyle: { fontSize: 11, color: textColor } },
       grid: { top: 22, left: 8, right: 12, bottom: 42, containLabel: true },
       xAxis: {
         type: 'category',
         data: dates,
-        axisLine: { lineStyle: { color: '#e2e8f0' } },
-        axisLabel: { color: '#64748b', fontSize: 11 },
+        axisLine: { lineStyle: { color: gridColor } },
+        axisLabel: { color: textColor, fontSize: 11 },
       },
       yAxis: {
         type: 'value',
         minInterval: 1,
-        splitLine: { lineStyle: { color: '#f1f5f9' } },
-        axisLabel: { color: '#64748b', fontSize: 11 },
+        splitLine: { lineStyle: { color: gridColor } },
+        axisLabel: { color: textColor, fontSize: 11 },
       },
       series: [
         { name: '正常', type: 'bar', stack: 'total', data: normal, itemStyle: { color: '#10b981' }, barWidth: 18 },
@@ -274,25 +277,29 @@ function stopPolling() {
 watch(polling, (enabled) => {
   if (enabled) {
     startPolling()
-    ElMessage.success('已开启实时轮询')
+    ElMessage.success('已开启自动刷新')
   } else {
     stopPolling()
   }
 })
 
-function handleResize() {
-  chart?.resize()
-}
+const themeObserver = new MutationObserver(() => { if (chart) renderTrend() })
+// Grid breakpoints and the mobile drawer change the available width after window.resize.
+const chartSize = new ResizeObserver(() => {
+  if (trendRef.value?.clientWidth) chart?.resize()
+})
 
 onMounted(async () => {
+  chartSize.observe(trendRef.value)
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
   await Promise.all([loadOverview(), loadRecent(), loadRule(), loadTrend()])
-  startPolling()
-  window.addEventListener('resize', handleResize)
+  if (trendRef.value && polling.value) startPolling()
 })
 
 onBeforeUnmount(() => {
   stopPolling()
-  window.removeEventListener('resize', handleResize)
+  themeObserver.disconnect()
+  chartSize.disconnect()
   chart?.dispose()
   chart = null
 })
@@ -316,14 +323,14 @@ onBeforeUnmount(() => {
 }
 .metric-label {
   font-size: 12px;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 .metric-value {
   margin-top: 6px;
   font-size: 26px;
   font-weight: 650;
   line-height: 1.1;
-  color: #0f172a;
+  color: var(--tp-ink);
 }
 .metric-value.small {
   font-size: 20px;
@@ -333,13 +340,13 @@ onBeforeUnmount(() => {
   right: 14px;
   bottom: 12px;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--tp-text-faint);
 }
 .metric-card.success .metric-value {
   color: #059669;
 }
 .metric-card.warning .metric-value {
-  color: #d97706;
+  color: var(--tp-amber);
 }
 .metric-card.danger .metric-value {
   color: #dc2626;
@@ -360,12 +367,12 @@ onBeforeUnmount(() => {
   gap: 7px;
   font-size: 14px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--tp-ink);
 }
 .panel-sub {
   font-size: 11.5px;
   font-weight: 400;
-  color: #94a3b8;
+  color: var(--tp-text-faint);
 }
 .panel-actions {
   display: flex;
@@ -389,13 +396,28 @@ onBeforeUnmount(() => {
   }
 }
 .chart {
+  min-width:0; width:100%; contain:inline-size;
   height: 300px;
 }
 .device-cell {
   font-size: 12.5px;
-  color: #475569;
+  color: var(--tp-muted);
 }
 .rule-panel {
   margin-top: 14px;
+}
+.attendance-dashboard { grid-template-columns:minmax(0,1fr) }
+.attendance-dashboard :deep(.el-col) { min-width:0 }
+.panel-header,.panel-actions,.panel-title { flex-wrap:wrap; gap:8px }
+.metric-label { font-size:13px }
+@media(max-width:1199px) {
+  .attendance-dashboard>.el-row { row-gap:12px }
+  .panel-header { justify-content:space-between }
+}
+@media(max-width:540px) {
+  .metric-value.small { font-size:16px }
+  .metric-value.small+.metric-unit { display:none }
+  .panel-actions { width:100%; justify-content:space-between }
+  .panel .chart { height:260px }
 }
 </style>

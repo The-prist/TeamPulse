@@ -120,7 +120,7 @@ try{
  await assistant.getByRole('button',{name:'发送消息'}).click()
  await assistant.getByText(/找到 1 份文件/).waitFor()
  await assistant.getByRole('textbox').fill('查找「银杉复核编号」生成报告')
- await assistant.getByRole('button',{name:'规划多步任务'}).click()
+ await assistant.getByRole('button',{name:'规划多步任务',exact:true}).click()
  await assistant.getByRole('button',{name:'执行计划'}).click()
  await assistant.locator('details').first().waitFor()
  assert.deepEqual(errors,[])

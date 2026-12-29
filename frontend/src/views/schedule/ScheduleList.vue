@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">日程管理</h1>
-        <p class="page-subtitle">日历视图看时间分布；需要批量操作、导出时切到列表</p>
+        <p class="page-subtitle">按日期查看安排，切换到列表可筛选或导出。</p>
       </div>
       <el-radio-group v-model="viewMode" size="default">
         <el-radio-button label="calendar">日历</el-radio-button>
@@ -11,7 +11,7 @@
       </el-radio-group>
     </div>
 
-    <ScheduleCalendar v-if="viewMode === 'calendar'" @create="openCreateDialog" />
+    <ScheduleCalendar ref="calendar" v-if="viewMode === 'calendar'" @create="openCreateDialog" />
 
     <el-card v-else class="content-card" shadow="never">
       <template #header>
@@ -75,7 +75,7 @@
       <div class="result-bar">
         <span>共 <b>{{ total }}</b> 条日程</span>
         <span class="result-range" v-if="rangeText">{{ rangeText }}</span>
-        <span class="logic-hint">条件之间是「且」的关系，只填一个也能查；时间段按开始时间筛选</span>
+        <span class="logic-hint">多个条件需同时满足，时间段按日程开始时间筛选。</span>
       </div>
 
       <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
@@ -145,7 +145,7 @@
   
   <!-- 修改日程对话框 -->
   <el-dialog v-model="editDialogVisible" title="修改日程" width="600px">
-    <el-form :model="editForm" label-width="100px" ref="editFormRef">
+    <el-form :model="editForm" label-position="top" ref="editFormRef">
       <el-form-item label="标题" prop="title" :rules="[{ required: true, message: '请输入标题' }]">
         <el-input v-model="editForm.title" placeholder="请输入日程标题" />
       </el-form-item>
@@ -204,7 +204,7 @@
   
   <!-- 新增日程对话框 -->
   <el-dialog v-model="createDialogVisible" title="新增日程" width="600px">
-    <el-form :model="createForm" label-width="100px" ref="createFormRef">
+    <el-form :model="createForm" label-position="top" ref="createFormRef">
       <el-form-item label="标题" prop="title" :rules="[{ required: true, message: '请输入标题' }]">
         <el-input v-model="createForm.title" placeholder="请输入日程标题" />
       </el-form-item>
@@ -275,6 +275,7 @@ import ScheduleCalendar from './ScheduleCalendar.vue'
 
 /** 视图模式：日历（默认，更直观）/ 列表（便于批量编辑与导出 CSV） */
 const viewMode = ref('calendar')
+const calendar = ref(null)
 
 const { data, setData, loading, total, page, pageSize, pagedData, onSortChange, isColVisible, exportCSV } = useTable({ pageSize: 10, defaultVisible: ['title','status','priority'] })
 // 加载失败与「没有数据」是两件事，用独立标志驱动告警与重试
@@ -516,15 +517,11 @@ async function createSchedule() {
       remindTime: toIsoLocal(createForm.value.remindTime)
     }
     
-    console.log('发送创建数据:', scheduleData)
-    
-    // POST /schedule，创建人由后端从 JWT 取
-    const result = await scheduleApi.create(scheduleData)
-    console.log('创建响应:', result)
+    await scheduleApi.create(scheduleData)
     
     ElMessage.success('日程创建成功')
     createDialogVisible.value = false
-    await load() // 重新加载数据
+    await Promise.all([load(), calendar.value?.refresh()])
   } catch (error) {
     console.error('创建日程失败:', error)
     ElMessage.error('创建失败，请重试')
@@ -670,5 +667,32 @@ onMounted(async () => {
 .load-error {
   margin-bottom: 10px;
   border-radius: 8px;
+}
+.admin-page{min-width:0;grid-template-columns:minmax(0,1fr)}
+.page-header{align-items:center;flex-wrap:wrap}
+.page-header .el-radio-group{flex-shrink:0}
+.page-subtitle{font-size:13px;line-height:1.55}
+.card-header,.filter-actions :deep(.el-form-item__content){flex-wrap:wrap;gap:8px}
+.filter-actions :deep(.el-button+.el-button){margin-left:0}
+.card-header :deep(.el-radio-button__inner){white-space:normal;line-height:1.45}
+.pager :deep(.el-pagination){max-width:100%}
+@media(max-width:820px){
+ .admin-page{padding:0;min-height:0}
+ .page-title{font-size:21px}
+ .page-header{gap:10px}
+ .page-header .el-radio-group{margin-left:auto}
+ .filter-form :deep(.el-form-item){width:100%;display:block}
+ .filter-form :deep(.el-form-item .el-form-item__content){width:100%}
+ .filter-form :deep(.el-form-item__label){line-height:1.6;height:auto;margin-bottom:4px}
+ .filter-form :deep(.el-form-item__content>:is(.el-input,.el-select,.el-date-editor)){width:100%!important}
+ .card-header :deep(.el-radio-group){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:100%;min-width:0}
+ .card-header :deep(.el-radio-button__inner){width:100%;padding:6px 4px}
+ .result-bar{gap:6px}
+}
+@media(max-width:520px){
+ .page-header .el-radio-group{margin-left:0}
+ .filter-form .filter-actions :deep(.el-form-item__content){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .filter-actions :deep(.el-button){padding:8px}
+ .pager :deep(.el-pagination){justify-content:center}
 }
 </style>

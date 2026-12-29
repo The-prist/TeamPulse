@@ -108,7 +108,7 @@ export function applyTimeBasedTheme() {
 
 /** 目标主题的背景色（遮罩层要用它铺满，切换瞬间才不会闪一下） */
 export function bgOf(theme) {
-  return theme === THEMES.DARK ? '#0d1117' : '#e1eaf6'
+  return theme === THEMES.DARK ? '#101c1d' : '#f2f6f5'
 }
 
 /* ------------------------------------------------------------------ 切换接管 */

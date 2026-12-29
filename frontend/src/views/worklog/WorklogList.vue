@@ -14,7 +14,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">日志管理</h1>
-        <p class="page-subtitle">日历看「谁在哪天交了日志」，列表做检索与编辑</p>
+        <p class="page-subtitle">按日期查看提交情况，切换到列表可搜索或编辑。</p>
       </div>
       <el-radio-group v-model="viewMode" size="default">
         <el-radio-button label="calendar">日历</el-radio-button>
@@ -99,7 +99,7 @@
         <div class="result-bar">
           <span>共 <b>{{ total }}</b> 篇日志</span>
           <span class="result-range" v-if="rangeText">{{ rangeText }}</span>
-          <span class="logic-hint">条件之间是「且」的关系，只填一个也能查；时间段按「提交时间」筛选</span>
+          <span class="logic-hint">多个条件需同时满足，时间段按提交时间筛选。</span>
           <span v-if="truncated" class="warn-text">单页最多 200 篇，请缩小日期范围或翻页</span>
         </div>
       </el-card>
@@ -179,15 +179,15 @@
     </template>
 
     <!-- 新增 / 编辑 -->
-    <el-drawer v-model="drawer.visible" :title="drawer.title" size="40%">
-      <el-form :model="form" label-width="100px">
-        <el-form-item label="标题"><el-input v-model="form.title" /></el-form-item>
-        <el-form-item label="内容"><el-input v-model="form.content" type="textarea" rows="5" /></el-form-item>
-        <el-form-item label="日志日期">
+    <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(520px, 96vw)" append-to-body>
+      <el-form :model="form" label-position="top">
+        <el-form-item label="标题" required><el-input v-model="form.title" /></el-form-item>
+        <el-form-item label="内容" required><el-input v-model="form.content" type="textarea" rows="5" /></el-form-item>
+        <el-form-item label="日志日期" required>
           <el-date-picker v-model="form.logDate" type="date" value-format="YYYY-MM-DD" />
         </el-form-item>
-        <el-form-item label="关联日程"><el-input v-model.number="form.relatedScheduleId" /></el-form-item>
-        <el-form-item label="所属团队"><el-input v-model.number="form.relatedTeamId" /></el-form-item>
+        <el-form-item label="关联日程"><el-input v-model.number="form.relatedScheduleId" inputmode="numeric" placeholder="关联日程编号（可选）" /></el-form-item>
+        <el-form-item label="所属团队"><el-input v-model.number="form.relatedTeamId" inputmode="numeric" placeholder="所属团队编号（可选）" /></el-form-item>
       </el-form>
       <template #footer>
         <div style="text-align: right">
@@ -382,7 +382,7 @@ function openCreate() {
     worklogId: null,
     title: '',
     content: '',
-    logDate: new Date().toISOString().slice(0, 10),
+    logDate: new Date().toLocaleDateString('sv-SE'),
     relatedScheduleId: null,
     relatedTeamId: null,
   })
@@ -404,6 +404,7 @@ function openEdit(row) {
 }
 
 async function submit() {
+  if (!form.title?.trim() || !form.content?.trim() || !form.logDate) return ElMessage.warning('请填写标题、内容和日志日期')
   try {
     // 记录人由后端从 JWT 取，请求体不带 creatorId
     const payload = { ...form }
@@ -460,6 +461,7 @@ onMounted(async () => {
 <style scoped>
 .admin-page {
   display: grid;
+  align-content: start;
   gap: 14px;
   padding: 16px;
   background-color: var(--tp-bg-page);
@@ -554,5 +556,32 @@ onMounted(async () => {
 .load-error {
   margin-bottom: 10px;
   border-radius: 8px;
+}
+.admin-page{min-width:0;grid-template-columns:minmax(0,1fr)}
+.page-header{align-items:center;flex-wrap:wrap}
+.page-header .el-radio-group{flex-shrink:0}
+.page-subtitle{font-size:13px;line-height:1.55}
+.card-header,.filter-actions :deep(.el-form-item__content){flex-wrap:wrap;gap:8px}
+.filter-actions :deep(.el-button+.el-button){margin-left:0}
+.card-header :deep(.el-radio-button__inner){white-space:normal;line-height:1.45}
+.pager :deep(.el-pagination){max-width:100%}
+@media(max-width:820px){
+ .admin-page{padding:0;min-height:0}
+ .page-title{font-size:21px}
+ .page-header{gap:10px}
+ .page-header .el-radio-group{margin-left:auto}
+ .filter-form :deep(.el-form-item){width:100%;display:block}
+ .filter-form :deep(.el-form-item .el-form-item__content){width:100%}
+ .filter-form :deep(.el-form-item__label){line-height:1.6;height:auto;margin-bottom:4px}
+ .filter-form :deep(.el-form-item__content>:is(.el-input,.el-select,.el-date-editor)){width:100%!important}
+ .card-header :deep(.el-radio-group){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:100%;min-width:0}
+ .card-header :deep(.el-radio-button__inner){width:100%;padding:6px 4px}
+ .result-bar{gap:6px}
+}
+@media(max-width:520px){
+ .page-header .el-radio-group{margin-left:0}
+ .filter-form .filter-actions :deep(.el-form-item__content){display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .filter-actions :deep(.el-button){padding:8px}
+ .pager :deep(.el-pagination){justify-content:center}
 }
 </style>

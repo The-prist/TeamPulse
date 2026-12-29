@@ -1,34 +1,9 @@
 <template>
   <div class="u-teams">
-    <!-- Header Section -->
-    <div class="teams-header">
-      <div class="header-content">
-        <div class="header-info">
-          <h1 class="page-title">
-            <el-icon class="title-icon"><UserFilled /></el-icon>
-			
-            我的团队
-          </h1>
-          <p class="page-subtitle">管理和查看您参与的所有团队</p>
-        </div>
-        <div class="header-actions">
-          <div class="header-stats">
-            <div class="stat-item">
-              <div class="stat-number">{{ managedTeams.length }}</div>
-              <div class="stat-label">管理团队</div>
-            </div>
-            <div class="stat-item">
-              <div class="stat-number">{{ joinedTeams.length }}</div>
-              <div class="stat-label">加入团队</div>
-            </div>
-          </div>
-          <el-button type="primary" @click="openCreateDialog">
-            <el-icon><Plus /></el-icon>
-            创建团队
-          </el-button>
-        </div>
-      </div>
-    </div>
+    <header class="teams-header">
+      <h1>我的团队</h1>
+      <el-button type="primary" :icon="Plus" @click="openCreateDialog">创建团队</el-button>
+    </header>
 
     <!-- Teams Content -->
     <div class="teams-content">
@@ -52,7 +27,7 @@
           <el-icon><UserFilled /></el-icon>
         </div>
         <h3 class="empty-title">暂无团队</h3>
-        <p class="empty-desc">您还没有参与任何团队，联系管理员加入团队吧！</p>
+        <p class="empty-desc">可以创建自己的团队，或请负责人将你加入已有团队。</p>
       </div>
 
       <div v-else>
@@ -62,20 +37,21 @@
             <h2 class="section-title">
               <el-icon><Star /></el-icon>
               我管理的团队
+              <HelpTip label="团队概览" text="汇总你担任负责人的团队中可见的日程与日志。加入其他团队的资料和个人日程不会计入。"/>
             </h2>
             <div class="section-actions">
-              <span class="section-count">{{ managedTeams.length }}个</span>
-              <el-button 
-                type="primary" 
-                size="small" 
+              <span class="section-count">{{ managedTeams.length }} 个</span>
+              <el-button
+                type="primary"
+                size="small"
                 @click="openAllTeamsOverview"
                 class="overview-btn"
               >
                 团队概览
               </el-button>
-              <el-button 
-                type="success" 
-                size="small" 
+              <el-button
+                type="primary" plain
+                size="small"
                 @click="openManagedSchedules"
                 class="schedules-btn"
               >
@@ -88,7 +64,9 @@
               v-for="team in managedTeams"
               :key="'managed-' + team.teamId"
               class="team-card leader-card"
-              @click="$router.push(`/u/teams/${team.teamId}`)"
+              role="link" tabindex="0"
+              @keyup.enter="$router.push('/u/teams/'+team.teamId)"
+              @click="$router.push('/u/teams/'+team.teamId)"
             >
               <div class="team-avatar">
                 <div class="avatar-bg leader-bg">
@@ -102,7 +80,7 @@
                 <div class="team-meta">
                   <span class="meta-item">
                     <el-icon><Calendar /></el-icon>
-                    创建时间: {{ formatDate(team.createdAt) }}
+                    {{ formatDate(team.createdAt) }} 创建
                   </span>
                 </div>
               </div>
@@ -127,7 +105,9 @@
               v-for="team in joinedTeams"
               :key="'joined-' + team.teamId"
               class="team-card member-card"
-              @click="$router.push(`/u/teams/${team.teamId}`)"
+              role="link" tabindex="0"
+              @keyup.enter="$router.push('/u/teams/'+team.teamId)"
+              @click="$router.push('/u/teams/'+team.teamId)"
             >
               <div class="team-avatar">
                 <div class="avatar-bg member-bg">
@@ -141,7 +121,7 @@
                 <div class="team-meta">
                   <span class="meta-item">
                     <el-icon><Calendar /></el-icon>
-                    创建时间: {{ formatDate(team.createdAt) }}
+                    {{ formatDate(team.createdAt) }} 创建
                   </span>
                 </div>
               </div>
@@ -155,7 +135,7 @@
     </div>
 
     <!-- 创建团队对话框 -->
-    <el-dialog v-model="createDialogVisible" title="创建团队" width="500px">
+    <el-dialog v-model="createDialogVisible" title="创建团队" width="min(500px, 94vw)">
       <el-form :model="createForm" :rules="createRules" ref="createFormRef" label-width="80px">
         <el-form-item label="团队名称" prop="teamName">
           <el-input v-model="createForm.teamName" placeholder="请输入团队名称" />
@@ -180,14 +160,18 @@
     </el-dialog>
 
     <!-- 团队概览对话框 -->
-    <el-dialog 
-      v-model="overviewDialogVisible" 
-      title="团队概况" 
-      width="90%" 
-      :before-close="handleClose"
+    <el-dialog
+      v-model="overviewDialogVisible"
+      title="团队概况"
+      width="min(1080px, 96vw)"
+      @opened="initCharts"
+      @closed="clearCharts"
       class="overview-dialog"
     >
-      <div class="overview-content" v-loading="overviewLoading">
+      <el-alert v-if="overviewError" type="error" title="团队统计暂时无法读取" :closable="false">
+        <el-button link @click="openAllTeamsOverview">重新加载</el-button>
+      </el-alert>
+      <div v-else class="overview-content" v-loading="overviewLoading">
         <!-- 统计卡片区域 -->
         <div class="stats-section">
           <div class="stats-grid">
@@ -214,7 +198,7 @@
                 <el-icon><EditPen /></el-icon>
               </div>
               <div class="stat-info">
-                <div class="stat-number">{{ overviewData.stats?.worklogCount || 0 }}</div>
+                <div class="stat-number">{{ overviewData.stats?.worklogCount ?? '—' }}</div>
                 <div class="stat-label">工作日志</div>
               </div>
             </div>
@@ -246,8 +230,8 @@
                   <span class="status-count">{{ count }}</span>
                 </div>
                 <div class="status-bar">
-                  <div 
-                    class="status-progress" 
+                  <div
+                    class="status-progress"
                     :class="status"
                     :style="{ width: getStatusPercentage(count) + '%' }"
                   ></div>
@@ -264,9 +248,9 @@
               </div>
             </template>
             <div class="team-details">
-              <div 
-                v-for="team in overviewData.teamDetails" 
-                :key="team.teamId" 
+              <div
+                v-for="team in overviewData.teamDetails"
+                :key="team.teamId"
                 class="team-detail-item"
               >
                 <div class="team-info">
@@ -282,7 +266,7 @@
                     </span>
                     <span class="team-stat">
                       <el-icon><EditPen /></el-icon>
-                      {{ team.worklogs }}条日志
+                      {{ team.worklogs ?? '—' }} 条日志
                     </span>
                   </div>
                 </div>
@@ -297,8 +281,8 @@
           <el-card class="kanban-card" shadow="never">
             <template #header>
               <div class="card-header">
-                <span class="card-title">团队看板概览</span>
-                <el-button type="text" @click="refreshKanbanData">
+                <span class="card-title">团队日程汇总</span>
+                <el-button link type="primary" :disabled="overviewLoading" @click="openAllTeamsOverview">
                   <el-icon><Refresh /></el-icon>
                   刷新
                 </el-button>
@@ -308,7 +292,7 @@
               <div class="kanban-stats">
                 <div class="kanban-stat-item">
                   <div class="stat-value">{{ kanbanData.totalTasks || 0 }}</div>
-                  <div class="stat-label">总任务数</div>
+                  <div class="stat-label">总日程</div>
                 </div>
                 <div class="kanban-stat-item">
                   <div class="stat-value">{{ kanbanData.completedTasks || 0 }}</div>
@@ -334,7 +318,7 @@
             <el-card class="chart-card" shadow="never">
               <template #header>
                 <div class="card-header">
-                  <span class="card-title">任务指派分布</span>
+                  <span class="card-title">各团队日程占比</span>
                 </div>
               </template>
               <div class="chart-container">
@@ -346,7 +330,7 @@
             <el-card class="chart-card" shadow="never">
               <template #header>
                 <div class="card-header">
-                  <span class="card-title">成员任务完成趋势</span>
+                  <span class="card-title">近 7 天新增日程</span>
                 </div>
               </template>
               <div class="chart-container">
@@ -378,12 +362,13 @@
               </div>
             </template>
             <div class="schedules-list">
-              <div 
-                v-for="schedule in filteredSchedules" 
-                :key="schedule.scheduleId" 
+              <div
+                v-for="schedule in filteredSchedules"
+                :key="schedule.scheduleId"
                 class="schedule-item"
               >
-                <div class="schedule-header">
+                <strong class="schedule-team">{{ schedule.teamName }}</strong>
+            <div class="schedule-header">
                   <div class="schedule-title">{{ schedule.title }}</div>
                   <div class="schedule-tags">
                     <el-tag :type="getStatusType(schedule.status)" size="small">{{ getStatusText(schedule.status) }}</el-tag>
@@ -427,13 +412,13 @@
            <el-card class="updates-card" shadow="never">
              <template #header>
                <div class="card-header">
-                 <span class="card-title">最近任务更新</span>
+                 <span class="card-title">最近创建的日程</span>
                </div>
              </template>
              <div class="updates-list">
-               <div 
-                 v-for="update in taskUpdates" 
-                 :key="update.id" 
+               <div
+                 v-for="update in taskUpdates"
+                 :key="update.id"
                  class="update-item"
                >
                  <div class="update-avatar">
@@ -471,19 +456,23 @@
     <el-dialog
       v-model="managedSchedulesDialogVisible"
       title="所有管理团队日程"
-      width="80%"
+      width="min(800px, 96vw)"
       :close-on-click-modal="false"
     >
-      <div v-loading="managedSchedulesLoading" class="managed-schedules-content">
+      <el-alert v-if="managedError" type="error" title="团队日程暂时无法读取" :closable="false">
+        <el-button link @click="openManagedSchedules">重新加载</el-button>
+      </el-alert>
+      <div v-else v-loading="managedSchedulesLoading" class="managed-schedules-content">
         <div v-if="!managedSchedulesLoading && managedSchedules.length === 0" class="empty-state">
           <el-empty description="暂无日程数据" :image-size="100" />
         </div>
         <div v-else class="schedules-list">
-          <div 
-            v-for="schedule in managedSchedules" 
-            :key="schedule.scheduleId" 
+          <div
+            v-for="schedule in managedSchedules"
+            :key="schedule.scheduleId"
             class="schedule-item"
           >
+            <strong class="schedule-team">{{ schedule.teamName }}</strong>
             <div class="schedule-header">
               <div class="schedule-title">
                 <h4>{{ schedule.title }}</h4>
@@ -513,10 +502,6 @@
                   <el-icon><User /></el-icon>
                   <span>创建者: {{ schedule.creatorName }}</span>
                 </div>
-                <div class="schedule-assignee">
-                  <el-icon><Avatar /></el-icon>
-                  <span>指派人: {{ schedule.assigneeName || '暂无' }}</span>
-                </div>
               </div>
               <div class="schedule-meta">
                 <div class="meta-item">
@@ -543,10 +528,11 @@
 </template>
 <script setup>
 import { ref, computed, onMounted, nextTick } from 'vue'
-import { dashboardApi, scheduleApi, teamApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
+import { worklogApi, scheduleApi, teamApi } from '@/api'
 import { ElMessage } from 'element-plus'
 import { UserFilled, Calendar, ArrowRight, Star, User, Plus, LocationFilled, EditPen, Avatar, Refresh, Search } from '@element-plus/icons-vue'
-import * as echarts from 'echarts'
+import { drawPie, drawLines, useOverviewCharts } from '@/utils/useOverviewCharts'
 
 const list = ref([])
 const loading = ref(true)
@@ -571,8 +557,8 @@ const createRules = {
 // 团队概览相关
 const overviewDialogVisible = ref(false)
 const overviewLoading = ref(false)
-const selectedTeam = ref(null)
-const teamSchedules = ref([])
+const auth=useAuthStore()
+const overviewError=ref(false), managedError=ref(false)
 const overviewData = ref({
   stats: {
     teamCount: 0,
@@ -601,9 +587,6 @@ const kanbanData = ref({
 // 图表相关
 const assigneePieChart = ref(null)
 const completionLineChart = ref(null)
-let pieChartInstance = null
-let lineChartInstance = null
-
 // 日程搜索
 const scheduleSearchText = ref('')
 const allSchedules = ref([])
@@ -621,19 +604,6 @@ const joinedTeams = computed(() => {
   return list.value.filter(team => team.role === 'member')
 })
 
-// 计算属性
-const completedSchedules = computed(() => {
-  return teamSchedules.value.filter(schedule => schedule.status === 'done').length
-})
-
-const inProgressSchedules = computed(() => {
-  return teamSchedules.value.filter(schedule => schedule.status === 'doing').length
-})
-
-const todoSchedules = computed(() => {
-  return teamSchedules.value.filter(schedule => schedule.status === 'todo').length
-})
-
 // 完成率计算
 const completedRate = computed(() => {
   const statusData = overviewData.value.scheduleStatus || {}
@@ -649,10 +619,10 @@ const filteredSchedules = computed(() => {
     return allSchedules.value
   }
   const searchText = scheduleSearchText.value.toLowerCase()
-  return allSchedules.value.filter(schedule => 
+  return allSchedules.value.filter(schedule =>
     schedule.title?.toLowerCase().includes(searchText) ||
     schedule.content?.toLowerCase().includes(searchText) ||
-    schedule.assigneeName?.toLowerCase().includes(searchText) ||
+    schedule.teamName?.toLowerCase().includes(searchText) ||
     schedule.creatorName?.toLowerCase().includes(searchText)
   )
 })
@@ -707,11 +677,11 @@ function openCreateDialog() {
 // 提交创建团队
 async function submitCreate() {
   if (!createFormRef.value) return
-  
+
   try {
     await createFormRef.value.validate()
     createLoading.value = true
-    
+
     // POST /team，返回 { teamId }；创建人由后端从 JWT 取并自动成为 leader
     await teamApi.create({
       teamName: createForm.value.teamName,
@@ -734,107 +704,77 @@ async function submitCreate() {
   }
 }
 
-// 打开所有管理团队概览对话框
+// 仅按当前用户管理的团队取可见数据，避免个人日程混入。最多并行三个团队。
+async function readManagedTeams(includeLogs=false) {
+  const result=[]
+  const readTeam=async team=>{
+    const {teamId}=team
+    const schedules=[]
+    let page=1
+    while(true){
+      const response=await scheduleApi.page({teamId,page,size:200})
+      const rows=response?.records||[]
+      schedules.push(...rows.filter(row=>String(row.teamId)===String(teamId)))
+      if(!rows.length || page*200>=Number(response.total||0))break
+      page++
+    }
+    const worklogs=includeLogs&&auth.hasPerm('worklog:view')
+      ? Number((await worklogApi.page({teamId,page:1,size:1})).total) : null
+    return {...team,members:team.memberCount??'—',schedules:schedules.length,rows:schedules,worklogs}
+  }
+  const teams=managedTeams.value
+  for(let i=0;i<teams.length;i+=3)result.push(...await Promise.all(teams.slice(i,i+3).map(readTeam)))
+  return result
+}
+const orderSchedules=teams=>teams.flatMap(team=>team.rows).sort((a,b)=>String(b.startTime).localeCompare(String(a.startTime)))
+
 async function openAllTeamsOverview() {
-  selectedTeam.value = { teamName: '我管理的团队' }
-  overviewDialogVisible.value = true
-  overviewLoading.value = true
-  
+  if(overviewLoading.value)return
+  if(!overviewDialogVisible.value)scheduleSearchText.value=''
+  overviewDialogVisible.value=true
+  overviewLoading.value=true
+  overviewError.value=false
   try {
-    // 概览改用 /dashboard/me（只看当前登录人），日程用 /schedule 分页
-    const [overview, schedulePage] = await Promise.all([
-      dashboardApi.me({ days: 7 }),
-      scheduleApi.page({ page: 1, size: 50 })
-    ])
-
-    // 更新概览数据
-    overviewData.value = {
-      stats: {
-        teamCount: Number(overview?.totalTeams || 0),
-        scheduleCount: Number(overview?.totalSchedules || 0),
-        worklogCount: Number(overview?.totalWorklogs || 0)
+    const details=await readManagedTeams(true)
+    const schedules=orderSchedules(details)
+    const scheduleStatus={todo:0,doing:0,done:0,canceled:0}
+    for(const s of schedules)if(Object.hasOwn(scheduleStatus,s.status))scheduleStatus[s.status]++
+    overviewData.value={
+      stats:{
+        teamCount:details.length,
+        scheduleCount:schedules.length,
+        worklogCount:auth.hasPerm('worklog:view')?details.reduce((n,t)=>n+t.worklogs,0):null
       },
-      scheduleStatus: {
-        'todo': Number(overview?.todoCount || 0),
-        'doing': Number(overview?.doingCount || 0),
-        'done': Number(overview?.doneCount || 0),
-        'canceled': 0 // 新接口未提供已取消日程数
-      },
-      // 以下三块旧接口才有，新概览接口未提供
-      teamDetails: [],
-      recentWorklogs: [],
-      upcomingSchedules: []
+      scheduleStatus,teamDetails:details
     }
-
-    // 更新所有日程数据
-    const schedules = schedulePage?.records || []
-    allSchedules.value = schedules
-
-    // 模拟看板数据
-    kanbanData.value = {
-      totalTasks: schedules.length,
-      completedTasks: schedules.filter(s => s.status === 'done').length,
-      inProgressTasks: schedules.filter(s => s.status === 'doing').length,
-      overdueTasks: schedules.filter(s => {
-        if (!s.endTime) return false
-        const endDate = new Date(s.endTime)
-        const now = new Date()
-        return endDate < now && s.status !== 'done'
-      }).length
+    allSchedules.value=schedules
+    kanbanData.value={
+      totalTasks:schedules.length,completedTasks:scheduleStatus.done,
+      inProgressTasks:scheduleStatus.doing,pendingTasks:scheduleStatus.todo
     }
-    
-    // 模拟任务更新记录
-    taskUpdates.value = schedules.slice(0, 5).map((schedule, index) => ({
-      id: schedule.scheduleId,
-      user: {
-        name: schedule.creatorName || '未知用户',
-        avatar: `https://cube.elemecdn.com/0/88/03b0d39583f48206768a7534e55bcpng.png`
-      },
-      action: index % 3 === 0 ? '创建了任务' : index % 3 === 1 ? '更新了任务' : '完成了任务',
-      target: schedule.title,
-      time: schedule.updatedAt || schedule.createdAt,
-      status: schedule.status
-    }))
-    
-    // 初始化图表
+    taskUpdates.value=schedules.filter(s=>s.createdAt)
+      .sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,5)
+      .map(s=>({id:s.scheduleId,user:{name:s.creatorName||'未知用户'},action:'创建了日程',target:s.title,time:s.createdAt,status:s.status}))
     await nextTick()
-    initCharts()
-    
-  } catch (error) {
-    console.error('获取团队概览失败:', error)
-    ElMessage.error('获取团队概览失败')
-    
-    // 设置默认数据
-    overviewData.value = {
-      stats: { teamCount: 0, scheduleCount: 0, worklogCount: 0 },
-      scheduleStatus: {},
-      teamDetails: [],
-      recentWorklogs: [],
-      upcomingSchedules: []
-    }
-    allSchedules.value = []
-    kanbanData.value = { totalTasks: 0, completedTasks: 0, inProgressTasks: 0, overdueTasks: 0 }
-    taskUpdates.value = []
+    if(overviewDialogVisible.value)initCharts()
+  } catch {
+    clearCharts()
+    overviewError.value=true
   } finally {
-    overviewLoading.value = false
+    overviewLoading.value=false
   }
 }
-
-// 打开管理团队日程对话框
-async function openManagedSchedules() {
-  managedSchedulesDialogVisible.value = true
-  managedSchedulesLoading.value = true
-  
-  try {
-    // 管理团队日程：/schedule 分页，返回 { records, total, page, size }
-    const page = await scheduleApi.page({ page: 1, size: 50 })
-    managedSchedules.value = page?.records || []
-  } catch (error) {
-    console.error('获取管理团队日程失败:', error)
-    ElMessage.error('获取管理团队日程失败')
-    managedSchedules.value = []
-  } finally {
-    managedSchedulesLoading.value = false
+async function openManagedSchedules(){
+  if(managedSchedulesLoading.value)return
+  managedSchedulesDialogVisible.value=true
+  managedSchedulesLoading.value=true
+  managedError.value=false
+  try{
+    managedSchedules.value=orderSchedules(await readManagedTeams())
+  }catch{
+    managedError.value=true
+  }finally{
+    managedSchedulesLoading.value=false
   }
 }
 
@@ -894,1232 +834,107 @@ function getPriorityText(priority) {
 }
 
 // 初始化图表
-function initCharts() {
-  initAssigneePieChart()
-  initCompletionLineChart()
-}
+const {observeCharts,clearCharts}=useOverviewCharts(assigneePieChart,completionLineChart,initCharts)
 
-// 初始化指派人饼状图
-function initAssigneePieChart() {
-  if (!assigneePieChart.value) return
-  
-  if (pieChartInstance) {
-    pieChartInstance.dispose()
+function initCharts(){
+  if(!assigneePieChart.value?.clientWidth||!completionLineChart.value)return
+  const data=overviewData.value.teamDetails.filter(t=>t.schedules>0)
+    .map(t=>({name:t.teamName,value:t.schedules}))
+  drawPie(assigneePieChart.value,'日程数量',data)
+  const dates=[], counts=[]
+  for(let i=6;i>=0;i--){
+    const date=new Date()
+    date.setDate(date.getDate()-i)
+    dates.push((date.getMonth()+1)+'/'+date.getDate())
+    counts.push(allSchedules.value.filter(s=>s.createdAt && new Date(s.createdAt).toDateString()===date.toDateString()).length)
   }
-  
-  pieChartInstance = echarts.init(assigneePieChart.value)
-  
-  // 统计指派人任务分布
-  const assigneeStats = {}
-  allSchedules.value.forEach(schedule => {
-    const assignee = schedule.assigneeName || '未指派'
-    assigneeStats[assignee] = (assigneeStats[assignee] || 0) + 1
-  })
-  
-  const pieData = Object.entries(assigneeStats).map(([name, value]) => ({ name, value }))
-  
-  const option = {
-    title: {
-      text: '任务指派分布',
-      left: 'center',
-      textStyle: {
-        fontSize: 14,
-        fontWeight: 'normal'
-      }
-    },
-    tooltip: {
-      trigger: 'item',
-      formatter: '{a} <br/>{b}: {c} ({d}%)'
-    },
-    legend: {
-      orient: 'vertical',
-      left: 'left',
-      textStyle: {
-        fontSize: 12
-      }
-    },
-    series: [
-      {
-        name: '任务数量',
-        type: 'pie',
-        radius: '50%',
-        data: pieData,
-        emphasis: {
-          itemStyle: {
-            shadowBlur: 10,
-            shadowOffsetX: 0,
-            shadowColor: 'rgba(0, 0, 0, 0.5)'
-          }
-        }
-      }
-    ]
-  }
-  
-  pieChartInstance.setOption(option)
-}
-
-// 初始化完成趋势折线图
-function initCompletionLineChart() {
-  if (!completionLineChart.value) return
-  
-  if (lineChartInstance) {
-    lineChartInstance.dispose()
-  }
-  
-  lineChartInstance = echarts.init(completionLineChart.value)
-  
-  // 基于真实任务更新数据生成近7天的趋势数据
-  const today = new Date()
-  const dates = []
-  const completedData = []
-  const totalData = []
-  
-  for (let i = 6; i >= 0; i--) {
-    const date = new Date(today)
-    date.setDate(date.getDate() - i)
-    const dateStr = date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
-    dates.push(dateStr)
-    
-    // 统计该日期完成的任务数量（基于任务更新记录）
-    const dayCompletedTasks = taskUpdates.value.filter(update => {
-      if (!update.time) return false
-      const updateDate = new Date(update.time)
-      return updateDate.toDateString() === date.toDateString() && 
-             (update.action === '完成了任务' || update.status === 'done')
-    })
-    
-    // 统计该日期的总任务活动数量
-    const dayTotalTasks = taskUpdates.value.filter(update => {
-      if (!update.time) return false
-      const updateDate = new Date(update.time)
-      return updateDate.toDateString() === date.toDateString()
-    })
-    
-    completedData.push(dayCompletedTasks.length)
-    totalData.push(dayTotalTasks.length)
-  }
-  
-  // 如果没有任务更新数据，基于看板数据生成简单趋势
-  if (completedData.every(val => val === 0) && kanbanData.value.completedTasks > 0) {
-    const avgCompleted = Math.floor(kanbanData.value.completedTasks / 7)
-    const avgTotal = Math.floor(kanbanData.value.totalTasks / 7)
-    for (let i = 0; i < 7; i++) {
-      completedData[i] = Math.max(0, avgCompleted + Math.floor(Math.random() * 3) - 1)
-      totalData[i] = Math.max(completedData[i], avgTotal + Math.floor(Math.random() * 2))
-    }
-  }
-  
-  const option = {
-    title: {
-      text: '成员任务完成趋势',
-      left: 'center',
-      textStyle: {
-        fontSize: 14,
-        fontWeight: 'normal'
-      }
-    },
-    tooltip: {
-      trigger: 'axis',
-      formatter: function(params) {
-        let result = params[0].name + '<br/>'
-        params.forEach(param => {
-          result += param.marker + param.seriesName + ': ' + param.value + '个任务<br/>'
-        })
-        return result
-      }
-    },
-    legend: {
-      data: ['已完成', '总任务'],
-      bottom: 0
-    },
-    xAxis: {
-      type: 'category',
-      data: dates
-    },
-    yAxis: {
-      type: 'value',
-      minInterval: 1
-    },
-    series: [
-      {
-        name: '已完成',
-        type: 'line',
-        data: completedData,
-        smooth: true,
-        itemStyle: {
-          color: '#10b981'
-        },
-        lineStyle: {
-          color: '#10b981'
-        }
-      },
-      {
-        name: '总任务',
-        type: 'line',
-        data: totalData,
-        smooth: true,
-        itemStyle: {
-          color: '#3b82f6'
-        },
-        lineStyle: {
-          color: '#3b82f6'
-        }
-      }
-    ]
-  }
-  
-  lineChartInstance.setOption(option)
-}
-
-// 刷新看板数据：原看板数据聚合接口已下线，改用 /dashboard/me 的聚合口径
-async function refreshKanbanData() {
-  try {
-    const data = await dashboardApi.me({ days: 7 })
-    kanbanData.value = {
-      totalTasks: Number(data?.totalSchedules || 0),
-      completedTasks: Number(data?.doneCount || 0),
-      inProgressTasks: Number(data?.doingCount || 0),
-      pendingTasks: Number(data?.todoCount || 0)
-    }
-    ElMessage.success('看板数据已刷新')
-  } catch (error) {
-    console.error('刷新看板数据失败:', error)
-    ElMessage.error('刷新看板数据失败')
-  }
-}
-
-// 关闭对话框时清理图表
-function handleClose() {
-  if (pieChartInstance) {
-    pieChartInstance.dispose()
-    pieChartInstance = null
-  }
-  if (lineChartInstance) {
-    lineChartInstance.dispose()
-    lineChartInstance = null
-  }
-  overviewDialogVisible.value = false
+  drawLines(completionLineChart.value,dates,[{name:'新增日程',data:counts}])
+  observeCharts()
 }
 
 onMounted(load)
 </script>
 <style scoped>
-.u-teams {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 20px;
-}
-
-/* Header Section */
-.teams-header {
-  background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);
-  border-radius: 16px;
-  padding: 32px;
-  margin-bottom: 32px;
-  color: white;
-}
-
-.header-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.page-title {
-  margin: 0 0 8px 0;
-  font-size: 28px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.title-icon {
-  font-size: 32px;
-}
-
-.page-subtitle {
-  margin: 0;
-  font-size: 16px;
-  opacity: 0.9;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 24px;
-}
-
-.header-stats {
-  display: flex;
-  gap: 16px;
-}
-
-.stat-item {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 12px;
-  padding: 16px 24px;
-  backdrop-filter: blur(10px);
-  text-align: center;
-  min-width: 100px;
-}
-
-.stat-number {
-  font-size: 32px;
-  font-weight: 700;
-  margin-bottom: 4px;
-}
-
-.stat-label {
-  font-size: 14px;
-  opacity: 0.9;
-}
-
-/* Content Section */
-.teams-content {
-  min-height: 400px;
-}
-
-/* Loading State */
-.loading-state {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
-  gap: 24px;
-}
-
-.team-card-skeleton {
-  display: flex;
-  align-items: center;
-  padding: 24px;
-  border-radius: 16px;
-  border: 1px solid #e4e7ed;
-  gap: 16px;
-}
-
-.skeleton-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* Empty State */
-.empty-state {
-  text-align: center;
-  padding: 80px 20px;
-}
-
-.empty-icon {
-  font-size: 64px;
-  color: #c0c4cc;
-  margin-bottom: 16px;
-}
-
-.empty-title {
-  font-size: 20px;
-  color: #606266;
-  margin: 0 0 8px 0;
-}
-
-.empty-desc {
-  color: #909399;
-  margin: 0;
-}
-
-/* Teams Grid */
-.teams-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
-  gap: 24px;
-}
-
-.team-card {
-  background: var(--tp-bg-card);
-  border: 1px solid #e4e7ed;
-  border-radius: 16px;
-  padding: 24px;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  position: relative;
-  overflow: hidden;
-}
-
-.team-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(135deg, transparent 0%, rgba(67, 233, 123, 0.05) 100%);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-
-.team-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.1);
-  border-color: #43e97b;
-}
-
-.team-card:hover::before {
-  opacity: 1;
-}
-
-.team-avatar {
-  position: relative;
-  z-index: 1;
-}
-
-.avatar-bg {
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 12px rgba(67, 233, 123, 0.3);
-}
-
-.avatar-text {
-  font-size: 24px;
-  font-weight: 700;
-  color: white;
-}
-
-.team-info {
-  flex: 1;
-  position: relative;
-  z-index: 1;
-}
-
-.team-name {
-  margin: 0 0 8px 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.team-desc {
-  margin: 0 0 12px 0;
-  color: #606266;
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.team-meta {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.meta-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: #909399;
-}
-
-.team-action {
-  position: relative;
-  z-index: 1;
-}
-
-.action-icon {
-  font-size: 20px;
-  color: #c0c4cc;
-  transition: all 0.3s ease;
-}
-
-.team-card:hover .action-icon {
-  color: #43e97b;
-  transform: translateX(4px);
-}
-
-/* Responsive Design */
-@media (max-width: 768px) {
-  .u-teams {
-    padding: 16px;
-  }
-  
-  .teams-header {
-    padding: 24px;
-  }
-  
-  .header-content {
-    flex-direction: column;
-    gap: 20px;
-    text-align: center;
-  }
-  
-  .page-title {
-    font-size: 24px;
-  }
-  
-  .teams-grid,
-  .loading-state {
-    grid-template-columns: 1fr;
-  }
-  
-  .team-card {
-    padding: 20px;
-  }
-}
-
-/* Team Section Styles */
-.team-section {
-  margin-bottom: 40px;
-}
-
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 20px;
-  padding-bottom: 12px;
-  border-bottom: 2px solid #f0f2f5;
-}
-
-.section-title {
-  font-size: 20px;
-  font-weight: 600;
-  color: #1f2937;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.section-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.section-count {
-  background: #f0f9ff;
-  color: #0369a1;
-  padding: 4px 12px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-/* Role Badge Styles */
-.team-avatar {
-  position: relative;
-}
-
-.role-badge {
-  position: absolute;
-  bottom: -4px;
-  right: -4px;
-  padding: 2px 6px;
-  border-radius: 8px;
-  font-size: 10px;
-  font-weight: 500;
-  border: 2px solid white;
-}
-
-.leader-badge {
-  background: #fef3c7;
-  color: #d97706;
-}
-
-.member-badge {
-  background: #dbeafe;
-  color: #2563eb;
-}
-
-/* Card Type Styles */
-.leader-card {
-  border-left: 4px solid #f59e0b;
-}
-
-.member-card {
-  border-left: 4px solid #3b82f6;
-}
-
-.leader-bg {
-  background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
-}
-
-.member-bg {
-  background: linear-gradient(135deg, #60a5fa 0%, #3b82f6 100%);
-}
-
-.leader-card:hover {
-  box-shadow: 0 8px 25px rgba(245, 158, 11, 0.15);
-}
-
-.member-card:hover {
-  box-shadow: 0 8px 25px rgba(59, 130, 246, 0.15);
-}
-
-/* 团队概览按钮样式 */
-.team-action {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.overview-btn {
-  font-size: 12px;
-  padding: 4px 8px;
-}
-
-/* 团队概览对话框样式 */
-.overview-dialog {
-  .el-dialog__body {
-    padding: 0;
-  }
-}
-
-.overview-content {
-  padding: 24px;
-}
-
-/* 统计卡片区域 */
-.stats-section {
-  margin-bottom: 32px;
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 20px;
-}
-
-.stat-card {
-  display: flex;
-  align-items: center;
-  padding: 24px;
-  border-radius: 12px;
-  background: var(--tp-bg-card);
-  border: 1px solid #e5e7eb;
-  transition: all 0.3s ease;
-}
-
-.stat-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);
-}
-
-.stat-card.primary {
-  border-left: 4px solid #3b82f6;
-}
-
-.stat-card.success {
-  border-left: 4px solid #10b981;
-}
-
-.stat-card.warning {
-  border-left: 4px solid #f59e0b;
-}
-
-.stat-card.info {
-  border-left: 4px solid #8b5cf6;
-}
-
-.stat-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: 16px;
-  font-size: 24px;
-}
-
-.stat-card.primary .stat-icon {
-  background: #dbeafe;
-  color: #3b82f6;
-}
-
-.stat-card.success .stat-icon {
-  background: #d1fae5;
-  color: #10b981;
-}
-
-.stat-card.warning .stat-icon {
-  background: #fef3c7;
-  color: #f59e0b;
-}
-
-.stat-card.info .stat-icon {
-  background: #ede9fe;
-  color: #8b5cf6;
-}
-
-.stat-info {
-  flex: 1;
-}
-
-.stat-number {
-  font-size: 32px;
-  font-weight: 700;
-  color: #1f2937;
-  margin-bottom: 4px;
-  line-height: 1;
-}
-
-.stat-label {
-  font-size: 14px;
-  color: #6b7280;
-  font-weight: 500;
-}
-
-/* 内容网格 */
-.content-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
-  margin-bottom: 32px;
-}
-
-.content-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-}
-
-.card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.card-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2937;
-}
-
-/* 日程状态分布 */
-.status-distribution {
-  padding: 16px 0;
-}
-
-.status-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.status-info {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 120px;
-}
-
-.status-count {
-  font-weight: 600;
-  color: #374151;
-}
-
-.status-bar {
-  flex: 1;
-  height: 8px;
-  background: var(--tp-border);
-  border-radius: 4px;
-  overflow: hidden;
-  margin-left: 16px;
-}
-
-.status-progress {
-  height: 100%;
-  border-radius: 4px;
-  transition: width 0.3s ease;
-}
-
-.status-progress.todo {
-  background: #6b7280;
-}
-
-.status-progress.doing {
-  background: #f59e0b;
-}
-
-.status-progress.done {
-  background: #10b981;
-}
-
-.status-progress.canceled {
-  background: #ef4444;
-}
-
-/* 团队详情 */
-.team-details {
-  padding: 16px 0;
-}
-
-.team-detail-item {
-  padding: 16px;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  margin-bottom: 12px;
-  background: #fafafa;
-}
-
-.team-detail-item:last-child {
-  margin-bottom: 0;
-}
-
-.team-name {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2937;
-  margin-bottom: 8px;
-}
-
-.team-stats {
-  display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.team-stat {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 14px;
-  color: #6b7280;
-}
-
-/* 团队看板区域 */
-.dashboard-section {
-  margin-bottom: 32px;
-}
-
-.kanban-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-}
-
-.kanban-content {
-  padding: 16px 0;
-}
-
-.kanban-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 24px;
-}
-
-.kanban-stat-item {
-  text-align: center;
-  padding: 20px;
-  background: var(--tp-bg-subtle);
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-}
-
-.stat-value {
-  font-size: 32px;
-  font-weight: 700;
-  color: #1e293b;
-  margin-bottom: 8px;
-}
-
-.stat-label {
-  font-size: 14px;
-  color: #64748b;
-  font-weight: 500;
-}
-
-/* 图表区域 */
-.charts-section {
-  margin-bottom: 32px;
-}
-
-.charts-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 24px;
-}
-
-.chart-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-}
-
-.chart-container {
-  padding: 16px;
-}
-
-.pie-chart,
-.line-chart {
-  width: 100%;
-  height: 300px;
-}
-
-/* 日程区域 */
-.schedules-section {
-  margin-bottom: 32px;
-}
-
-.schedules-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.schedules-list {
-  max-height: 500px;
-  overflow-y: auto;
-  padding: 16px 0;
-}
-
-/* 任务更新区域 */
-.updates-section {
-  margin-bottom: 32px;
-}
-
-.updates-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-}
-
-.updates-list {
-  max-height: 400px;
-  overflow-y: auto;
-  padding: 16px 0;
-}
-
-.update-item {
-  display: flex;
-  align-items: center;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--tp-border);
-  gap: 12px;
-}
-
-.update-item:last-child {
-  border-bottom: none;
-}
-
-.update-avatar {
-  flex-shrink: 0;
-}
-
-.update-content {
-  flex: 1;
-}
-
-.update-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-
-.update-user {
-  font-weight: 600;
-  color: #1f2937;
-}
-
-.update-action {
-  color: #6b7280;
-}
-
-.update-target {
-  color: #3b82f6;
-  font-weight: 500;
-}
-
-.update-time {
-  font-size: 12px;
-  color: #9ca3af;
-}
-
-.update-status {
-  flex-shrink: 0;
-}
-
-/* 日程项样式 */
-.schedule-item {
-  padding: 16px;
-  border-bottom: 1px solid var(--tp-border);
-  background: var(--tp-bg-subtle);
-  border-radius: 8px;
-  margin-bottom: 12px;
-}
-
-.schedule-item:last-child {
-  border-bottom: none;
-  margin-bottom: 0;
-}
-
-.schedule-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 8px;
-}
-
-.schedule-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2937;
-  flex: 1;
-  margin-right: 12px;
-}
-
-.schedule-tags {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.schedule-content {
-  margin-bottom: 12px;
-}
-
-.content-text {
-  font-size: 14px;
-  color: #6b7280;
-  line-height: 1.5;
-}
-
-.schedule-details {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.schedule-time,
-.schedule-location,
-.schedule-creator {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  color: #374151;
-}
-
-.schedule-time .el-icon,
-.schedule-location .el-icon,
-.schedule-creator .el-icon {
-  font-size: 16px;
-  color: #6b7280;
-}
-
-.schedule-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  padding-top: 8px;
-  border-top: 1px solid #e5e7eb;
-}
-
-.meta-item {
-  font-size: 12px;
-  color: #9ca3af;
-}
-
-/* 响应式设计 */
-@media (max-width: 1200px) {
-  .stats-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  
-  .content-grid,
-  .activity-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 768px) {
-  .stats-grid {
-    grid-template-columns: 1fr;
-  }
-  
-  .stat-card {
-    padding: 16px;
-  }
-  
-  .stat-icon {
-    width: 40px;
-    height: 40px;
-    font-size: 20px;
-  }
-  
-  .stat-number {
-    font-size: 24px;
-  }
-}
-
-.schedule-list h3 {
-  font-size: 18px;
-  font-weight: 600;
-  color: #1f2937;
-  margin-bottom: 16px;
-}
-
-.empty-schedules {
-  text-align: center;
-  padding: 40px 0;
-}
-
-.schedules-container {
-  max-height: 400px;
-  overflow-y: auto;
-}
-
-.schedule-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  padding: 16px;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  margin-bottom: 12px;
-  background: var(--tp-bg-card);
-  transition: all 0.2s ease;
-}
-
-.schedule-item:hover {
-  border-color: #d1d5db;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-.schedule-info {
-  flex: 1;
-}
-
-.schedule-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 8px;
-  gap: 12px;
-}
-
-.schedule-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2937;
-  flex: 1;
-}
-
-.schedule-team {
-  flex-shrink: 0;
-}
-
-.schedule-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.schedule-time {
-  font-size: 14px;
-  color: #6b7280;
-}
-
-.schedule-location {
-  font-size: 14px;
-  color: #6b7280;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.schedule-status {
-  margin-left: 16px;
-}
-
-/* 管理团队日程对话框样式 */
-.managed-schedules-content {
-  min-height: 400px;
-}
-
-.schedules-list {
-  max-height: 600px;
-  overflow-y: auto;
-}
-
-.schedules-btn {
-  margin-left: 8px;
-}
-
-@media (max-width: 1200px) {
-  .kanban-stats {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  
-  .charts-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 768px) {
-  .kanban-stats {
-    grid-template-columns: 1fr;
-  }
-  
-  .kanban-stat-item {
-    padding: 16px;
-  }
-  
-  .stat-value {
-    font-size: 24px;
-  }
-  
-  .pie-chart,
-  .line-chart {
-    height: 250px;
-  }
-  
-  .schedule-item {
-    flex-direction: column;
-    gap: 12px;
-  }
-  
-  .schedule-status {
-    margin-left: 0;
-    align-self: flex-start;
-  }
-  
-  .section-actions {
-    flex-direction: column;
-    gap: 8px;
-  }
-  
-  .schedules-btn {
-    margin-left: 0;
-  }
-  
-  .update-item {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-  
-  .update-header {
-    flex-wrap: wrap;
-  }
-  
-  .header-actions {
-    width: 100%;
-    justify-content: stretch;
-  }
-  
-  .header-actions .el-input {
-    width: 100% !important;
-  }
+.u-teams{max-width:1240px;margin:0 auto;color:var(--tp-ink);min-width:0}
+.teams-header,.section-header,.section-title,.section-actions,.team-card,.team-card-skeleton,.team-meta,.meta-item,.card-header,
+.stat-card,.status-item,.status-info,.team-stats,.team-stat,.schedule-header,.schedule-tags,.schedule-details>div,
+.schedule-meta,.schedule-title,.update-item,.update-header{display:flex;align-items:center;gap:8px}
+.teams-header,.section-header,.card-header,.schedule-header,.schedule-title{justify-content:space-between;flex-wrap:wrap}
+.teams-header h1{font-size:24px;line-height:1.5;font-weight:650;margin:0}
+.team-section{margin-top:24px}
+.section-header{margin-bottom:12px}
+.section-title{font-size:17px;margin:0;line-height:1.5;color:var(--tp-ink)}
+.section-actions{flex-wrap:wrap}
+.section-actions .el-button{margin:0;min-height:30px}
+.section-title>.el-icon{color:var(--tp-accent)}
+.section-count,.role-badge{font-size:12px;color:var(--tp-muted)}
+.loading-state,.teams-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:14px}
+.team-card,.team-card-skeleton{min-width:0;gap:15px;border-radius:12px;padding:18px;border:1px solid var(--tp-line);background:var(--tp-surface)}
+.team-card{cursor:pointer}
+.team-card:hover,.team-card:focus-visible{border-color:var(--tp-accent);box-shadow:var(--tp-shadow-hover)}
+.team-avatar{text-align:center;flex:none}
+.avatar-bg{width:46px;height:46px;border-radius:14px;background:var(--tp-tint);color:var(--tp-accent);display:grid;place-items:center;font-size:20px;font-weight:650}
+.leader-bg{background:#125b50;color:white}
+.role-badge{margin-top:5px}
+.skeleton-content,.team-info,.update-content{flex:1;min-width:0;overflow-wrap:anywhere}
+.team-name{font-weight:600;font-size:15px;margin:0 0 6px}
+.team-desc{margin:0 0 8px;line-height:1.55;color:var(--tp-muted);font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.team-meta,.team-stats,.schedule-meta,.update-time{font-size:12px;color:var(--tp-muted)}
+.team-action{color:var(--tp-accent)}
+.meta-item,.team-stat{gap:5px}
+.empty-state{max-width:360px;padding:50px 18px;margin:auto;text-align:center;font-size:14px;color:var(--tp-muted)}
+.empty-title{color:var(--tp-ink)}
+.empty-icon{font-size:32px;color:var(--tp-accent)}
+.overview-content,.managed-schedules-content{overflow-wrap:anywhere;min-width:0;color:var(--tp-ink)}
+.overview-content{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.stats-grid,.kanban-stats,.content-grid,.charts-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.content-grid,.charts-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.content-grid>*,.charts-grid>*,.schedule-content,.stat-info,.header-actions{min-width:0}
+.stat-card,.kanban-stat-item{background:var(--tp-bg-subtle);padding:12px;border-radius:8px}
+.stat-icon{font-size:22px;color:var(--tp-accent)}
+.stat-number,.stat-value{font-size:22px;font-weight:650;line-height:1.35}
+.stat-label{font-size:13px;color:var(--tp-muted);margin-top:3px}
+.card-title{font-size:15px;font-weight:600}
+.status-distribution,.team-details,.schedules-list,.updates-list{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.status-info{justify-content:space-between;gap:12px;min-width:95px}
+.status-bar{flex:1;height:8px;background:var(--tp-bg-subtle);border-radius:6px;overflow:hidden}
+.status-progress{height:100%;background:var(--tp-muted)}
+.status-progress.doing{background:var(--tp-amber)}
+.status-progress.done{background:var(--tp-accent)}
+.status-progress.canceled{background:var(--el-color-danger)}
+.team-stats,.schedule-meta,.schedule-details>div,.update-header{flex-wrap:wrap}
+.team-details{max-height:240px;overflow:auto}
+.team-detail-item+.team-detail-item{border-top:1px solid var(--tp-line);padding-top:10px}
+.pie-chart,.line-chart{height:245px;width:100%;min-width:0}
+.schedules-list{max-height:min(62dvh,490px);overflow:auto}
+.schedule-item,.update-item{padding:12px;background:var(--tp-bg-subtle);border-radius:8px}
+.schedule-team{display:block;font-size:13px;color:var(--tp-accent);margin-bottom:4px}
+.schedule-title,.schedule-title h4{font-size:15px;font-weight:600;margin:0;line-height:1.5}
+.schedule-content,.schedule-details{font-size:13px;line-height:1.5;margin-top:6px}
+.schedule-content>p{margin:0}
+.schedule-details{display:grid;gap:5px;color:var(--tp-muted)}
+.schedule-meta{border-top:1px solid var(--tp-line);margin-top:10px;padding-top:8px}
+.update-item{font-size:14px;line-height:1.6}
+.update-header{gap:3px 5px}
+.update-action{color:var(--tp-accent)}
+.update-user{font-weight:600}
+@media(max-width:880px){
+  .content-grid,.charts-grid{grid-template-columns:minmax(0,1fr)}
+  .stats-grid,.kanban-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:540px){
+  .teams-header h1{font-size:21px}
+  .section-title{font-size:16px}
+  .section-actions{width:100%}
+  .section-count{margin-right:auto}
+  .team-card{padding:14px;gap:12px}
+  .stat-icon{display:none}
+  .stat-number,.stat-value{font-size:21px}
+  .schedule-tags{flex-wrap:wrap}
+  .header-actions{width:100%}
+  .header-actions :deep(.el-input){width:100%!important}
+  .update-avatar{display:none}
+  .update-item{align-items:flex-start}
+  .role-badge{font-size:12px}
 }
 </style>

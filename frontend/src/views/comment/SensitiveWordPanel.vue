@@ -13,26 +13,25 @@
       <div class="sw-header">
         <div>
           <span class="sw-title">敏感词库</span>
-          <span class="sw-sub">评论入库时会自动把命中词替换为右侧的替换文本</span>
+          <HelpTip label="敏感词替换" text="发布评论时，系统会用指定文本替换启用的敏感词。若未设置替换文本，命中部分显示为三个星号。" />
         </div>
-        <div class="sw-actions">
+        <form class="sw-actions" @submit.prevent="handleSearch">
           <el-input
             v-model="keyword"
             placeholder="搜索词条或替换文本"
             clearable
-            style="width: 220px"
-            @keyup.enter="handleSearch"
+            aria-label="搜索词条或替换文本"
             @clear="handleSearch"
           />
-          <el-button @click="handleSearch">查询</el-button>
-          <el-button type="primary" @click="openCreate" v-if="auth.hasPerm('sensitive:manage')">新增敏感词</el-button>
-        </div>
+          <el-button native-type="submit" :loading="loading">查询</el-button>
+        </form>
+        <el-button type="primary" @click="openCreate" v-if="auth.hasPerm('sensitive:manage')">新增敏感词</el-button>
       </div>
     </template>
 
     <el-alert type="info" :closable="false" show-icon class="sw-tip">
       <template #title>
-        词库为全局生效：管理员修改后，新的评论立即按新规则过滤；已发布的评论不会被回溯改写。
+        修改后，所有团队的新评论立即使用新规则。已发布的评论保持原样。
       </template>
     </el-alert>
 
@@ -47,7 +46,7 @@
     >
       <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
     </el-alert>
-    <el-table :data="rows" v-loading="loading" size="small" empty-text="词库为空，先新增几个敏感词">
+    <el-table :data="rows" v-loading="loading" size="small" :empty-text="keyword ? '没有匹配的词条，请尝试其他关键词' : '词库为空，可新增敏感词'">
       <el-table-column prop="wordId" label="编号" width="80" />
       <el-table-column prop="word" label="敏感词" min-width="160">
         <template #default="{ row }">
@@ -69,7 +68,7 @@
       <el-table-column label="更新时间" width="170">
         <template #default="{ row }">{{ formatTime(row.updatedAt || row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="170">
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)" v-if="auth.hasPerm('sensitive:manage')">编辑</el-button>
           <el-button link :type="row.status === 'active' ? 'warning' : 'success'" @click="toggleStatus(row)">
@@ -95,7 +94,7 @@
 
     <!-- 新增 / 编辑 -->
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑敏感词' : '新增敏感词'" width="440px" destroy-on-close>
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top">
         <el-form-item label="敏感词" prop="word">
           <el-input v-model="form.word" placeholder="如：违禁词" maxlength="100" show-word-limit />
         </el-form-item>
@@ -243,38 +242,39 @@ onMounted(load)
 </script>
 
 <style scoped>
-.sw-card {
-  border-radius: 10px;
-  border: 1px solid var(--tp-border);
-}
+.sw-card { container: words / inline-size; min-width: 0; }
 .sw-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
 }
 .sw-title {
   font-size: 15px;
   font-weight: 600;
-  color: #1e293b;
-}
-.sw-sub {
-  margin-left: 10px;
-  font-size: 12px;
-  color: #94a3b8;
+  white-space: nowrap;
+  color: var(--tp-ink);
 }
 .sw-actions {
+  width: min(100%, 320px);
+  justify-self: end;
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 8px;
+}
+.sw-actions .el-input { flex: 1; min-width: 0; }
+@container words (max-width: 580px) {
+  .sw-header { grid-template-columns: minmax(0, 1fr) auto; }
+  .sw-actions { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .sw-header .el-button { min-height: 36px; }
 }
 .sw-tip {
   margin-bottom: 12px;
 }
 .sw-word {
   font-weight: 600;
-  color: #b91c1c;
+  color: var(--tp-ink);
 }
 .sw-code {
   padding: 1px 6px;

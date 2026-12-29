@@ -2,7 +2,7 @@
 import SourceContext from './SourceContext.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowUp, Document, Folder, Calendar, EditPen, RefreshLeft, Clock, Minus, Download, Check, Search, List, ArrowDown } from '@element-plus/icons-vue'
+import { ArrowUp, Document, Folder, Calendar, EditPen, RefreshLeft, Clock, Minus, Download, Check, Search, List, ArrowDown, ArrowRight, Edit, Aim } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import http, {tokenStorage} from '@/api/http'
 import {command} from './assistantActions'
@@ -10,6 +10,82 @@ import {command} from './assistantActions'
 const auth = useAuthStore(), router = useRouter(), route = useRoute()
 const open = ref(false), busy = ref(''), input = ref(''), messages = ref([])
 const field = ref(), feed = ref(), launcher = ref(), pending = ref(null)
+
+// Store the position as a ratio of available space so it survives rotation and resizing.
+const positionKey='tp_assistant_position_v1'
+const edge=10
+function readPosition(){
+  try{
+    const p=JSON.parse(localStorage.getItem(positionKey))
+    if(p && [p.x,p.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1))return {x:p.x,y:p.y}
+  }catch{ /* Storage may be restricted on this device. */ }
+  return null
+}
+const position=ref(readPosition()), dragging=ref(false)
+const launcherStyle=computed(()=>{
+  if(!position.value)return null
+  const {x,y}=position.value
+  return {
+    right:'auto',bottom:'auto',left:'calc('+edge+'px + (100% - '+2*edge+'px) * '+x+')',
+    top:'calc('+edge+'px + (100% - '+2*edge+'px) * '+y+')',
+    transform:'translate('+(-x*100)+'%, '+(-y*100)+'%)'
+  }
+})
+function rememberPosition(){
+  try{
+    if(position.value)localStorage.setItem(positionKey,JSON.stringify(position.value))
+    else localStorage.removeItem(positionKey)
+  }catch{ /* Continue with in-memory placement. */ }
+}
+function resetPosition(){
+  position.value=null
+  rememberPosition()
+}
+function moveTo(left,top){
+  const width=document.documentElement.clientWidth-launcher.value.offsetWidth-2*edge
+  const height=document.documentElement.clientHeight-launcher.value.offsetHeight-2*edge
+  const clamp=n=>Math.min(1,Math.max(0,n))
+  position.value={x:clamp((left-edge)/Math.max(1,width)),y:clamp((top-edge)/Math.max(1,height))}
+}
+let hold=null, ignoreClick=false
+function grab(e){
+  if(e.button!==0 || e.isPrimary===false)return
+  ignoreClick=false
+  const {left,top}=launcher.value.getBoundingClientRect()
+  hold={id:e.pointerId,x:e.clientX,y:e.clientY,left,top,initial:position.value}
+  launcher.value.setPointerCapture(e.pointerId)
+}
+function drag(e){
+  if(!hold || e.pointerId!==hold.id)return
+  const dx=e.clientX-hold.x, dy=e.clientY-hold.y
+  if(!dragging.value && Math.hypot(dx,dy)<6)return
+  dragging.value=true
+  moveTo(hold.left+dx,hold.top+dy)
+}
+function release(e){
+  if(!hold || e.pointerId!==hold.id)return
+  if(dragging.value){
+    ignoreClick=true
+    if(e.type==='pointerup')rememberPosition()
+    else position.value=hold.initial
+  }
+  dragging.value=false
+  hold=null
+}
+function activate(e){
+  if(ignoreClick && e.detail>0){ignoreClick=false;return}
+  show()
+}
+function moveByKey(e){
+  if(e.altKey||e.ctrlKey||e.metaKey||hold)return
+  if(e.key==='Home'){e.preventDefault();resetPosition();return}
+  const by={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key]
+  if(!by)return
+  e.preventDefault()
+  const {left,top}=launcher.value.getBoundingClientRect(), step=e.shiftKey?64:16
+  moveTo(left+by[0]*step,top+by[1]*step)
+  rememberPosition()
+}
 const mode = ref(route.path==='/u/library'?'docs':'chat'), model = ref(''), useModel = ref(true)
 const spaces = ref([]), key = ref(''), files = ref([]), focus = ref('')
 const space = computed(()=>spaces.value.find(s=>s.key===key.value))
@@ -28,6 +104,8 @@ const pathById = computed(()=>{
   return paths
 })
 const showScope=ref(false)
+const dialog=ref(), planField=ref(), confirmation=ref()
+const planError=ref('')
 const scopeLabel=computed(()=>selected.value?(picked.value.length?'页面已选文件':'当前范围为空'):pathById.value.get(focus.value)||'全部文件')
 watch([key,focus,mode],()=>{showScope.value=false})
 const docs = computed(()=>{
@@ -41,11 +119,27 @@ const docs = computed(()=>{
   })
 })
 const tips = computed(()=>mode.value==='docs' ? [
-  [Document,'总结这些文件'],[EditPen,'生成专题报告'],[Search,'语义搜索 '],[Folder,'查找文件 '],[Folder,'新建文件夹 ']
+  ...(docs.value.length>0 && docs.value.length<=60
+    ? [[Document,'总结这些文件'],[EditPen,'生成专题报告'],[Search,'语义搜索 ']] : []),
+  ...(docs.value.length?[[Search,'查找文件 ']]:[]),
+  [Folder,'新建文件夹 ']
 ] : [
   [Calendar,'今天的日程'],[Clock,'我的考勤'],[EditPen,'新建日程 明天 14:00 项目复盘'],
   [Document,'记录日志 '],...(auth.hasPerm('attendance:approve')?[[Check,'待审批补卡']]:[[Folder,'我的团队']])
 ])
+const draftTip = text => text.endsWith(' ') || text.startsWith('新建日程')
+const guidance=computed(()=>{
+  if(mode.value==='chat')return '可以查工作安排，也可以起草日程或日志。写入前会请你确认。'
+  if(!docs.value.length)return '当前范围没有可读文件，请换一个目录或在文件空间上传资料。'
+  if(docs.value.length>60)return '一次可分析 1 至 60 份文件。请切换目录，或用「查找文件」缩小范围。'
+  return '输入问题，回答会标出原文出处。点开上方文件数量可核对资料。'
+})
+const previewInvalid=computed(()=>preview.value!==null&&(!preview.value.length||preview.value.length>60))
+const focusEditor = ()=>nextTick(()=>{
+  if(!open.value)return
+  const target=planField.value || confirmation.value || field.value || dialog.value
+  target?.focus({preventScroll:true})
+})
 let controller
 const session = auth.token
 const valid = ()=>session===tokenStorage.getToken()
@@ -60,7 +154,8 @@ const plan=ref(null)
 const preview=ref(null)
 const connecting=computed(()=>['正在连接工作空间','正在更新文件列表'].includes(busy.value))
 const locked=computed(()=>!!busy.value||!!plan.value||!!pending.value)
-watch(()=>[plan.value?.keyword,plan.value?.related],()=>{preview.value=null})
+watch([()=>plan.value?.keyword,()=>plan.value?.related],()=>{preview.value=null;planError.value=''})
+watch([plan,pending],()=>{if(!busy.value)focusEditor()})
 const modelLabel=computed(()=>mode.value==='docs'&&!useModel.value?'原文检索':model.value||'未配置模型')
 async function findDocs(term,related=false){
   const q=term.trim().toLowerCase()
@@ -103,6 +198,7 @@ async function previewMatches(){
   const p=plan.value
   if(!p||busy.value)return
   preview.value=null
+  planError.value=''
   await run('正在核对命中范围',async()=>{
     const matches=await planMatches(p)
     preview.value=matches.map(f=>({id:f.id,revision:f.revision,path:pathById.value.get(f.id),locator:f.hit?.locator}))
@@ -110,19 +206,20 @@ async function previewMatches(){
 }
 async function executePlan(){
   const p=plan.value
-  if(!p||busy.value)return
+  if(!p||busy.value||previewInvalid.value)return
+  planError.value=''
   const confirmed=preview.value
-  plan.value=null
-  input.value=''
-  push({me:true,text:p.title.trim()||p.question})
   const total=p.activity?3:2
   await run('1 / '+total+'  检索资料',async()=>{
     const found=await planMatches(p)
     if(confirmed&&(confirmed.length!==found.length||found.some(f=>!confirmed.some(s=>s.id===f.id&&s.revision===f.revision&&s.path===pathById.value.get(f.id))))){
-      plan.value=p
+      preview.value=null
       throw Error('命中文件或版本已变化，请重新预览后执行。')
     }
     if(!found.length||found.length>60)throw Error('找到 '+found.length+' 份资料，请调整关键词或选择 1 至 60 份文件。')
+    plan.value=null
+    input.value=''
+    push({me:true,text:p.title.trim()||p.question})
     push({text:'检索到 '+found.length+' 份资料，正在'+({ask:'核对答案',summary:'整理摘要',report:'编写报告'})[p.mode]+'。'})
     const ids=found.map(f=>f.id),base='/library/'+key.value
     busy.value='2 / '+total+'  分析 '+ids.length+' 份文件'
@@ -147,14 +244,54 @@ async function run(label,fn){
   controller=new AbortController()
   scroll()
   try{await fn()}catch(e){
-    if(!controller.signal.aborted)push({text:e.response?.data?.message||e.message||'操作未完成，请稍后再试。',error:true})
-  }finally{busy.value='';scroll()}
+    if(!controller.signal.aborted){
+      const text=e.response?.data?.message||e.message||'操作未完成，请稍后再试。'
+      if(plan.value)planError.value=text
+      else push({text,error:true})
+    }
+  }finally{
+    busy.value=''
+    scroll()
+    if(open.value && (plan.value||pending.value||document.activeElement===document.body))focusEditor()
+  }
 }
 async function loadFiles(){
   files.value=[]
-  picked.value=[];includeSubfolders.value=true
-  focus.value=''
+  picked.value=[]
+  includeSubfolders.value=true
+  // Loading failures keep an empty selection instead of silently widening to all documents.
+  focus.value='selection'
   files.value=await http.get('/library/'+key.value,config())
+  focus.value=''
+}
+async function syncScope(){
+  const context={}
+  window.dispatchEvent(new CustomEvent('tp:assistant-context',{detail:context}))
+  const desired=context.key||key.value
+  const prior=focus.value
+  const priorKey=key.value
+  const priorPicked=picked.value
+  const priorDeep=includeSubfolders.value
+  key.value=spaces.value.find(s=>s.key===desired)?.key||spaces.value[0]?.key||''
+  if(!key.value)throw Error('未连接文件空间，请收起后重新打开。')
+  await loadFiles()
+  if(context.pending || (context.key && context.key!==key.value)){
+    focus.value='selection'
+    throw Error('资料范围暂不可用，请等页面加载完成后重新打开助手。')
+  }
+  if(context.key===key.value){
+    includeSubfolders.value=context.deep!==false
+    picked.value=context.ids
+    focus.value=picked.value.length||context.restricted?'selection':context.parent
+  }else if(priorKey===key.value && prior){
+    if(prior==='selection'){
+      picked.value=priorPicked
+      includeSubfolders.value=priorDeep
+      focus.value='selection'
+    }else{
+      focus.value=files.value.some(f=>f.id===prior)?prior:'selection'
+    }
+  }
 }
 async function show(){
   open.value=true
@@ -164,39 +301,21 @@ async function show(){
     spaces.value=data.spaces
     model.value=data.model
     if(!model.value)useModel.value=false
-    const context={}
-    window.dispatchEvent(new CustomEvent('tp:assistant-context',{detail:context}))
-    const desired=context.key||key.value
-    const prior=focus.value
-    key.value=data.spaces.find(s=>s.key===desired)?.key||data.spaces[0].key
-    await loadFiles()
-    if(context.pending){
-      mode.value='docs';focus.value='selection';picked.value=[]
-      throw Error('文件列表还在加载，请等检索完成后重新打开助手。')
-    }
-    if(context.key===key.value){
-      mode.value='docs'
-      includeSubfolders.value=context.deep!==false
-      picked.value=context.ids
-      focus.value=picked.value.length||context.restricted?'selection':context.parent
-    }else if(key.value===desired&&files.value.some(f=>f.id===prior))focus.value=prior
+    if(route.path==='/u/library')mode.value='docs'
+    await syncScope()
   })
-  nextTick(()=>field.value?.focus({preventScroll:true}))
+  focusEditor()
   scroll()
 }
 function setMode(next){
-  if(next===mode.value)return
+  if(next===mode.value||locked.value)return
   mode.value=next
-  if(next==='chat'){key.value=spaces.value[0]?.key||'';focus.value='';picked.value=[]}
-  if(next==='docs')run('正在更新文件列表',async()=>{
-    const prev=focus.value
-    await loadFiles()
-    if(files.value.some(f=>f.id===prev))focus.value=prev
-  })
+  if(next==='docs')run('正在更新文件列表',syncScope)
+  else focusEditor()
 }
 function choose(text){
   input.value=text
-  if(text.endsWith(' ')||text.startsWith('新建日程'))field.value?.focus()
+  if(draftTip(text))focusEditor()
   else send()
 }
 function suggest(action){
@@ -218,10 +337,11 @@ async function commit(){
     else await http.post(a.path,a.payload,opts)
     if(!valid())return
     const library=a.route==='/u/library'
-    const dest=library?{path:a.route,query:{team:key.value.startsWith('t')?key.value.slice(1):undefined}}:a.route
+    const savedKey=a.space||key.value
+    const dest=library?{path:a.route,query:{team:savedKey.startsWith('t')?savedKey.slice(1):undefined}}:a.route
     push({text:a.label+'成功。',route:dest})
-    window.dispatchEvent(new CustomEvent('tp:assistant-saved',{detail:{path:a.route,key:key.value}}))
-    if(library)await setFilesAfterWrite()
+    window.dispatchEvent(new CustomEvent('tp:assistant-saved',{detail:{path:a.route,key:savedKey}}))
+    if(library&&savedKey===key.value)await setFilesAfterWrite()
   })
 }
 async function setFilesAfterWrite(){
@@ -259,10 +379,11 @@ function send(){
   input.value=''
   push({me:true,text:q})
   run('正在处理',async()=>{
-    if(!space.value&&/文件夹/.test(q))throw Error('请重新连接文件空间。')
-    const response=await command(q,auth,space.value,mode.value==='docs'?folder.value:null,config())
+    const targetSpace=mode.value==='docs'?space.value:spaces.value[0]
+    if(!targetSpace&&/文件夹/.test(q))throw Error('请重新连接文件空间。')
+    const response=await command(q,auth,targetSpace,mode.value==='docs'?folder.value:null,config())
     if(response){
-      if(response.action)suggest({...response.action,text:response.text})
+      if(response.action)suggest({...response.action,text:response.text,space:targetSpace?.key})
       else push(response)
       return
     }
@@ -270,8 +391,8 @@ function send(){
     const fileIntent=/^(?:帮我|请)?(?:总结|概括|生成.*报告|分类建议|给出分类|归类|文件摘要)/.test(q)
     if(mode.value==='chat'&&fileIntent){
       mode.value='docs'
-      await loadFiles()
       input.value=q
+      await syncScope()
       push({text:'请核对上方资料范围，再发送一次。'})
       return
     }
@@ -283,8 +404,10 @@ function send(){
       return
     }
     if(!space.value)throw Error('未连接文件空间，请收起后重新打开。')
-    mode.value='docs'
-    await setFilesAfterWrite()
+    if(mode.value==='chat'){
+      mode.value='docs'
+      await syncScope()
+    }else await setFilesAfterWrite()
     if(focus.value&&!selected.value&&!target.value){focus.value='selection';picked.value=[];throw Error('所选资料已变更，请重新选择。')}
     const location=space.value.name+' / '+scopeLabel.value
     if(search){
@@ -312,14 +435,19 @@ function send(){
 }
 </script>
 <template>
-  <button v-if="!open" ref="launcher" class="launch" aria-label="打开 AI 助手" @click="show">
+  <button v-if="!open" ref="launcher" type="button" class="launch" :class="{dragging}" :style="launcherStyle"
+    aria-label="打开 AI 助手" aria-haspopup="dialog" aria-description="可拖动或按方向键移动，按 Home 键复位"
+    title="点击打开助手，拖动或按方向键移动，按 Home 键复位"
+    @pointerdown="grab" @pointermove="drag" @pointerup="release" @pointercancel="release"
+    @lostpointercapture="release" @keydown="moveByKey" @click="activate">
     <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 17h6l4-11 6 20 4-12 2 3h6"/><path d="M25 3v6m-3-3h6"/></svg>
-    AI 助手
+    <span>AI 助手</span>
   </button>
-  <section v-else class="assistant" role="dialog" aria-label="TeamPulse 智能助手" @keydown.esc="close">
+  <section v-else ref="dialog" class="assistant" tabindex="-1" role="dialog" aria-label="TeamPulse 智能助手" @keydown.esc="close">
     <header>
       <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 17h6l4-11 6 20 4-12 2 3h6"/><path d="M25 3v6m-3-3h6"/></svg>
       <strong>TeamPulse 助手</strong>
+      <button v-if="position" aria-label="恢复悬浮按钮位置" title="恢复悬浮按钮位置" @click="resetPosition();focusEditor()"><el-icon><Aim/></el-icon></button>
       <button aria-label="清空对话" title="清空对话" :disabled="!!busy" @click="reset"><el-icon><RefreshLeft/></el-icon></button>
       <button aria-label="收起助手" title="收起" @click="close"><el-icon><Minus/></el-icon></button>
     </header>
@@ -340,7 +468,10 @@ function send(){
         <button class="scope-toggle" :aria-expanded="showScope" :disabled="locked" @click="showScope=!showScope">
           <el-icon><List/></el-icon><span>{{docs.length}} 份文件{{selected&&!includeSubfolders?'，仅本级':target&&target.kind!=='folder'?'':'，含子目录'}}</span><el-icon><ArrowDown/></el-icon>
         </button>
-        <label><input v-model="useModel" type="checkbox" :disabled="!model||locked">使用模型</label>
+        <span class="model-choice">
+          <label><input v-model="useModel" type="checkbox" :disabled="!model||locked">使用模型</label>
+          <HelpTip label="使用模型" text="开启后，将相关正文片段交给上方模型辅助分析。关闭后，问答和摘要使用原文摘录，分类建议需要先开启模型。"/>
+        </span>
       </div>
       <div v-if="showScope" class="paths" aria-label="当前范围内的资料">
         <small v-if="!docs.length">当前范围没有可读文件，可换个目录或先上传资料。</small>
@@ -349,12 +480,13 @@ function send(){
         </button>
       </div>
     </div>
-    <div ref="feed" class="feed" role="log" aria-live="polite">
+    <div v-show="!plan" ref="feed" class="feed" role="log" aria-live="polite">
       <div v-if="!messages.length&&!plan&&!connecting" class="intro">
         <h2>{{mode==='docs'?'想从资料里了解什么？':'今天想处理什么？'}}</h2>
-        <p>{{mode==='docs'?'点开文件数量可核对范围。提问后可以查看引用原文。':'查询工作安排，或者起草日程和日志。写入前会请你确认。'}}</p>
+        <p>{{guidance}}</p>
         <button v-for="[icon,label] in tips" :key="label" :disabled="locked" @click="choose(label)">
           <el-icon><component :is="icon"/></el-icon>{{label}}
+          <el-icon class="tip-action" aria-hidden="true"><Edit v-if="draftTip(label)"/><ArrowRight v-else/></el-icon>
         </button>
       </div>
       <article v-for="(m,i) in messages" :key="i" :class="{me:m.me,error:m.error}">
@@ -377,11 +509,13 @@ function send(){
       <p v-if="busy" role="status">{{busy}}…</p>
     </div>
     <div v-if="plan" class="confirm steps">
-      <b>{{plan.modelPlanned?'模型规划':'任务预览'}}</b>
+      <div class="plan-heading"><b>{{plan.modelPlanned?'模型规划':'任务预览'}}</b>
+        <HelpTip label="检索范围" text="只在下方列出的资料范围内检索。留空时使用全部所选文件，填写关键词后可先预览命中项。执行计划只会生成回复，不会自动保存。"/>
+      </div>
       <div class="scope-name">{{space?.name}} / {{scopeLabel}}（{{docs.length}} 份）</div>
       <fieldset :disabled="!!busy">
         <legend>1　检索资料</legend>
-        <label>关键词<input v-model="plan.keyword" maxlength="120" placeholder="留空使用全部所选资料"></label>
+        <label>关键词<input ref="planField" v-model="plan.keyword" maxlength="120" placeholder="留空使用全部所选资料"></label>
         <label><input type="checkbox" v-model="plan.related" :disabled="!plan.keyword.trim()">按含义检索关键词</label>
         <div v-if="preview" class="paths">
           <strong>命中 {{preview.length}} 份文件</strong>
@@ -395,16 +529,21 @@ function send(){
         <label>主题<input v-model="plan.title" maxlength="300"></label>
         <label><input type="checkbox" v-model="plan.activity">附上本人关联日程与日志</label>
       </fieldset>
+      <p v-if="planError" class="error" role="alert">{{planError}}</p>
+      <p v-if="busy" role="status">{{busy}}…</p>
       <div class="tools">
         <button :disabled="!!busy" @click="plan=null">取消</button>
         <button :disabled="!!busy" @click="previewMatches">预览命中</button>
-        <button class="primary" :disabled="!!busy" @click="executePlan">执行计划</button>
+        <button class="primary" :disabled="!!busy||previewInvalid" @click="executePlan">执行计划</button>
       </div>
     </div>
     <div v-else-if="pending" class="confirm">
-      <b>确认{{pending.label}}？</b>
+      <div class="plan-heading">
+        <b>确认{{pending.label}}？</b>
+        <HelpTip label="确认操作" text="请核对内容与保存位置。点击确认后才会写入，取消不会修改任何数据。"/>
+      </div>
       <div class="body">{{pending.text}}</div>
-      <div class="tools"><button @click="cancel">取消</button><button class="primary" @click="commit">确认{{pending.label}}</button></div>
+      <div class="tools"><button ref="confirmation" @click="cancel">取消</button><button class="primary" @click="commit">确认{{pending.label}}</button></div>
     </div>
     <footer v-else>
       <div v-if="messages.length" class="quick">
@@ -417,7 +556,10 @@ function send(){
         <button class="primary" :disabled="!input.trim()||!!busy" aria-label="发送消息" @click="send"><el-icon><ArrowUp/></el-icon></button>
       </div>
       <div class="composer-hint">
-        <button v-if="mode==='docs'" class="plan" :disabled="!!busy" @click="preparePlan"><el-icon><List/></el-icon>规划多步任务</button>
+        <span v-if="mode==='docs'" class="plan-action">
+          <button class="plan" :disabled="!!busy" @click="preparePlan"><el-icon><List/></el-icon>规划多步任务</button>
+          <HelpTip label="规划多步任务" text="先输入你的目标，再点击此处。你可以调整检索词、预览命中的资料，再选择问答、摘要或报告。"/>
+        </span>
         <small>Enter 发送 · Shift + Enter 换行</small>
       </div>
     </footer>
@@ -425,42 +567,45 @@ function send(){
 </template>
 <style scoped>
 .launch,.assistant{
-  --ink:#14344a;--action:#0b716c;--line:#d8e4ed;--paper:#fff;--wash:#f5f9fc;--tint:#e6f5f1;
+  --ink:var(--tp-ink);--action:var(--tp-accent);--line:var(--tp-line);
+  --paper:var(--tp-surface);--wash:var(--tp-canvas);--tint:var(--tp-tint);
   position:fixed;right:22px;bottom:calc(22px + env(safe-area-inset-bottom));z-index:1990;
-  font:14px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif;box-sizing:border-box
+  font:14px/1.6 var(--tp-font,"Microsoft YaHei UI","PingFang SC",sans-serif);box-sizing:border-box
 }
-html.dark .assistant{
-  --ink:#e2edf6;--action:#78dfcf;--line:#344555;--paper:#17212c;--wash:#111a24;--tint:#163a3f
-}
-.launch,.assistant button{
-  cursor:pointer;border:0;display:inline-flex;align-items:center;justify-content:center;gap:7px;font:inherit
+.launch,.assistant button:not(.tp-help){
+  cursor:pointer;border:0;display:inline-flex;align-items:center;justify-content:center;gap:7px
 }
 .launch{
-  height:46px;padding:0 18px 0 12px;border-radius:24px;background:var(--ink);color:white;
-  box-shadow:0 5px 16px #0b356337;font-weight:600
+  user-select:none;touch-action:none;width:max-content;
+  height:46px;padding:0 18px 0 12px;border-radius:24px;background:#10483f;color:white;
+  box-shadow:0 6px 18px #082f2c36;border:1px solid #ffffff42;font-weight:600
 }
-.launch:hover{background:#174867}
-svg{width:27px;height:27px;fill:none;stroke:#76f1cf;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.launch:hover{background:#08695d}
+.launch.dragging{cursor:grabbing;box-shadow:0 10px 28px #062f2960}
+.launch>*{pointer-events:none}
+.launch>svg,header>svg{width:27px;height:27px;fill:none;stroke:#76f1cf;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .assistant{
   display:flex;flex-direction:column;width:min(428px,calc(100vw - 38px));height:min(704px,calc(100dvh - 44px - env(safe-area-inset-bottom)));
   background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:18px;
-  box-shadow:0 16px 54px #092a5338;overflow:hidden
+  box-shadow:0 16px 54px #082e2938;overflow:hidden
 }
-.assistant button{background:none;color:var(--action);padding:6px 8px;border-radius:7px}
+.assistant button:where(:not(.tp-help)){background:none;color:var(--action);padding:6px 8px;border-radius:7px;font:inherit}
 .assistant button:hover:not(:disabled){background:var(--tint)}
 .assistant button:disabled{opacity:.57;cursor:default}
-.assistant :focus-visible,.launch:focus-visible{outline:2px solid #298ad1;outline-offset:-2px}
+.assistant :focus-visible,.launch:focus-visible{outline:2px solid var(--action);outline-offset:-2px}
 .assistant .el-icon{font-size:17px;flex:none}
-header,nav,.tools,.composer,.quick,.scope-info,.composer-hint{display:flex;align-items:center;gap:6px}
+header,nav,.tools,.composer,.quick,.scope-info,.composer-hint,.model-choice,.plan-action,.plan-heading{display:flex;align-items:center;gap:6px}
 header,nav,.scope,footer{flex:none}
-header{background:#14344a;color:#fff;padding:11px 14px 11px 18px}
+header{background:#133e3a;color:#fff;padding:11px 14px 11px 18px}
 header strong{font-size:16px;flex:1;margin-left:4px}
+.assistant header button:focus-visible,.assistant .primary:focus-visible,.launch:focus-visible{outline-color:white;outline-offset:-4px}
+.assistant .el-icon{flex-shrink:0}
 .assistant header button{color:white}
 .assistant header button:hover:not(:disabled){background:#ffffff20}
-nav{padding:0 16px;border-bottom:1px solid var(--line)}
+nav{padding:0 14px;border-bottom:1px solid var(--line)}
 .assistant nav button{color:var(--tp-text-muted);padding:9px 12px;border-bottom:2px solid transparent;border-radius:0}
 .assistant nav [aria-pressed=true]{color:var(--action);border-bottom-color:currentColor;font-weight:600}
-small,label{font-size:12px;color:var(--tp-text-muted)}
+small,label{font-size:12px;color:var(--tp-muted)}
 nav small,.tools small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0}
 nav small{text-align:right}
 .scope{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:6px 8px;padding:12px 16px 6px;border-bottom:1px solid var(--line)}
@@ -470,6 +615,10 @@ select,.confirm input:not([type=checkbox]){
 }
 .scope-info,.scope .paths{grid-column:1/-1}
 .scope-info,.composer-hint{justify-content:space-between}
+.scope-info,.model-choice,.plan-action{gap:3px}
+.model-choice{flex-shrink:0}
+.assistant .scope-toggle span{overflow-wrap:anywhere}
+.assistant .scope-toggle{text-align:left}
 .assistant .scope-toggle{font-size:12px;padding:4px 0;gap:5px}
 .scope-toggle .el-icon:last-child{font-size:12px}
 .scope-toggle[aria-expanded=true] .el-icon:last-child{transform:rotate(180deg)}
@@ -478,13 +627,14 @@ select,.confirm input:not([type=checkbox]){
 .assistant .paths button{width:100%;justify-content:flex-start;text-align:left;color:var(--ink)}
 .paths button .el-icon{color:var(--action)}
 label{display:flex;align-items:center;gap:5px;cursor:pointer}
-input[type=checkbox]{margin:0;width:15px;height:15px;accent-color:#0b716c}
+input[type=checkbox]{margin:0;width:15px;height:15px;accent-color:#087869}
 .feed{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;padding:14px 18px;overflow-wrap:anywhere;background:var(--wash)}
 .intro{padding:5px 3px}
-h2{font-size:19px;line-height:1.5;margin:0}
+h2{font-size:18px;line-height:1.5;margin:0;color:var(--ink)}
 p{margin:8px 0 12px;color:var(--tp-text-muted)}
-.assistant .intro button{display:flex;text-align:left;justify-content:start;width:100%;padding:8px 2px;border-bottom:1px solid var(--line);border-radius:0;color:var(--ink);gap:12px}
+.assistant .intro button{display:flex;text-align:left;justify-content:start;width:100%;padding:10px 6px;color:var(--ink);gap:11px}
 .intro .el-icon{color:var(--action)}
+.intro .tip-action{margin-left:auto;font-size:14px;color:var(--tp-muted)}
 article{margin:0 0 16px}
 .body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75}
 .me{margin-left:auto;border-radius:14px 14px 3px 14px;background:var(--tint);padding:8px 13px;width:fit-content;max-width:85%}
@@ -497,23 +647,30 @@ summary{color:var(--action);cursor:pointer;font-weight:600}
 .tools{justify-content:flex-end}
 .confirm,footer{padding:10px 16px 12px;border-top:1px solid var(--line)}
 .confirm{max-height:65%;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
-.steps{max-height:calc(100% - 155px);flex:none}
+.steps{max-height:none;flex:1;scroll-padding-bottom:68px}
+.steps .paths{border-left:2px solid var(--action)}
+.steps .paths div{padding-top:4px}
+.plan-heading{font-size:16px;gap:4px;margin-bottom:4px}
 .scope-name{font-size:13px;color:var(--tp-text-muted);margin-bottom:8px}
-fieldset{border:0;padding:0;margin:0 0 10px;min-width:0}
+fieldset{border:0;padding:0;margin:12px 0 18px;min-width:0}
 legend{padding:0;font-weight:600;color:var(--action);font-size:13px}
 .confirm label{margin:8px 0;gap:8px;font-size:13px}
 .confirm label>input:not([type=checkbox]),.confirm select{flex:1}
 .confirm .body{margin-top:6px}
-.confirm .tools{position:sticky;bottom:-12px;background:var(--paper);padding:10px 0;border-top:1px solid var(--line);font-size:14px}
+.confirm .tools{position:sticky;bottom:-12px;background:var(--paper);padding:10px 0;border-top:1px solid var(--line);font-size:14px;flex-wrap:wrap}
+.confirm .tools button:first-child{margin-right:auto}
+.confirm .tools button:not(.primary){font-size:13px}
 .assistant .plan{font-size:12px;padding:5px 2px;gap:5px}
 .quick{overflow-x:auto;white-space:nowrap;font-size:12px;margin-bottom:6px}
 .quick button{flex-shrink:0}
+.assistant .quick button{background:var(--wash);font-size:12px}
+.assistant .quick button:hover:not(:disabled){background:var(--tint)}
 .composer{padding:7px;border:1px solid var(--tp-border-strong);border-radius:12px;align-items:flex-end}
 .composer:focus-within{border-color:var(--action);box-shadow:0 0 0 2px var(--tint)}
 textarea{background:transparent;resize:none;flex:1;min-width:0;border:0;color:inherit;font:inherit;padding:2px 6px}
 textarea::placeholder{color:var(--tp-text-muted)}
 .assistant textarea:focus-visible{outline:none}
-.assistant .primary{color:white;background:#0b716c;padding:7px 12px}
+.assistant .primary{color:white;background:#087869;padding:7px 12px}
 .assistant .primary:hover:not(:disabled){background:#075853}
 .composer .primary{height:34px;width:34px;border-radius:10px}
 footer small{margin-left:auto;font-size:11px}
@@ -521,7 +678,12 @@ footer small{margin-left:auto;font-size:11px}
 @media(max-width:520px){
   .assistant,.launch{right:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
   .assistant{width:calc(100vw - 20px);height:min(704px,calc(100dvh - 20px - env(safe-area-inset-bottom) - env(safe-area-inset-top)))}
-  footer small{display:none}
+  .launch{height:46px;width:46px;padding:0}
+  .launch span,footer small{display:none}
+  .assistant .scope-toggle{gap:3px}
+  .confirm .tools{gap:4px;font-size:13px}
+  .assistant .confirm .tools button{padding:8px 7px}
+  .assistant .quick button{min-height:34px}
   .scope,footer,.confirm{padding-inline:12px}
 }
 @media(max-height:595px){
@@ -531,6 +693,7 @@ footer small{margin-left:auto;font-size:11px}
   .scope,footer{padding-block:4px}
   .feed{flex:1 0 90px;min-height:90px}
   .confirm{flex:none;max-height:none}
+  .steps{flex:1 0 165px}
   .quick,footer small{display:none}
   textarea{max-height:42px}
 }

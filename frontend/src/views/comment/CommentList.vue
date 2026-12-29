@@ -13,7 +13,7 @@
   <div class="comment-page">
     <div class="page-head">
       <h2 class="page-title">评论管理</h2>
-      <p class="page-subtitle">按日期、时间段、评论人筛选全部评论；默认按时间正序从上往下排列</p>
+      <p class="page-subtitle">查找日程和工作日志下的评论。</p>
     </div>
 
     <el-tabs v-model="activeTab" class="comment-tabs">
@@ -22,7 +22,7 @@
           <el-card shadow="never" class="filter-card">
             <template #header>
               <div class="card-head">
-                <span>检索条件</span>
+                <span>检索条件 <HelpTip label="评论筛选" text="可只填写一项。设置多项时，评论须同时满足所有条件。时间段会应用到日期范围内的每一天。" /></span>
                 <el-radio-group v-model="query.order" size="small" @change="reload">
                   <el-radio-button label="asc">时间正序</el-radio-button>
                   <el-radio-button label="desc">时间倒序</el-radio-button>
@@ -30,14 +30,12 @@
               </div>
             </template>
 
-            <el-form :inline="true" class="filter-form" @submit.prevent>
+            <el-form label-position="top" class="filter-form" @submit.prevent="reload">
               <el-form-item label="关键词">
                 <el-input
                   v-model="query.keyword"
                   placeholder="正文或原文包含"
                   clearable
-                  style="width: 190px"
-                  @keyup.enter="reload"
                 />
               </el-form-item>
 
@@ -49,7 +47,6 @@
                   start-placeholder="开始日期"
                   end-placeholder="结束日期"
                   value-format="YYYY-MM-DD"
-                style="width: 240px"
                 />
               </el-form-item>
 
@@ -62,7 +59,6 @@
                   end-placeholder="止"
                   format="HH:mm"
                   value-format="HH:mm"
-                style="width: 210px"
                 />
               </el-form-item>
 
@@ -72,7 +68,6 @@
                   placeholder="全部"
                   clearable
                   filterable
-                style="width: 170px"
 
                 >
                   <el-option
@@ -85,24 +80,23 @@
               </el-form-item>
 
               <el-form-item label="关联类型">
-                <el-select v-model="query.relatedType" placeholder="全部" clearable style="width: 130px">
+                <el-select v-model="query.relatedType" placeholder="全部" clearable>
                   <el-option label="日程" value="schedule" />
                   <el-option label="工作日志" value="worklog" />
                 </el-select>
               </el-form-item>
 
-              <el-form-item label="关联编号">
+              <el-form-item>
+                <template #label>关联编号 <HelpTip label="关联编号" text="填写日程或工作日志的编号，配合关联类型查找该条目下的评论。评论自己的编号显示在结果的第一列。" /></template>
                 <el-input
                   v-model="query.relatedId"
                   placeholder="如 12"
                   clearable
-                  style="width: 110px"
-                  @keyup.enter="reload"
                 />
               </el-form-item>
 
               <el-form-item class="filter-actions">
-                <el-button type="primary" @click="reload">查询</el-button>
+                <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
                 <el-button @click="resetQuery">重置</el-button>
               </el-form-item>
           </el-form>
@@ -111,7 +105,6 @@
           <div class="result-bar">
             <span>共 <b>{{ total }}</b> 条评论</span>
             <span class="result-range" v-if="rangeText">{{ rangeText }}</span>
-            <span class="logic-hint">条件之间是「且」的关系；只填一个条件也能查</span>
             <span v-if="truncated" class="warn-text">单页最多 200 条，请缩小日期范围或翻页查看</span>
           </div>
           </div>
@@ -160,7 +153,7 @@
                   <template #content>
                     原文：{{ row.originalContent }}
                   </template>
-                  <el-icon class="ori-icon"><View /></el-icon>
+                  <button type="button" class="ori-icon" aria-label="查看评论原文"><el-icon><View /></el-icon></button>
                 </el-tooltip>
               </template>
             </el-table-column>
@@ -368,8 +361,7 @@ async function removeComment(row) {
 async function loadUsers() {
   if (!auth.hasPerm('user:view')) return
   try {
-    const data = await userApi.page({ page: 1, size: 200 })
-    users.value = data?.records || []
+    users.value = (await userApi.options()) || []
   } catch {
     users.value = []
   }
@@ -401,38 +393,28 @@ onMounted(async () => {
 .filter-area {
   width: 100%;
 }
-/* 检索框按内容宽度收缩：宽屏下一行排满条件后卡片就结束，右侧不再留大片空白 */
-.filter-card {
-  width: fit-content;
-  max-width: 100%;
-}
-.filter-card,
-.list-card {
-  border-radius: 10px;
-}
-.filter-card :deep(.el-card__body) {
-  padding: 12px 14px 0;
-}
-.list-card {
-  margin-top: 16px;
-}
+.comment-tabs, .filter-card, .list-card { min-width: 0; }
+.list-card { margin-top: 14px; }
 .card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .filter-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 236px), 1fr));
+  gap: 12px 16px;
+  align-items: end;
 }
-.filter-form :deep(.el-form-item) {
-  margin-bottom: 10px;
-  margin-right: 0;
-}
-/* 换行时按钮贴右，避免末行左侧堆着按钮、右边一片空 */
-.filter-form .filter-actions {
-  margin-left: auto;
+.filter-form :deep(.el-form-item) { min-width: 0; margin: 0; }
+.filter-form :deep(.el-form-item__label) { font-size: 13px; margin-bottom: 5px; }
+.filter-form :deep(.el-range-editor) { min-width: 0; width: 100%; }
+.filter-actions :deep(.el-form-item__content) { gap: 8px; }
+.filter-actions .el-button { margin: 0; }
+@media (max-width: 600px) {
+  .filter-actions .el-button { flex: 1; min-height: 36px; }
 }
 .result-bar {
   display: flex;
@@ -448,10 +430,7 @@ onMounted(async () => {
   color: var(--tp-text);
 }
 .warn-text {
-  color: #d97706;
-}
-.logic-hint {
-  color: var(--tp-text-faint);
+  color: var(--tp-amber);
 }
 .empty-box {
   display: flex;
@@ -470,12 +449,15 @@ onMounted(async () => {
 }
 .ori-icon {
   margin-left: 6px;
-  color: var(--tp-text-faint);
+  color: var(--tp-muted);
   cursor: help;
+  border: 0;
+  padding: 4px;
+  background: transparent;
   vertical-align: middle;
 }
 .muted {
-  color: var(--tp-text-faint);
+  color: var(--tp-muted);
 }
 .pager {
   display: flex;

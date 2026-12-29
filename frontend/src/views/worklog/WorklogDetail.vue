@@ -6,7 +6,7 @@
   - 为了显示创建者昵称，这里会按需加载用户列表并建立 userId->name 映射
 -->
 <template>
-  <el-card>
+  <el-card class="log-detail" shadow="never">
     <template #header>
       <div class="header">
         <div class="header-left">
@@ -21,12 +21,15 @@
     <div v-else-if="!detail">未找到</div>
     <div v-else>
       <h2 style="margin: 0 0 8px;">{{ detail.title }}</h2>
-      <div style="color:#666;margin-bottom:8px">
-        日期：{{ detail.logDate }} · 创建者：{{ getUserName(detail.creatorId) }} · 创建时间：{{ detail.createdAt }}
+      <div class="meta">
+        <span>日期 {{ detail.logDate }}</span>
+        <span>创建者 {{ getUserName(detail.creatorId) }}</span>
+        <span>创建时间 {{ String(detail.createdAt||'').replace('T',' ').slice(0,16) }}</span>
       </div>
       <div style="white-space:pre-wrap;line-height:1.6">{{ filterSensitiveWords(detail?.content || '') }}</div>
-      <div style="margin-top:12px;color:#666">
-        关联日程：{{ detail.relatedScheduleId || '无' }} · 所属团队：{{ detail.relatedTeamId || '无' }}
+      <div class="meta">
+        <span>关联日程 {{ detail.relatedScheduleId || '无' }}</span>
+        <span>所属团队 {{ detail.relatedTeamId || '无' }}</span>
       </div>
       <div style="margin-top:16px">
         <CommentsPanel mode="worklog" :related-id="detail.worklogId" />
@@ -118,6 +121,9 @@ onMounted(load)
 </script>
 
 <style scoped>
+.log-detail { min-width:0; overflow-wrap:anywhere; }
+.log-detail h2 { font-size:20px; line-height:1.55; color:var(--tp-ink) }
+.meta { display:flex; flex-wrap:wrap; gap:6px 15px; color:var(--tp-muted); margin:12px 0; font-size:13px }
 .header {
   display: flex;
   justify-content: space-between;

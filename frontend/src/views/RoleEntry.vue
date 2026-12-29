@@ -1,188 +1,148 @@
-<!--
-  面板选择页。
-  管理员同时拥有「管理后台」和「用户工作台」两套界面，首次登录强制选一次，
-  选择结果写入 localStorage.preferredPanel，路由守卫据此决定落点。
-
-  配色全部走 --tp-* 变量（暗色模式下靠 theme.css 里的覆盖自动适配）；
-  点击时以卡片为圆心扩散一个与落点页同色的圆，完成转场。
--->
 <template>
-  <div class="entry-page">
-    <el-card class="entry-card" shadow="never">
-      <template #header>
-        <div class="header">
-          <div class="title">选择进入的面板</div>
-          <div class="entry-sub">管理员也可以使用用户工作台；之后可在顶栏随时切换</div>
-        </div>
-      </template>
-
+  <main class="entry-page">
+    <section class="entry-card" aria-labelledby="entry-heading">
+      <header class="entry-top">
+        <div class="brand"><PulseMark />TeamPulse</div>
+        <button type="button" class="logout" :disabled="navigating" @click="changeAccount">切换账号</button>
+      </header>
+      <h1 id="entry-heading">选择工作空间</h1>
+      <p class="entry-sub">
+        <span>登录为 <b>{{ auth.displayName }}</b>（{{ auth.roleName }}）</span>
+        <HelpTip label="工作空间与权限" text="两个入口使用同一个账号。切换工作空间不会改变你的权限，也不会移动或共享文件。" />
+      </p>
       <div class="options">
-        <button class="option admin" type="button" @click="choose($event, 'admin')">
-          <el-icon class="option-icon"><DataAnalysis /></el-icon>
-          <div class="option-body">
-            <div class="option-title">管理后台</div>
-            <div class="option-desc">用户 / 团队 / 日程 / 看板 / 打卡设备与考勤统计</div>
-          </div>
-          <el-icon class="option-arrow"><ArrowRight /></el-icon>
+        <button class="option user" type="button" :disabled="navigating" @click="choose($event, 'user')">
+          <el-icon class="option-icon" aria-hidden="true"><FolderOpened /></el-icon>
+          <span class="option-body">
+            <span class="option-title">用户工作台</span>
+            <span class="option-desc">整理文件、查阅知识图谱、使用 AI 助手，处理个人日程和日志。</span>
+          </span>
+          <el-icon class="option-arrow" aria-hidden="true"><ArrowRight /></el-icon>
         </button>
-
-        <button class="option user" type="button" @click="choose($event, 'user')">
-          <el-icon class="option-icon"><User /></el-icon>
-          <div class="option-body">
-            <div class="option-title">用户工作台</div>
-            <div class="option-desc">我的日程 / 看板 / 日志 / 考勤</div>
-          </div>
-          <el-icon class="option-arrow"><ArrowRight /></el-icon>
+        <button class="option admin" type="button" :disabled="navigating" @click="choose($event, 'admin')">
+          <el-icon class="option-icon" aria-hidden="true"><DataAnalysis /></el-icon>
+          <span class="option-body">
+            <span class="option-title">管理后台</span>
+            <span class="option-desc">{{ adminDescription }}</span>
+          </span>
+          <el-icon class="option-arrow" aria-hidden="true"><ArrowRight /></el-icon>
         </button>
       </div>
-
-      <div class="footer-tip">
-        <el-icon><InfoFilled /></el-icon>
-        当前账号：{{ auth.displayName }}（{{ auth.roleName || auth.role }}）
-      </div>
-    </el-card>
-  </div>
+      <p class="footer-tip">本次选择会保存在当前浏览器。进入后可在顶栏切换工作空间。</p>
+    </section>
+  </main>
 </template>
 
 <script setup>
-import { onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, DataAnalysis, InfoFilled, User } from '@element-plus/icons-vue'
+import { ArrowRight, DataAnalysis, FolderOpened } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { circleTransition } from '@/utils/pageTransition'
 
 const router = useRouter()
 const auth = useAuthStore()
+const navigating = ref(false)
 
-onMounted(() => {
-  // 非管理员没有选择权，直接回工作台
-  if (!auth.canUseAdminPanel) {
-    router.replace('/u/home')
-  }
+const adminDescription = computed(() => {
+  const areas = [
+    ['user:view', '用户管理'], ['team:view', '团队管理'], ['attendance:approve', '补卡审批'],
+    ['attendance:view', '考勤看板'], ['audit:view', '审计日志'], ['dashboard:company', '公司概览'],
+    ['comment:view', '评论管理'], ['schedule:view', '日程管理'], ['kanban:view', '看板管理'],
+  ].filter(([permission]) => auth.hasPerm(permission)).map(([, name]) => name)
+  if (!areas.length) return '查看管理仪表盘和当前角色可用的业务工具。'
+  return '查看管理仪表盘，进入' + areas.slice(0, 3).join('、') + (areas.length > 3 ? '等页面。' : '。')
 })
 
-/** 记住选择，并用圆形转场进入对应面板 */
-function choose(event, panel) {
-  auth.setPreferredPanel(panel)
-  const origin = event?.currentTarget ?? event?.target
-  circleTransition({
-    origin,
-    navigate: () => router.push(panel === 'admin' ? '/dashboard' : '/u/home'),
-  })
+onMounted(() => {
+  if (!auth.canUseAdminPanel) router.replace('/u/home')
+})
+
+function changeAccount() {
+  auth.logout()
+  router.replace('/login')
+}
+
+async function choose(event, panel) {
+  if (navigating.value) return
+  navigating.value = true
+  try {
+    auth.setPreferredPanel(panel)
+    const navigate = () => router.replace(panel === 'admin' ? '/dashboard' : '/u/home')
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) await navigate()
+    else await circleTransition({ origin: event.currentTarget, navigate, expandMs: 230, shrinkMs: 180 })
+  } finally {
+    navigating.value = false
+  }
 }
 </script>
 
 <style scoped>
 .entry-page {
+  box-sizing: border-box;
   min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  /* 暗色下由 --tp-bg-page 接管，不再固定成浅蓝渐变 */
-  background: var(--tp-bg-page);
-  transition: background 0.3s ease;
-}
-
-.entry-card {
-  width: 100%;
-  max-width: 620px;
-  border-radius: 14px;
-  background: var(--tp-bg-card);
-  border: 1px solid var(--tp-border);
-}
-
-.header .title {
-  font-size: 18px;
-  font-weight: 650;
-  color: var(--tp-text-strong);
-}
-
-.header .entry-sub {
-  margin-top: 5px;
-  font-size: 12.5px;
-  color: var(--tp-text-muted);
-}
-
-.options {
+  min-height: 100svh;
   display: grid;
-  gap: 14px;
+  place-items: center;
+  background: var(--tp-canvas);
+  padding: 38px 22px 76px;
+  color: var(--tp-ink);
 }
-
+.entry-card { width: min(100%, 610px); min-width: 0; }
+.entry-top, .brand, .option, .entry-sub { display: flex; align-items: center; }
+.entry-top { justify-content: space-between; margin-bottom: clamp(32px, 6vh, 68px); }
+.brand { gap: 10px; font: 650 22px/1.2 'Segoe UI', sans-serif; letter-spacing: -.6px; }
+.logout {
+  background: transparent;
+  border: 0;
+  min-height: 40px;
+  cursor: pointer;
+  color: var(--tp-accent);
+  font-size: 14px;
+  font-weight: 550;
+}
+.logout:hover { text-decoration: underline; text-underline-offset: 4px; }
+.entry-card h1 { font-size: clamp(25px, 3vw, 32px); margin: 0 0 10px; line-height: 1.4; }
+.entry-sub, .footer-tip { margin: 0; gap: 4px; color: var(--tp-muted); font-size: 14px; line-height: 1.65; }
+.entry-sub span { overflow-wrap: anywhere; }
+.entry-sub b { color: var(--tp-ink); }
+.options { display: grid; gap: 12px; margin: 30px 0 20px; }
 .option {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+  gap: 18px;
   width: 100%;
-  padding: 18px 20px;
-  border-radius: 12px;
-  border: 1px solid var(--tp-border);
+  padding: 22px 24px;
+  border-radius: 14px;
+  border: 1px solid var(--tp-line);
   background: var(--tp-surface);
   cursor: pointer;
   text-align: left;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease, background 0.18s ease;
+  color: var(--tp-ink);
+  font: inherit;
+  transition: border-color .16s, background .16s;
 }
-
-.option:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--tp-shadow-hover);
-}
-
-.option.admin:hover {
-  border-color: var(--tp-primary);
-}
-
-.option.user:hover {
-  border-color: #10b981;
-}
-
+.option:not(:disabled):hover, .option:focus-visible { border-color: var(--tp-accent); background: var(--tp-tint); }
+.entry-card button:focus-visible { outline: 2px solid var(--tp-accent); outline-offset: 3px; }
 .option-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  font-size: 20px;
+  width: 50px;
+  height: 50px;
+  border-radius: 13px;
+  font-size: 23px;
   flex: none;
+  color: var(--tp-accent);
+  background: var(--tp-tint);
 }
-
-/* 图标底色用半透明主色，亮/暗两种主题下都不会变成"白底黑图" */
-.option.admin .option-icon {
-  background: rgba(37, 99, 235, 0.16);
-  color: #4f8ef7;
-}
-
-.option.user .option-icon {
-  background: rgba(16, 185, 129, 0.16);
-  color: #34d1a0;
-}
-
-.option-body {
-  flex: 1;
-}
-
-.option-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--tp-text-strong);
-}
-
-.option-desc {
-  margin-top: 3px;
-  font-size: 12.5px;
-  color: var(--tp-text-muted);
-}
-
-.option-arrow {
-  color: var(--tp-text-faint);
-}
-
-.footer-tip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 18px;
-  font-size: 12px;
-  color: var(--tp-text-muted);
+.admin .option-icon { background: #fdf1dd; color: #9d5b16; }
+html.dark .admin .option-icon { background: #412f1b; color: #ffcb8a; }
+.option-body { flex: 1; }
+.option-title { font-size: 17px; font-weight: 600; }
+.option-desc { display: block; margin-top: 5px; font-size: 14px; color: var(--tp-muted); line-height: 1.7; }
+.option-arrow { color: var(--tp-muted); font-size: 16px; }
+.option:hover .option-arrow { color: var(--tp-accent); }
+.footer-tip { font-size: 13px; }
+@media (max-width: 520px) {
+  .entry-page { align-items: start; padding: 24px 18px 84px; }
+  .option { padding: 18px 15px; gap: 12px; }
+  .option-icon { width: 40px; height: 40px; font-size: 20px; }
+  .option-desc { font-size: 13px; }
 }
 </style>

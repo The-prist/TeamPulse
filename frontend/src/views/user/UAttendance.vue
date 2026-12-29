@@ -7,7 +7,7 @@
     <el-row :gutter="14" class="summary-row">
       <el-col :xs="12" :sm="6">
         <el-card shadow="never" class="summary-card">
-          <div class="label">统计天数</div>
+          <div class="label">统计天数<HelpTip label="统计天数" text="按所选日期范围内有考勤明细的天数统计。更改日期后，统计值和下方明细会一起更新。"/></div>
           <div class="value">{{ summary.days }}</div>
         </el-card>
       </el-col>
@@ -106,7 +106,7 @@
     <el-card shadow="never" v-if="auth.hasPerm('makeup:submit')" class="list-card makeup-card">
       <template #header>
         <div class="card-head">
-          <span>我的补卡申请</span>
+          <span>我的补卡申请<HelpTip label="补卡申请" text="提交实际打卡时间和原因后，等待审批。通过后会生成打卡记录并更新当天汇总。"/></span>
           <el-button type="primary" size="small" :disabled="!hasEmployeeNo" @click="openMakeup">申请补卡</el-button>
         </div>
       </template>
@@ -291,13 +291,13 @@ onMounted(async () => {
 }
 .summary-card .label {
   font-size: 12px;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 .summary-card .value {
   margin-top: 6px;
   font-size: 24px;
   font-weight: 650;
-  color: #0f172a;
+  color: var(--tp-ink);
 }
 .summary-card .value.small {
   font-size: 18px;
@@ -306,10 +306,10 @@ onMounted(async () => {
   color: #059669;
 }
 .summary-card.warn .value {
-  color: #d97706;
+  color: var(--tp-amber);
 }
 .summary-card.info .value {
-  color: #2563eb;
+  color: var(--tp-accent);
 }
 .list-card {
   border-radius: 10px;
@@ -325,7 +325,7 @@ onMounted(async () => {
 .header .title {
   font-size: 14px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--tp-ink);
 }
 .header .actions {
   display: flex;
@@ -336,15 +336,26 @@ onMounted(async () => {
   margin-bottom: 12px;
 }
 .warn {
-  color: #d97706;
+  color: var(--tp-amber);
   font-size: 12.5px;
 }
 .muted {
-  color: #94a3b8;
+  color: var(--tp-text-faint);
 }
 
 .load-error {
   margin-bottom: 10px;
   border-radius: 8px;
+}
+.my-attendance { grid-template-columns:minmax(0,1fr) }
+.summary-card .label { display:flex; align-items:center; height:24px; font-size:13px }
+.header .actions { min-width:0; max-width:100% }
+.header .actions :deep(.el-range-editor) { min-width:0; flex:1 1 250px }
+@media(max-width:550px) {
+  .header .actions { width:100%; gap:6px }
+  .header .actions :deep(.el-button) { padding-inline:10px }
+  .header .actions :deep(.el-range-input) { font-size:12px; min-width:0 }
+  .header .actions :deep(.el-range-editor) { padding:0 4px }
+  .header .actions :deep(.el-range-separator) { padding:0 1px }
 }
 </style>

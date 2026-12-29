@@ -8,12 +8,12 @@
             <el-icon class="title-icon"><Calendar /></el-icon>
             我的日程
           </h1>
-          <p class="page-subtitle">管理和查看您的所有日程安排</p>
+          <p class="page-subtitle">点击日程查看详情和关联资料。</p>
         </div>
         <div class="header-stats">
           <div class="stat-item">
             <div class="stat-number">{{ list.length }}</div>
-            <div class="stat-label">总日程</div>
+            <div class="stat-label">当前结果</div>
           </div>
           <div class="stat-item">
             <div class="stat-number">{{ pendingCount }}</div>
@@ -24,13 +24,13 @@
     </div>
 
     <!-- Search Section -->
-    <el-card class="search-card">
+    <el-card class="search-card" shadow="never">
       <div class="search-content">
         <div class="search-filters">
-          <el-input 
-            v-model="q.keyword" 
-            placeholder="搜索日程标题..." 
-            clearable 
+          <el-input
+            v-model="q.keyword"
+            placeholder="搜索标题或地点" aria-label="搜索日程"
+            clearable
             class="search-input"
             @keyup.enter="onSearch"
           >
@@ -38,11 +38,11 @@
               <el-icon><Search /></el-icon>
             </template>
           </el-input>
-          <el-date-picker 
-            v-model="q.date" 
-            type="date" 
-            placeholder="选择日期" 
-            class="date-picker"
+          <el-date-picker
+            v-model="q.date"
+            type="date"
+            placeholder="开始日期"
+            class="date-picker" value-format="YYYY-MM-DD" aria-label="开始日期"
             @change="onSearch"
           />
           <el-select v-model="q.status" placeholder="状态" clearable class="status-select" @change="onSearch">
@@ -54,11 +54,12 @@
           </el-select>
         </div>
         <div class="action-buttons">
-          <el-button type="primary" @click="onSearch" :loading="loading" class="search-btn">
+          <el-button @click="onSearch" :loading="loading" class="search-btn">
             <el-icon><Search /></el-icon>
             搜索
           </el-button>
-          <el-button type="success" @click="showCreateDialog = true" class="create-btn">
+          <el-button @click="resetSearch">重置</el-button>
+          <el-button type="primary" @click="showCreateDialog = true" class="create-btn">
             <el-icon><Plus /></el-icon>
             创建日程
           </el-button>
@@ -67,7 +68,7 @@
     </el-card>
 
     <!-- Schedules List -->
-    <el-card class="schedules-card">
+    <el-card class="schedules-card" shadow="never">
       <div v-if="loading" class="loading-state">
         <el-skeleton v-for="i in 5" :key="i" animated>
           <template #template>
@@ -84,15 +85,17 @@
         <div class="empty-icon">
           <el-icon><Calendar /></el-icon>
         </div>
-        <h3 class="empty-title">暂无日程</h3>
-        <p class="empty-desc">您还没有创建任何日程，开始规划您的时间吧！</p>
+        <h3 class="empty-title">{{ filtered?'没有匹配的日程':'暂无日程' }}</h3>
+        <p>{{ filtered?'可以换个日期，或清除筛选后查看全部日程。':'点击“创建日程”，安排第一项工作。' }}</p>
+        <el-button v-if="filtered" @click="resetSearch">清除筛选</el-button>
       </div>
 
       <div v-else class="schedules-list">
-        <div 
-          v-for="schedule in list" 
-          :key="schedule.scheduleId" 
-          class="schedule-item"
+        <div
+          v-for="schedule in list"
+          :key="schedule.scheduleId"
+          class="schedule-item" role="link" tabindex="0"
+          @keydown.enter="$router.push('/u/schedules/'+schedule.scheduleId)"
           @click="$router.push(`/u/schedules/${schedule.scheduleId}`)"
         >
           <div class="schedule-status">
@@ -103,7 +106,7 @@
             <div class="schedule-meta">
               <span class="meta-item">
                 <el-icon><Clock /></el-icon>
-                截止: {{ formatDate(schedule.endTime) }}
+                截止 {{ formatDate(schedule.endTime) }}
               </span>
               <span :class="['status-tag', getStatusClass(schedule.status)]">
                 {{ getStatusText(schedule.status) }}
@@ -119,7 +122,7 @@
 
     <!-- 创建日程对话框 -->
     <el-dialog v-model="showCreateDialog" title="创建日程" width="500px">
-      <el-form :model="createForm" label-width="80px">
+      <el-form :model="createForm" label-position="top">
         <el-form-item label="标题" required>
           <el-input v-model="createForm.title" placeholder="请输入日程标题" />
         </el-form-item>
@@ -127,18 +130,18 @@
           <el-input v-model="createForm.content" type="textarea" placeholder="请输入日程内容" />
         </el-form-item>
         <el-form-item label="开始时间" required>
-          <el-date-picker 
-            v-model="createForm.startTime" 
-            type="datetime" 
-            placeholder="选择开始时间" 
+          <el-date-picker
+            v-model="createForm.startTime"
+            type="datetime"
+            placeholder="选择开始时间"
             style="width: 100%"
           />
         </el-form-item>
         <el-form-item label="结束时间" required>
-          <el-date-picker 
-            v-model="createForm.endTime" 
-            type="datetime" 
-            placeholder="选择结束时间" 
+          <el-date-picker
+            v-model="createForm.endTime"
+            type="datetime"
+            placeholder="选择结束时间"
             style="width: 100%"
           />
         </el-form-item>
@@ -173,6 +176,11 @@ const auth = useAuthStore()
 const list = ref([])
 const loading = ref(false)
 const q = reactive({ keyword: '', date: null, status: '' })
+const filtered = computed(() => Boolean(q.keyword || q.date || q.status))
+function resetSearch() {
+  Object.assign(q, { keyword: '', date: null, status: '' })
+  load()
+}
 
 // 创建日程相关
 const showCreateDialog = ref(false)
@@ -188,7 +196,7 @@ const createForm = reactive({
 
 // 计算待完成数量（todo / doing）
 const pendingCount = computed(() => {
-  return list.value.filter(item => 
+  return list.value.filter(item =>
     item.status === 'todo' || item.status === 'doing'
   ).length
 })
@@ -231,15 +239,9 @@ async function load() {
     if (uid) params.creatorId = uid
     if (q.keyword) params.keyword = q.keyword
     if (q.status) params.status = q.status
+    if (q.date) params.from = params.to = q.date
     const page = await scheduleApi.page(params)
-    let records = page?.records || []
-    // 新接口没有「按日期」参数，日期筛选在前端按 startTime 的日期部分完成
-    if (q.date) {
-      const d = new Date(q.date)
-      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-      records = records.filter((r) => String(r.startTime || '').slice(0, 10) === ymd)
-    }
-    list.value = records
+    list.value = page?.records || []
   } catch (e) {
     ElMessage.error('加载失败：' + (e.message||''))
   } finally {
@@ -247,8 +249,8 @@ async function load() {
   }
 }
 
-function onSearch() { 
-  load() 
+function onSearch() {
+  load()
 }
 
 // 创建日程
@@ -269,7 +271,7 @@ async function createSchedule() {
     ElMessage.warning('结束时间必须晚于开始时间')
     return
   }
-  
+
   createLoading.value = true
   try {
     // 后端 LocalDateTime 按 ISO-8601 解析（如 2024-05-01T09:00:00）
@@ -278,7 +280,7 @@ async function createSchedule() {
       const pad = (n) => String(n).padStart(2, '0')
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`
     }
-    
+
     const scheduleData = {
       title: createForm.title,
       content: createForm.content,
@@ -287,11 +289,11 @@ async function createSchedule() {
       location: createForm.location,
       priority: createForm.priority
     }
-    
+
     // POST /schedule，创建人由后端从 JWT 取
     await scheduleApi.create(scheduleData)
     ElMessage.success('日程创建成功')
-    
+
     // 重置表单
     Object.assign(createForm, {
       title: '',
@@ -301,7 +303,7 @@ async function createSchedule() {
       location: '',
       priority: 'medium'
     })
-    
+
     showCreateDialog.value = false
     load() // 重新加载列表
   } catch (e) {
@@ -321,325 +323,68 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 </script>
 
 <style scoped>
-.u-schedules {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 20px;
+.u-schedules{max-width:1200px;min-width:0;margin:0 auto}
+.page-title{margin:0;color:var(--tp-ink);font-size:25px;line-height:1.35;display:flex;align-items:center;gap:10px}
+.page-title .el-icon{color:var(--tp-accent)}
+.page-subtitle{margin:6px 0 0;color:var(--tp-muted);font-size:14px;line-height:1.55}
+.header-content,.header-stats,.stat-item,.search-content,.search-filters,.action-buttons,.search-actions{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0
 }
-
-/* Header Section */
-.schedules-header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  border-radius: 16px;
-  padding: 32px;
-  margin-bottom: 24px;
-  color: white;
+.header-content{justify-content:space-between;margin-bottom:18px}
+.header-stats{gap:20px}
+.stat-item{gap:7px;flex-direction:row-reverse}
+.stat-number{color:var(--tp-accent);font-size:21px;font-variant-numeric:tabular-nums;font-weight:650}
+.stat-label{font-size:13px;color:var(--tp-muted)}
+.search-card{margin-bottom:16px}
+.search-filters{flex:1 1 400px}
+.search-input{flex:1 1 150px;min-width:120px}
+.search-filters :deep(.el-date-editor.el-input){flex:1 1 155px;width:auto;min-width:0;max-width:210px}
+.search-content :deep(.el-button+.el-button){margin-left:0}
+.search-content :deep(.el-button){gap:5px}
+.empty-state{text-align:center;color:var(--tp-muted);padding:54px 10px}
+.empty-state h3{font-size:17px;color:var(--tp-ink);margin:8px 0}
+.empty-icon{color:var(--tp-accent);font-size:36px}
+.empty-state p{line-height:1.65;margin:0 0 12px}
+.meta-item{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--tp-muted)}
+@media(max-width:860px){
+ .search-filters{flex-basis:100%;width:100%}
+ .search-filters :deep(.el-date-editor.el-input){max-width:none}
 }
-
-.header-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+@media(max-width:570px){
+ .header-content{flex-direction:column;align-items:flex-start;gap:6px;margin-bottom:12px}
+ .page-title{font-size:21px}
+ .stat-number{font-size:18px}
+ .search-filters{gap:8px}
+ .search-input{flex-basis:100%}
+ .action-buttons,.search-actions{width:100%;gap:8px}
+ .search-content :deep(.el-button){padding:8px;flex:1 1 auto}
+ .search-content :deep(.el-button span){gap:4px}
 }
-
-.page-title {
-  margin: 0 0 8px 0;
-  font-size: 28px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  gap: 12px;
+@media(max-width:360px){
+ .search-content :deep(.el-button){font-size:13px;padding-inline:6px}
+ .search-content :deep(.el-button .el-icon){display:none}
 }
-
-.title-icon {
-  font-size: 32px;
-}
-
-.page-subtitle {
-  margin: 0;
-  font-size: 16px;
-  opacity: 0.9;
-}
-
-.header-stats {
-  display: flex;
-  gap: 20px;
-}
-
-.stat-item {
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 12px;
-  padding: 16px 24px;
-  text-align: center;
-  backdrop-filter: blur(10px);
-}
-
-.stat-number {
-  font-size: 28px;
-  font-weight: 700;
-  margin-bottom: 4px;
-}
-
-.stat-label {
-  font-size: 14px;
-  opacity: 0.9;
-}
-
-/* Search Section */
-.search-card {
-  margin-bottom: 24px;
-  border-radius: 12px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
-  border: none;
-}
-
-.search-content {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-}
-
-.search-filters {
-  display: flex;
-  gap: 12px;
-  flex: 1;
-}
-
-.search-input {
-  width: 300px;
-}
-
-.date-picker {
-  width: 200px;
-}
-
-.status-select {
-  width: 150px;
-}
-
-.action-buttons {
-  display: flex;
-  gap: 12px;
-}
-
-.search-btn {
-  min-width: 100px;
-}
-
-.create-btn {
-  min-width: 120px;
-}
-
-/* Schedules Section */
-.schedules-card {
-  border-radius: 12px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
-  border: none;
-  min-height: 400px;
-}
-
-/* Loading State */
-.loading-state {
-  padding: 20px;
-}
-
-.schedule-skeleton {
-  padding: 20px;
-  border-bottom: 1px solid #f0f2f5;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-/* Empty State */
-.empty-state {
-  text-align: center;
-  padding: 80px 20px;
-}
-
-.empty-icon {
-  font-size: 64px;
-  color: #c0c4cc;
-  margin-bottom: 16px;
-}
-
-.empty-title {
-  font-size: 20px;
-  color: #606266;
-  margin: 0 0 8px 0;
-}
-
-.empty-desc {
-  color: #909399;
-  margin: 0;
-}
-
-/* Schedules List */
-.schedules-list {
-  padding: 0;
-}
-
-.schedule-item {
-  display: flex;
-  align-items: center;
-  padding: 20px;
-  border-bottom: 1px solid #f0f2f5;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  position: relative;
-}
-
-.schedule-item:hover {
-  background: #f8f9fa;
-  transform: translateX(4px);
-}
-
-.schedule-item:last-child {
-  border-bottom: none;
-}
-
-.schedule-status {
-  margin-right: 16px;
-}
-
-.status-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.status-pending .status-dot {
-  background: #e6a23c;
-}
-
-.status-progress .status-dot {
-  background: #409eff;
-}
-
-.status-completed .status-dot {
-  background: #67c23a;
-}
-
-.status-overdue .status-dot {
-  background: #f56c6c;
-}
-
-.schedule-content {
-  flex: 1;
-}
-
-.schedule-title {
-  margin: 0 0 8px 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.schedule-meta {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.meta-item {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 14px;
-  color: #606266;
-}
-
-.status-tag {
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.status-pending {
-  background: var(--tp-bg-subtle);
-  color: #e6a23c;
-}
-
-.status-progress {
-  background: #ecf5ff;
-  color: #409eff;
-}
-
-.status-completed {
-  background: #f0f9ff;
-  color: #67c23a;
-}
-
-.status-overdue {
-  background: #fef0f0;
-  color: #f56c6c;
-}
-
-.schedule-action {
-  margin-left: 16px;
-}
-
-.action-icon {
-  font-size: 16px;
-  color: #c0c4cc;
-  transition: all 0.3s ease;
-}
-
-.schedule-item:hover .action-icon {
-  color: #409eff;
-  transform: translateX(4px);
-}
-
-/* Responsive Design */
-@media (max-width: 768px) {
-  .u-schedules {
-    padding: 16px;
-  }
-  
-  .schedules-header {
-    padding: 24px;
-  }
-  
-  .header-content {
-    flex-direction: column;
-    gap: 20px;
-    text-align: center;
-  }
-  
-  .page-title {
-    font-size: 24px;
-  }
-  
-  .header-stats {
-    justify-content: center;
-  }
-  
-  .search-content {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  
-  .search-filters {
-    flex-direction: column;
-  }
-  
-  .search-input,
-  .date-picker,
-  .status-select {
-    width: 100%;
-  }
-  
-  .schedule-item {
-    padding: 16px;
-  }
-  
-  .schedule-meta {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
+.status-select{flex:1 1 96px;max-width:140px}
+.schedule-skeleton{padding:16px 0;display:grid;gap:8px;border-bottom:1px solid var(--tp-line)}
+.schedule-item{display:flex;align-items:center;gap:14px;padding:15px 10px;cursor:pointer}
+.schedule-item+.schedule-item{border-top:1px solid var(--tp-line)}
+.schedule-item:hover,.schedule-item:focus-visible{background:var(--tp-bg-subtle)}
+.schedule-content{flex:1;min-width:0}
+.schedule-title{font-size:16px;line-height:1.55;color:var(--tp-ink);margin:0 0 5px;overflow-wrap:anywhere}
+.schedule-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+.status-tag{padding:3px 8px;font-size:12px;border-radius:5px;font-weight:550;background:color-mix(in srgb,currentColor 10%,var(--tp-surface))}
+.status-dot{display:block;width:9px;height:9px;border-radius:50%;background:currentColor}
+.status-pending{color:#925518}
+.status-progress{color:#35699d}
+.status-completed{color:var(--tp-accent)}
+.status-overdue,.action-icon{color:var(--tp-muted)}
+html.dark .status-pending{color:#f3c177}
+html.dark .status-progress{color:#89c6f4}
+.schedule-item:hover .action-icon{color:var(--tp-accent)}
+@media(max-width:570px){
+ .schedule-item{padding:12px 0;gap:9px}
+ .schedule-title{font-size:15px}
+ .status-select{min-width:0;flex:1 1 78px}
+ .search-filters :deep(.el-date-editor.el-input){flex:1 1 118px}
 }
 </style>

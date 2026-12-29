@@ -15,18 +15,19 @@
       <div class="cal-header">
         <div class="cal-title-wrap">
           <el-button-group>
-            <el-button :icon="ArrowLeft" @click="shiftMonth(-1)" />
+            <el-button :icon="ArrowLeft" aria-label="上个月" @click="shiftMonth(-1)" />
             <el-button @click="goToday">今天</el-button>
-            <el-button :icon="ArrowRight" @click="shiftMonth(1)" />
+            <el-button :icon="ArrowRight" aria-label="下个月" @click="shiftMonth(1)" />
           </el-button-group>
-          <span class="cal-title">{{ monthTitle }}</span>
+          <span class="cal-title" aria-live="polite">{{ monthTitle }}</span>
           <el-tag v-if="loading" size="small" type="info">加载中</el-tag>
         </div>
         <div class="cal-legend">
           <span class="legend-item">
             <i class="avatar demo">张</i>提交人姓氏
           </span>
-          <span class="legend-tip">点任意一天查看当日全部日志</span>
+          <span class="legend-tip">点日期查看当日全部日志</span>
+          <span class="compact-guide">数字表示日志篇数，点日期查看提交人和正文。</span>
           <el-tag v-if="truncated" size="small" type="warning">仅显示前 200 条</el-tag>
         </div>
       </div>
@@ -48,6 +49,10 @@
           'has-log': cell.total > 0,
         }"
         :title="cell.total ? cell.date + '：' + cell.total + ' 篇日志' : cell.date + '：无日志'"
+        role="button" tabindex="0"
+        :aria-label="cell.date+'，'+cell.total+' 篇日志'"
+        @keydown.enter.prevent="openDay(cell)"
+        @keydown.space.prevent="openDay(cell)"
         @click="openDay(cell)"
       >
         <div class="cell-head">
@@ -72,7 +77,7 @@
     </div>
 
     <!-- 当日全部日志 -->
-    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.title" size="620px">
+    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.title" size="min(620px, 96vw)" append-to-body>
       <el-empty v-if="!dayDrawer.logs.length" description="这一天没有人提交日志" :image-size="80" />
       <div v-for="log in dayDrawer.logs" :key="log.worklogId" class="log-item">
         <div class="log-top">
@@ -240,6 +245,8 @@ onMounted(load)
 
 <style scoped>
 .cal-card {
+  container-type: inline-size;
+  min-width: 0;
   border-radius: 10px;
   border: 1px solid var(--tp-border);
 }
@@ -252,6 +259,7 @@ onMounted(load)
 }
 .cal-title-wrap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
@@ -279,7 +287,7 @@ onMounted(load)
 
 .cal-weekdays {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   border: 1px solid var(--tp-border);
   border-bottom: none;
   background: var(--tp-bg-card-head);
@@ -289,16 +297,17 @@ onMounted(load)
   text-align: center;
   font-size: 12.5px;
   font-weight: 600;
-  color: #24486e;
+  color: var(--tp-muted);
 }
 
 .cal-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   border-left: 1px solid var(--tp-border);
   border-top: 1px solid var(--tp-border);
 }
 .cal-cell {
+  min-width: 0;
   min-height: 96px;
   padding: 6px;
   border-right: 1px solid var(--tp-border);
@@ -314,15 +323,15 @@ onMounted(load)
   background: var(--tp-bg-subtle);
 }
 .cal-cell.is-weekend {
-  background: #f8fbff;
+  background: var(--tp-bg-subtle);
 }
 .cal-cell.is-other-month {
-  background: #f2f6fb;
+  background: var(--tp-canvas);
   opacity: 0.55;
 }
 .cal-cell.is-today {
-  background: #eff6ff;
-  box-shadow: inset 0 0 0 2px #93c5fd;
+  background: var(--tp-tint);
+  box-shadow: inset 0 0 0 2px var(--tp-accent);
 }
 
 .cell-head {
@@ -333,10 +342,10 @@ onMounted(load)
 .cell-date {
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--tp-ink);
 }
 .is-today .cell-date {
-  color: #1d4ed8;
+  color: var(--tp-accent);
 }
 .cell-count {
   font-size: 11px;
@@ -350,19 +359,18 @@ onMounted(load)
   gap: 4px;
 }
 
-/* 蓝色圆底白字姓氏 —— 日历里唯一的身份标识 */
+/* 姓氏头像只在宽屏月历及日志抽屉中显示 */
 .avatar {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: #2f6fd0;
+  background: var(--tp-action);
   color: #fff;
   font-size: 12px;
   line-height: 24px;
   text-align: center;
   display: inline-block;
   user-select: none;
-  box-shadow: 0 1px 2px rgba(47, 111, 208, 0.35);
 }
 .avatar.sm {
   width: 22px;
@@ -378,13 +386,14 @@ onMounted(load)
   font-size: 10.5px;
 }
 .avatar.more {
-  background: #cbd9ea;
-  color: #3f5c7a;
+  background: var(--tp-tint);
+  color: var(--tp-accent);
   font-size: 11px;
 }
 
 /* 抽屉里的日志条目 */
 .log-item {
+  overflow-wrap: anywhere;
   padding: 12px 14px;
   border-radius: 9px;
   border: 1px solid var(--tp-border);
@@ -418,7 +427,7 @@ onMounted(load)
   margin-top: 6px;
   font-size: 13px;
   line-height: 1.7;
-  color: #2c4a68;
+  color: var(--tp-ink);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 220px;
@@ -427,5 +436,23 @@ onMounted(load)
 .log-foot {
   margin-top: 6px;
   text-align: right;
+}
+.cal-cell:focus-visible{outline-offset:-2px}
+.compact-guide{display:none}
+@container (max-width: 840px){
+  .cal-title-wrap{justify-content:space-between;gap:8px;width:100%}
+  .cal-title{font-size:15px}
+  .cal-title-wrap .el-button{padding-inline:10px}
+  .legend-item,.legend-tip,.cell-body{display:none}
+  .compact-guide{display:block;line-height:1.5}
+  .cal-cell{min-height:61px;padding:8px 0;box-sizing:border-box}
+  .cell-head{flex-direction:column;gap:5px}
+  .cell-count{min-width:22px;text-align:center;box-sizing:border-box;padding:1px 3px;
+    border-radius:6px;font-size:12px;line-height:18px;background:var(--tp-action);color:white}
+  .cal-cell:hover,.cal-cell:focus-visible{background:var(--tp-tint)}
+}
+@container (max-width: 360px){
+  .cal-title-wrap .el-button{padding-inline:8px}
+  .cal-title{font-size:14px}
 }
 </style>

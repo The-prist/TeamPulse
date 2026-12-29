@@ -474,8 +474,8 @@ html.dark .el-menu-item.is-active .el-icon {
 */
 html.dark .el-button--primary.is-plain {
   color: var(--tp-text-primary-color) !important;
-  border-color: rgba(138, 180, 248, 0.45) !important;
-  background: rgba(138, 180, 248, 0.08) !important;
+  border-color: rgba(101, 216, 192, 0.45) !important;
+  background: rgba(101, 216, 192, 0.08) !important;
 }
 
 html.dark .el-button--success.is-plain {

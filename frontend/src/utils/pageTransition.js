@@ -19,7 +19,7 @@ import { bgOf, currentTheme } from './theme'
  */
 export async function circleTransition({ origin, navigate, expandMs = 440, shrinkMs = 360 }) {
   const el = origin?.$el ?? origin
-  if (!el || typeof document === 'undefined') {
+  if (!el || typeof document === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     await navigate?.()
     return
   }

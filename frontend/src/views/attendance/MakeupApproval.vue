@@ -19,10 +19,26 @@
       </div>
     </div>
 
-    <el-tabs v-model="tab" @tab-change="load">
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon title="审批记录加载失败">
+      <el-button type="primary" link :loading="loading" @click="load">重新加载</el-button>
+    </el-alert>
+    <el-tabs v-model="tab" @tab-change="changeTab">
       <el-tab-pane label="待审批" name="pending">
         <el-card shadow="never" class="list-card">
-          <el-table :data="pendingRows" v-loading="loading" size="small" empty-text="没有待审批的补卡申请">
+          <section v-if="compact" v-loading="loading" class="reviews">
+            <article v-for="row in pendingRows" :key="row.requestId">
+              <strong>{{ row.userName }}</strong>　<small>{{ row.employeeNo }}</small>
+              <p>{{ formatTime(row.punchTime) }}　{{ punchTypeText(row.punchType) }}</p>
+              <p class="reason">{{row.reason}}</p>
+              <small>提交于 {{formatTime(row.createdAt)}}</small>
+              <div class="review-actions" v-if="auth.hasPerm('attendance:approve')">
+                <el-button plain @click="openReview(row,false)">驳回</el-button>
+                <el-button type="primary" @click="openReview(row,true)">通过</el-button>
+              </div>
+            </article>
+            <el-empty v-if="!loading && !loadError && !pendingRows.length" description="暂无待审批的补卡申请" :image-size="60" />
+          </section>
+          <el-table v-else :data="pendingRows" v-loading="loading" size="small" empty-text="没有待审批的补卡申请">
             <el-table-column prop="userName" label="申请人" width="110" />
             <el-table-column prop="employeeNo" label="工号" width="100" />
             <el-table-column label="补卡时间" width="160">
@@ -61,18 +77,18 @@
 
       <el-tab-pane label="已处理" name="reviewed">
         <el-card shadow="never" class="list-card">
-          <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
-          <el-alert
-            v-if="loadError"
-            type="error"
-            :closable="false"
-            show-icon
-            class="load-error"
-            title="数据加载失败：网络或后端异常，当前显示的可能不是最新数据"
-          >
-            <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
-          </el-alert>
-          <el-table :data="reviewedRows" v-loading="loading" size="small" empty-text="还没有处理记录">
+          <section v-if="compact" v-loading="loading" class="reviews">
+            <article v-for="row in reviewedRows" :key="row.requestId">
+              <strong>{{ row.userName }}</strong>　<small>{{ row.employeeNo }}</small>
+              <p>{{ formatTime(row.punchTime) }}　{{ punchTypeText(row.punchType) }}</p>
+              <p class="reason">{{row.reason}}</p>
+              <small>提交于 {{formatTime(row.createdAt)}}</small>
+              <p>{{row.status === 'approved' ? '已通过' : '已驳回'}}　{{row.approverName}}　{{formatTime(row.approveTime)}}</p>
+              <p v-if="row.approveRemark">备注　{{ row.approveRemark }}</p>
+            </article>
+            <el-empty v-if="!loading && !loadError && !reviewedRows.length" description="还没有处理记录" :image-size="60" />
+          </section>
+          <el-table v-else :data="reviewedRows" v-loading="loading" size="small" empty-text="还没有处理记录">
             <el-table-column prop="userName" label="申请人" width="110" />
             <el-table-column label="补卡时间" width="160">
               <template #default="{ row }">{{ formatTime(row.punchTime) }}</template>
@@ -130,7 +146,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { makeupApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -138,6 +154,12 @@ import { punchTypeText } from '@/utils/attendance'
 
 const auth = useAuthStore()
 const isUnrestricted = computed(() => auth.dataScope === 'ALL')
+
+const small = window.matchMedia('(max-width: 700px)')
+const compact = ref(small.matches)
+function resize() { compact.value=small.matches }
+small.addEventListener('change',resize)
+onBeforeUnmount(()=>small.removeEventListener('change',resize))
 
 const tab = ref('pending')
 const loading = ref(false)
@@ -157,27 +179,36 @@ function formatTime(value) {
   return String(value).replace('T', ' ').slice(0, 16)
 }
 
+let requestId = 0
+function changeTab() {
+  page.value = 1
+  load()
+}
 async function load() {
+  const id = ++requestId
   loading.value = true
   loadError.value = false
   try {
     const params = { page: page.value, size: size.value }
     if (tab.value === 'pending') {
       const data = await makeupApi.pending(params)
+      if (id !== requestId) return
       pendingRows.value = data?.records || []
       total.value = Number(data?.total || 0)
     } else {
       const data = await makeupApi.reviewed(params)
+      if (id !== requestId) return
       reviewedRows.value = data?.records || []
       total.value = Number(data?.total || 0)
     }
   } catch {
+    if (id !== requestId) return
     loadError.value = true
     pendingRows.value = []
     reviewedRows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
@@ -251,4 +282,13 @@ onMounted(load)
   margin-bottom: 10px;
   border-radius: 8px;
 }
+.reviews { min-height:96px }
+.reviews article { padding:16px 3px; overflow-wrap:anywhere; font-size:14px; line-height:1.6 }
+.reviews article:first-child { padding-top:2px }
+.reviews article+article { border-top:1px solid var(--tp-line) }
+.reviews p { margin:6px 0 }
+.reviews small { color:var(--tp-muted); font-size:13px }
+.reviews .reason { background:var(--tp-bg-subtle); border-radius:8px; padding:10px }
+.review-actions { display:flex; justify-content:flex-end; margin-top:12px }
+.review-actions :deep(.el-button) { min-width:84px; min-height:38px }
 </style>

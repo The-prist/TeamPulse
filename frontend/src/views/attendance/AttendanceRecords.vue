@@ -5,7 +5,7 @@
 <template>
   <div class="records-page">
     <div class="view-bar">
-      <div class="view-hint">日历看「哪天出问题」，列表看「每条打卡明细」</div>
+      <div class="view-hint">日历查看每日汇总，列表查询每条打卡。</div>
       <el-radio-group v-model="viewMode" size="default">
         <el-radio-button label="calendar">日历</el-radio-button>
         <el-radio-button label="list">列表</el-radio-button>
@@ -338,7 +338,7 @@ onMounted(load)
 }
 .view-hint {
   font-size: 12.5px;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 .result-bar {
   display: flex;
@@ -377,11 +377,11 @@ onMounted(load)
   margin-right: 0 !important;
 }
 .warn-text {
-  color: #d97706;
+  color: var(--tp-amber);
   font-size: 12.5px;
 }
 .muted {
-  color: #94a3b8;
+  color: var(--tp-text-faint);
 }
 .pager {
   display: flex;
@@ -392,5 +392,15 @@ onMounted(load)
 .load-error {
   margin-bottom: 10px;
   border-radius: 8px;
+}
+.records-page { grid-template-columns:minmax(0,1fr) }
+.view-bar { flex-wrap:wrap; gap:10px }
+.filter-form { row-gap:12px }
+.view-bar :deep(.el-radio-group) { flex:none }
+@media(max-width:560px) {
+  .filter-form :deep(.el-form-item) { margin:0 }
+  .filter-form :deep(.el-form-item__label) { min-width:48px }
+  .filter-form :deep(.el-form-item:has(.el-date-editor)) { width:100% }
+  .filter-form :deep(.el-range-editor) { flex:1; width:100%!important }
 }
 </style>

@@ -14,9 +14,9 @@
       <div class="cal-header">
         <div class="cal-title-wrap">
           <el-button-group>
-            <el-button :icon="ArrowLeft" @click="shiftMonth(-1)" />
+            <el-button aria-label="上个月" :icon="ArrowLeft" @click="shiftMonth(-1)" />
             <el-button @click="goToday">今天</el-button>
-            <el-button :icon="ArrowRight" @click="shiftMonth(1)" />
+            <el-button aria-label="下个月" :icon="ArrowRight" @click="shiftMonth(1)" />
           </el-button-group>
           <span class="cal-title">{{ monthTitle }}</span>
           <el-tag v-if="loading" size="small" type="info">加载中</el-tag>
@@ -25,11 +25,14 @@
           <span v-for="s in legend" :key="s.value" class="legend-item">
             <i class="legend-dot" :style="{ background: s.color }"></i>{{ s.label }}
           </span>
-          <span v-if="auth.hasPerm('attendance:manage')" class="legend-tip">双击/点「＋」可补卡</span>
+          <span class="legend-tip">点日期查看名单<template v-if="auth.hasPerm('attendance:manage')">，点「＋」补卡</template></span>
         </div>
       </div>
     </template>
 
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon title="当月考勤记录加载失败">
+      <el-button link type="primary" @click="load" :loading="loading">重新加载</el-button>
+    </el-alert>
     <div class="cal-summary">
       <span>本月合计：</span>
       <el-tag size="small" type="success" effect="plain">正常 {{ monthStats.normal }}</el-tag>
@@ -38,6 +41,7 @@
       <el-tag size="small" type="danger" effect="plain">缺勤 {{ monthStats.absent }}</el-tag>
     </div>
 
+    <p class="compact-note">点击日期查看名单，数字为异常人数。</p>
     <div class="cal-weekdays">
       <div v-for="w in weekdays" :key="w" class="cal-weekday">{{ w }}</div>
     </div>
@@ -54,11 +58,19 @@
         }"
         @dblclick="openManual(cell.date)"
       >
+        <button v-if="cell.inMonth" type="button" class="compact-day"
+          :aria-label="cell.date+'，'+cell.rows.length+' 人，异常 '+cell.counts.exceptions+' 人'"
+          @dblclick.stop @click.stop="openDay(cell)">
+          {{cell.day}}
+          <strong v-if="cell.counts.exceptions">{{cell.counts.exceptions}}</strong>
+          <i v-else-if="cell.rows.length" aria-hidden="true"></i>
+        </button>
         <div class="cell-head">
-          <span class="cell-date">{{ cell.day }}</span>
+          <button v-if="cell.inMonth" type="button" class="cell-date date-open" :aria-label="cell.date+' 考勤名单'" @click="openDay(cell)" @dblclick.stop>{{cell.day}}</button>
+          <span v-else class="cell-date">{{ cell.day }}</span>
           <div class="cell-badges" v-if="cell.rows.length">
             <span v-if="cell.counts.normal" class="badge ok">{{ cell.counts.normal }}</span>
-            <span v-if="cell.counts.late" class="badge warn">{{ cell.counts.late }}</span>
+            <span v-if="cell.counts.late || cell.counts.early" class="badge warn" title="迟到或早退">{{ cell.counts.late + cell.counts.early }}</span>
             <span v-if="cell.counts.absent" class="badge danger">{{ cell.counts.absent }}</span>
           </div>
           <el-button
@@ -115,17 +127,6 @@
             <span v-if="!row.lateMinutes && !row.earlyLeaveMinutes" class="muted">—</span>
           </template>
         </el-table-column>
-        <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
-        <el-alert
-          v-if="loadError"
-          type="error"
-          :closable="false"
-          show-icon
-          class="load-error"
-          title="数据加载失败：网络或后端异常，当前显示的可能不是最新数据"
-        >
-          <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
-        </el-alert>
         <el-table-column label="判定" width="110">
           <template #default="{ row }">
             <el-tag size="small" :type="statusTagType(row.attendanceStatus)">
@@ -244,12 +245,14 @@ const byDate = computed(() => {
 })
 
 function countsOf(list) {
-  const c = { normal: 0, late: 0, absent: 0 }
+  const c = { normal: 0, late: 0, early: 0, absent: 0, exceptions: 0 }
   for (const r of list) {
     if (r.attendanceStatus === 'ABSENT') c.absent++
     else if (Number(r.lateMinutes || 0) > 0 || r.attendanceStatus === 'LATE' || r.attendanceStatus === 'LATE_AND_EARLY') c.late++
+    else if (r.attendanceStatus === 'EARLY_LEAVE' || Number(r.earlyLeaveMinutes || 0) > 0) c.early++
     else c.normal++
   }
+  c.exceptions = c.absent + c.late + c.early
   return c
 }
 
@@ -360,14 +363,14 @@ onMounted(load)
 .cal-title {
   font-size: 16px;
   font-weight: 650;
-  color: #0f172a;
+  color: var(--tp-ink);
 }
 .cal-legend {
   display: flex;
   align-items: center;
   gap: 12px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--tp-muted);
   flex-wrap: wrap;
 }
 .legend-item {
@@ -382,7 +385,7 @@ onMounted(load)
   display: inline-block;
 }
 .legend-tip {
-  color: #94a3b8;
+  color: var(--tp-text-faint);
 }
 
 .cal-summary {
@@ -391,7 +394,7 @@ onMounted(load)
   gap: 8px;
   margin-bottom: 10px;
   font-size: 12.5px;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 
 .cal-weekdays {
@@ -406,7 +409,7 @@ onMounted(load)
   text-align: center;
   font-size: 12.5px;
   font-weight: 600;
-  color: #475569;
+  color: var(--tp-muted);
 }
 .cal-grid {
   display: grid;
@@ -436,7 +439,7 @@ onMounted(load)
 }
 .cal-cell.is-today {
   background: var(--tp-primary-soft);
-  box-shadow: inset 0 0 0 2px #93c5fd;
+  box-shadow: inset 0 0 0 2px var(--tp-accent);
 }
 .cell-head {
   display: flex;
@@ -447,10 +450,10 @@ onMounted(load)
 .cell-date {
   font-size: 13px;
   font-weight: 600;
-  color: #334155;
+  color: var(--tp-ink);
 }
 .is-today .cell-date {
-  color: #1d4ed8;
+  color: var(--tp-accent);
 }
 .cell-badges {
   display: flex;
@@ -507,7 +510,7 @@ onMounted(load)
   text-overflow: ellipsis;
 }
 .cal-chip .chip-status {
-  color: #64748b;
+  color: var(--tp-muted);
   font-variant-numeric: tabular-nums;
   flex: none;
 }
@@ -533,7 +536,7 @@ onMounted(load)
 .cell-more {
   border: none;
   background: none;
-  color: #2563eb;
+  color: var(--tp-accent);
   font-size: 11.5px;
   cursor: pointer;
   padding: 0 6px;
@@ -544,15 +547,35 @@ onMounted(load)
   text-align: right;
 }
 .warn {
-  color: #d97706;
+  color: var(--tp-amber);
   font-size: 12.5px;
 }
 .muted {
-  color: #94a3b8;
+  color: var(--tp-text-faint);
 }
 
 .load-error {
   margin-bottom: 10px;
   border-radius: 8px;
+}
+.cal-grid,.cal-weekdays { grid-template-columns:repeat(7,minmax(0,1fr)) }
+.cal-summary,.cal-title-wrap,.cell-head,.cell-badges { flex-wrap:wrap }
+.cal-chip,.chip-name { min-width:0 }
+.compact-day,.compact-note { display:none }
+.date-open { padding:2px 5px; background:none; border:0; border-radius:5px; cursor:pointer }
+.date-open:hover { background:var(--tp-tint); color:var(--tp-accent) }
+.cal-cell:focus-within .cell-add { opacity:1 }
+@media(max-width:1160px),(pointer:coarse) {
+ .compact-note { display:block; color:var(--tp-muted); font-size:13px; margin:10px 0 }
+ .cal-cell { padding:0; min-height:0 }
+ .cal-cell .cell-head,.cal-cell .cell-body,.cal-legend { display:none }
+ .compact-day { display:flex; flex-direction:column; justify-content:flex-start; align-items:center; gap:6px; box-sizing:border-box; border:0; width:100%; height:62px; padding:8px 0; font-size:14px; font-weight:600; background:transparent; color:var(--tp-ink); cursor:pointer }
+ .compact-day:hover { background:var(--tp-tint) }
+ .compact-day strong { padding:0 5px; border-radius:8px; color:var(--tp-amber); background:var(--el-color-warning-light-9); font-size:12px }
+ .compact-day i { margin-top:4px; border-radius:50%; width:6px; height:6px; background:var(--tp-accent) }
+ .cal-title-wrap { justify-content:space-between; width:100% }
+ .cal-title-wrap :deep(.el-button) { padding-inline:10px }
+ .cal-summary { gap:6px }
+ .cal-weekday { font-size:12px }
 }
 </style>

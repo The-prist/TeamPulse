@@ -10,17 +10,17 @@
 <template>
   <div class="overview-page">
     <div class="page-header">
-      <div>
-        <h2 class="page-title">我的概览</h2>
-        <p class="page-subtitle">个人视角：我负责的团队、我的日程与近期活动</p>
-      </div>
-      <el-select v-model="days" size="small" style="width: 120px" @change="load">
+      <h1 class="page-title">我的概览</h1>
+      <el-select v-model="days" aria-label="日志趋势时段" style="width: 110px" :disabled="loading" @change="load">
         <el-option :value="7" label="近 7 天" />
         <el-option :value="14" label="近 14 天" />
         <el-option :value="30" label="近 30 天" />
       </el-select>
     </div>
 
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon title="部分数据暂时无法读取">
+      <el-button type="primary" link :loading="loading" @click="load">重新加载</el-button>
+    </el-alert>
     <!-- 关键指标 -->
     <el-row :gutter="14" class="kpi-row">
       <el-col :xs="12" :sm="6">
@@ -57,15 +57,25 @@
       <!-- 日志趋势 -->
       <el-col :xs="24" :md="12">
         <el-card shadow="never" class="panel">
-          <template #header><span class="panel-title">近 {{ days }} 天日志趋势</span></template>
-          <div v-if="trend.length" class="bars">
-            <div v-for="(p, i) in trend" :key="i" class="bar">
-              <div class="bar-value">{{ p.worklogs }}</div>
-              <div class="bar-col" :style="{ height: Math.max(4, p.worklogs * scale) + 'px' }"></div>
-              <div class="bar-label">{{ String(p.date || '').slice(5) }}</div>
+          <template #header><span class="panel-title">近 {{ days }} 天日志趋势<HelpTip label="日志趋势" text="指向或点选任意一列，可查看当天新增的日志数。时间选择只影响趋势图。"/></span></template>
+          <div v-if="trend.length" class="trend">
+            <div class="bars" :class="{dense:trend.length>7}">
+              <button v-for="(p,i) in trend" :key="p.date" type="button" class="bar"
+                :aria-label="p.date+'，新增日志 '+p.worklogs+' 篇'"
+                :aria-pressed="dayIndex===i" @focus="dayIndex=i" @mouseenter="dayIndex=i" @click="dayIndex=i">
+                <span class="bar-value">{{ p.worklogs }}</span>
+                <span class="bar-col" :style="{height: p.worklogs ? Math.max(3,p.worklogs*scale)+'px' : '0px'}"></span>
+                <span class="bar-label">{{ String(p.date || '').slice(5) }}</span>
+              </button>
+            </div>
+            <div class="date-axis" v-if="trend.length>7">
+              <span>{{ trend[0]?.date }}</span><span>{{ trend[trend.length-1]?.date }}</span>
+            </div>
+            <div class="reading" aria-live="polite">
+              {{ trend[dayIndex]?.date }} 新增日志 {{ trend[dayIndex]?.worklogs }} 篇
             </div>
           </div>
-          <el-empty v-else description="暂无数据" :image-size="60" />
+          <el-empty v-else description="暂无日志趋势" :image-size="60" />
         </el-card>
       </el-col>
 
@@ -103,17 +113,6 @@
           <el-button link @click="$router.push('/u/teams')">查看全部团队</el-button>
         </div>
       </template>
-      <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
-      <el-alert
-        v-if="loadError"
-        type="error"
-        :closable="false"
-        show-icon
-        class="load-error"
-        title="数据加载失败：网络或后端异常，当前显示的可能不是最新数据"
-      >
-        <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
-      </el-alert>
       <el-table :data="ledTeams" size="small" empty-text="我目前不是任何团队的负责人">
         <el-table-column prop="teamId" label="#" width="70" />
         <el-table-column prop="teamName" label="团队名称" min-width="160" />
@@ -167,7 +166,6 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { dashboardApi, teamApi } from '@/api'
 
 const loading = ref(false)
@@ -183,6 +181,7 @@ const stats = reactive({
 })
 const scheduleStatus = reactive({ todo: 0, doing: 0, done: 0, canceled: 0 })
 const trend = ref([])
+const dayIndex = ref(0)
 const teams = ref([])
 const recentWorklogs = ref([])
 const upcomingSchedules = ref([])
@@ -235,6 +234,7 @@ async function load() {
       date: p.date,
       worklogs: Number(p.worklogCreated || 0),
     }))
+    dayIndex.value = Math.max(0,trend.value.length-1)
     recentWorklogs.value = data?.recentWorklogs || []
     upcomingSchedules.value = data?.upcomingSchedules || []
 
@@ -245,8 +245,8 @@ async function load() {
       loadError.value = true
       teams.value = []
     }
-  } catch (e) {
-    ElMessage.error('加载失败：' + (e?.message || ''))
+  } catch {
+    loadError.value=true
   } finally {
     loading.value = false
   }
@@ -256,149 +256,39 @@ onMounted(load)
 </script>
 
 <style scoped>
-.overview-page {
-  display: grid;
-  gap: 14px;
-}
-.page-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-}
-.page-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 650;
-  color: #0f172a;
-}
-.page-subtitle {
-  margin: 5px 0 0;
-  font-size: 12.5px;
-  color: #64748b;
-}
-
-.kpi-row {
-  row-gap: 14px;
-}
-.kpi-card {
-  border-radius: 10px;
-  border: 1px solid var(--tp-border);
-  position: relative;
-}
-.kpi-card :deep(.el-card__body) {
-  padding: 16px 18px;
-}
-.kpi-title {
-  font-size: 12px;
-  color: #64748b;
-}
-.kpi-num {
-  margin-top: 8px;
-  font-size: 28px;
-  font-weight: 650;
-  line-height: 1.1;
-  color: #0f172a;
-}
-.kpi-unit {
-  position: absolute;
-  right: 16px;
-  bottom: 14px;
-  font-size: 11px;
-  color: #94a3b8;
-}
-.kpi-card.accent-blue .kpi-num {
-  color: #2563eb;
-}
-.kpi-card.accent-green .kpi-num {
-  color: #059669;
-}
-.kpi-card.accent-orange .kpi-num {
-  color: #d97706;
-}
-
-.panel {
-  border-radius: 10px;
-  border: 1px solid var(--tp-border);
-}
-.panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.panel-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: #1e293b;
-}
-
-/* 柱状图（纯 CSS，不引图表库：这里只有一条序列，用 ECharts 反而重） */
-.bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  height: 150px;
-  padding: 0 4px;
-}
+.overview-page {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0;color:var(--tp-ink)}
+.page-header,.panel-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.page-title{margin:0;font-size:24px;line-height:1.5;font-weight:650}
+.overview-page :deep(.el-row){row-gap:14px}
+.overview-page :deep(.el-col){min-width:0}
+.kpi-card :deep(.el-card__body){display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:baseline}
+.kpi-title{grid-column:1/-1;font-size:13px;color:var(--tp-muted)}
+.kpi-num{font-weight:650;font-size:26px;line-height:1.3;font-variant-numeric:tabular-nums;color:var(--tp-ink)}
+.kpi-unit{font-size:12px;color:var(--tp-muted)}
+.panel-title{display:inline-flex;gap:4px;align-items:center;font-size:16px;font-weight:600;color:var(--tp-ink)}
+.trend { min-width:0; font-variant-numeric:tabular-nums }
+.bars { display:flex;align-items:flex-end;min-height:138px;gap:0 }
 .bar {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  height: 100%;
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;
+  flex:1;min-width:0;height:138px;cursor:pointer;font:inherit;color:var(--tp-muted);
+  background:none;border:0;border-radius:5px;padding:0
 }
-.bar-value {
-  font-size: 11px;
-  color: #64748b;
-}
-.bar-col {
-  width: 60%;
-  max-width: 26px;
-  border-radius: 4px 4px 0 0;
-  background: linear-gradient(180deg, #60a5fa, #2563eb);
-  transition: height 0.25s ease;
-}
-.bar-label {
-  font-size: 11px;
-  color: #94a3b8;
-  white-space: nowrap;
-}
+.bar[aria-pressed=true],.bar:focus-visible { background:var(--tp-tint);color:var(--tp-ink) }
+.bar-value,.bar-label { font-size:11px;line-height:15px;white-space:nowrap }
+.bar-col { width:60%;max-width:26px;background:var(--tp-accent);border-radius:4px 4px 0 0 }
+.dense { border-bottom:1px solid var(--tp-line) }
+.dense .bar-label,.dense .bar-value { display:none }
+.dense .bar { border-bottom:2px solid var(--tp-line) }
+.dense .bar[aria-pressed=true] { border-color:var(--tp-accent) }
+.date-axis { display:flex;justify-content:space-between;margin-top:5px;font-size:12px;color:var(--tp-muted) }
+.reading { margin-top:10px;font-size:13px;line-height:1.5;color:var(--tp-ink);text-align:center }
 
-.status-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-}
-.status-item {
-  padding: 14px 8px;
-  border-radius: 9px;
-  background: var(--tp-bg-subtle);
-  text-align: center;
-}
-.status-num {
-  font-size: 22px;
-  font-weight: 650;
-  color: #0f172a;
-}
-.status-label {
-  margin-top: 4px;
-  font-size: 12px;
-  color: #64748b;
-}
-.status-item.warn .status-num {
-  color: #d97706;
-}
-.status-item.ok .status-num {
-  color: #059669;
-}
-.status-item.muted .status-num {
-  color: #94a3b8;
-}
-
-.load-error {
-  margin-bottom: 10px;
-  border-radius: 8px;
-}
+.status-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.status-item{background:var(--tp-bg-subtle);border-radius:8px;padding:9px 12px;text-align:center}
+.status-num{font-size:22px;font-weight:650;color:var(--tp-ink)}
+.status-label{margin-top:4px;font-size:13px;color:var(--tp-muted)}
+.warn .status-num{color:var(--tp-amber)}
+.ok .status-num{color:var(--tp-accent)}
+.muted .status-num{color:var(--tp-muted)}
+@media(max-width:540px){.page-title{font-size:21px}.panel-title{font-size:15px}.kpi-num{font-size:23px}}
 </style>
