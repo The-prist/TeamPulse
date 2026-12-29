@@ -121,7 +121,7 @@ public class AuditLogAspect {
             case "team.create" -> fields.get("teamId");
             case "sensitive.create" -> fields.get("wordId");
             case "library.folder", "library.upload" -> data;
-            case "library.organize" -> args != null && args.length > 0 ? args[0] : null; // 批量整理，关联整个空间
+            case "library.organize", "library.tags" -> args != null && args.length > 0 ? args[0] : null; // 批量编辑，关联整个空间
             default -> {
                 int index = action.startsWith("library.") ? 1 : 0;
                 yield args != null && args.length > index ? args[index] : null;

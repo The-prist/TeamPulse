@@ -33,6 +33,7 @@ class AuditLogAspectTest {
         assertEquals("file-id", resourceId("library.delete", args, null));
         assertEquals("new-id", resourceId("library.folder", args, ApiResponse.ok("new-id")));
         assertEquals("mine", resourceId("library.organize", args, null));
+        assertEquals("mine", resourceId("library.tags", new Object[]{"mine", Map.of("changes", "private")}, null));
         assertNull(resourceId("library.upload", args, null));
     }
 }

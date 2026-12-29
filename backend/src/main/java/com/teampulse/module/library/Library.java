@@ -2,11 +2,16 @@ package com.teampulse.module.library;
 
 import com.teampulse.common.exception.*;
 import com.teampulse.security.SecurityUtils;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DuplicateKeyException;
 import java.util.*;
+import java.util.regex.Pattern;
 import static com.teampulse.module.library.TextIndex.*;
 
 @Service
@@ -15,7 +20,7 @@ public class Library {
     Library(JdbcTemplate db){this.db=db;}
     record Space(String key,String name,boolean leader){}
     record Item(String id,String parent,String name,String kind,String category,int size,int revision,
-                boolean editable,String updated){}
+                boolean editable,String updated,List<String> tags,Integer tagVersion){}
     record Link(String kind,long target,String title){}
     record Edit(String name,String parent,String category){}
     record PathSegment(String id,String name){}
@@ -38,10 +43,15 @@ public class Library {
         var space=access(key);
         long me=uid();
         return db.query("""
-            SELECT id,parent_id,name,kind,category,bytes_count,revision,owner_id,updated_at
+            SELECT id,parent_id,name,kind,category,bytes_count,revision,owner_id,updated_at,tags,tag_version
             FROM library_item WHERE trash_at IS NULL AND space_key=? ORDER BY kind='folder' DESC,updated_at DESC,name
-            """,(r,i)->new Item(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
-            r.getInt(6),r.getInt(7),space.leader||r.getLong(8)==me,r.getString(9)),key);
+            """,(r,i)->{
+                String kind=r.getString(4);
+                boolean folder=kind.equals("folder");
+                return new Item(r.getString(1),r.getString(2),r.getString(3),kind,r.getString(5),
+                    r.getInt(6),r.getInt(7),space.leader||r.getLong(8)==me,r.getString(9),
+                    folder?List.of():Tags.decode(r.getString(10)),folder?null:r.getInt(11));
+            },key);
     }
     Item find(List<Item> items,String id,boolean edit){
         var item=items.stream().filter(i->i.id.equals(id)).findFirst().orElseThrow(()->BizException.of(ErrorCode.NOT_FOUND));
@@ -98,13 +108,20 @@ public class Library {
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String createFolder(String key,String parent,String name,FolderRequest request){
-        return create(key,parent,name,null,null,request==null?null:request.expectedPath);
+        return create(key,parent,name,null,null,request==null?null:request.expectedPath,List.of(),null);
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String create(String key,String parent,String filename,byte[] bytes,String replace){
-        return create(key,parent,filename,bytes,replace,null);
+        return create(key,parent,filename,bytes,replace,null,List.of(),null);
     }
-    private String create(String key,String parent,String filename,byte[] bytes,String replace,List<PathSegment> expectedPath){
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public String upload(String key,String parent,String filename,byte[] bytes,String replace,List<String> tags,String category){
+        if(replace!=null&&(tags!=null||category!=null))throw invalid("替换文件时不能同时修改标签或分类");
+        return create(key,parent,filename,bytes,replace,null,tags==null?List.of():Tags.validate(tags),
+            category==null?null:categoryName(category));
+    }
+    private String create(String key,String parent,String filename,byte[] bytes,String replace,
+                          List<PathSegment> expectedPath,List<String> tags,String category){
         String title=name(filename);
         String type=bytes==null?"folder":kind(title);
         if(bytes!=null&&(bytes.length==0||bytes.length>8388608||!title.contains(".")))throw invalid("需要有效扩展名和 8 MB 以内的非空文件");
@@ -125,12 +142,43 @@ public class Library {
         }
         String id=UUID.randomUUID().toString();
         checkParent(items,id,parent);
+        String label=category!=null?category:(doc==null?"":doc.category());
         try{
-            db.update("INSERT INTO library_item(id,space_key,parent_id,owner_id,name,kind,category,bytes_count,original) VALUES(?,?,?,?,?,?,?,?,?)",
-                id,key,parent,uid(),title,type,doc==null?"":doc.category(),bytes==null?0:bytes.length,bytes);
+            db.update("""
+                INSERT INTO library_item(id,space_key,parent_id,owner_id,name,kind,category,manual,bytes_count,original,tags)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                """,id,key,parent,uid(),title,type,label,
+                category!=null,bytes==null?0:bytes.length,bytes,Tags.encode(tags));
         }catch(DuplicateKeyException e){throw invalid("当前目录已有同名文件或目录");}
         if(doc!=null)index(id,doc);
         return id;
+    }
+    record TagChange(@NotBlank(message="请选择文件") String id,
+                     @NotNull(message="请提供文件版本") Integer revision,
+                     @NotNull(message="请提供标签版本") Integer tagVersion,List<?> tags){}
+    record TagBatch(@NotNull(message="请提供标签清单") @Size(min=1,max=60,message="每批可编辑 1 至 60 份文件")
+                    List<@NotNull(message="标签修改项不能为空") @Valid TagChange> changes){}
+    private static BizException tagConflict(){
+        return BizException.of(ErrorCode.CONFLICT,"文件或标签已变更，请刷新后重新编辑");
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void updateTags(String key,TagBatch batch){
+        var items=lock(key);
+        var seen=new HashSet<String>();
+        List<Object[]> args=new ArrayList<>();
+        for(var change:batch.changes){
+            if(!seen.add(change.id))throw invalid("文件不能重复");
+            var item=find(items,change.id,true);
+            if(item.kind.equals("folder"))throw invalid("不能给目录设置标签");
+            // 空间锁内核对版本，避免依赖 JDBC 驱动能否返回批次中每一行的更新数。
+            if(item.revision!=change.revision||!item.tagVersion.equals(change.tagVersion))throw tagConflict();
+            args.add(new Object[]{Tags.encode(Tags.validate(change.tags)),key,item.id,change.revision,change.tagVersion});
+        }
+        int[] counts=db.batchUpdate("""
+            UPDATE library_item SET tags=?,tag_version=tag_version+1
+            WHERE space_key=? AND id=? AND trash_at IS NULL AND revision=? AND tag_version=?
+            """,args);
+        if(Arrays.stream(counts).anyMatch(count->count==0))throw tagConflict();
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void edit(String key,String id,Edit e){
@@ -155,8 +203,8 @@ public class Library {
     }
     private void snapshot(String id){
         db.update("""
-            INSERT INTO library_version(item_id,revision,name,category,manual,bytes_count,original)
-            SELECT id,revision,name,category,manual,bytes_count,original FROM library_item WHERE id=?
+            INSERT INTO library_version(item_id,revision,name,category,manual,bytes_count,original,tags)
+            SELECT id,revision,name,category,manual,bytes_count,original,tags FROM library_item WHERE id=?
             """,id);
     }
     record Version(int revision,String name,String category,int size,String saved){}
@@ -178,7 +226,7 @@ public class Library {
         db.update("""
             UPDATE library_item f JOIN library_version v ON f.id=v.item_id
             SET f.original=v.original,f.category=v.category,f.manual=v.manual,
-                f.bytes_count=v.bytes_count,f.revision=f.revision+1
+                f.bytes_count=v.bytes_count,f.revision=f.revision+1,f.tags=v.tags,f.tag_version=f.tag_version+1
             WHERE f.id=? AND v.revision=?
             """,id,revision);
         index(id,doc);
@@ -236,13 +284,33 @@ public class Library {
         return copy;
     }
     record Hit(String id,String locator,String excerpt) {}
-    // Stream adjacent chunks of the same paragraph so a phrase split at 450 characters is still found.
     List<Hit> search(String key,String keyword) {
-        access(key);
+        var items=list(key);
         String term=keyword.strip();
         if(term.isEmpty()||term.length()>120)throw invalid("检索词长度应为 1 至 120 字");
-        var pattern=java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(term),
-                java.util.regex.Pattern.CASE_INSENSITIVE|java.util.regex.Pattern.UNICODE_CASE);
+        String normalized=Tags.normalize(term);
+        boolean exact=normalized.startsWith("#");
+        String needle=exact?normalized.substring(1).strip():normalized;
+        if(needle.isEmpty())throw invalid("请输入检索词或标签名");
+        List<Hit> hits=exact?new ArrayList<>():searchBody(key,term);
+        var matched=new HashSet<String>();
+        for(var hit:hits)matched.add(hit.id);
+        var pattern=Pattern.compile(Pattern.quote(needle),Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
+        // 标签只作为独立的检索命中，不混入正文索引和模型引用。
+        for(var item:items){
+            if(matched.contains(item.id))continue;
+            for(String tag:item.tags){
+                if(exact?tag.equalsIgnoreCase(needle):pattern.matcher(tag).find()){
+                    hits.add(new Hit(item.id,"标签","#"+tag));
+                    break;
+                }
+            }
+        }
+        return hits;
+    }
+    // Stream adjacent chunks of the same paragraph so a phrase split at 450 characters is still found.
+    private List<Hit> searchBody(String key,String term){
+        var pattern=Pattern.compile(Pattern.quote(term),Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE);
         List<Hit> hits=new ArrayList<>();
         String sql="""
             SELECT f.id,p.locator,p.body FROM library_item f JOIN library_passage p ON f.id=p.item_id
@@ -294,7 +362,7 @@ public class Library {
                     dest=folder.get().id();
                 }else{
                     dest=create(key,root,label,null,null);
-                    items.add(new Item(dest,root,label,"folder","",0,1,true,""));
+                    items.add(new Item(dest,root,label,"folder","",0,1,true,"",List.of(),null));
                 }
             }
             try{

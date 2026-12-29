@@ -1,6 +1,9 @@
 package com.teampulse.module.library;
 import com.teampulse.common.api.ApiResponse;
 import com.teampulse.module.audit.annotation.Audited;
+import io.swagger.v3.oas.annotations.Operation;
+import jakarta.validation.Valid;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -59,8 +62,18 @@ public class LibraryController {
     @PostMapping("/{key}/upload")
     @Audited(module="library",action="library.upload")
     public ApiResponse<?> upload(@PathVariable String key,@RequestParam(defaultValue="") String parent,
-        @RequestParam(required=false) String replace,@RequestParam MultipartFile file)throws IOException{
-        return ok(lib.create(key,parent,file.getOriginalFilename(),file.getBytes(),replace));
+        @RequestParam(required=false) String replace,@RequestParam MultipartFile file,
+        @RequestParam MultiValueMap<String,String> fields)throws IOException{
+        // 保留每个 tag 字段的原文，避免 Spring 将单个含逗号的非法标签拆成多个标签。
+        if(fields.getOrDefault("category",List.of()).size()>1)throw TextIndex.invalid("只能指定一个分类");
+        return ok(lib.upload(key,parent,file.getOriginalFilename(),file.getBytes(),replace,
+            fields.get("tag"),fields.getFirst("category")));
+    }
+    @Operation(summary="批量更新文件标签")
+    @PutMapping("/{key}/tags")
+    @Audited(module="library",action="library.tags")
+    public ApiResponse<Void> tags(@PathVariable String key,@Valid @RequestBody Library.TagBatch batch){
+        lib.updateTags(key,batch);return ok();
     }
     @PutMapping("/{key}/{id}")
     @Audited(module="library",action="library.edit")
