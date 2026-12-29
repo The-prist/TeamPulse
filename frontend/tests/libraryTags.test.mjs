@@ -74,6 +74,36 @@ test('quoted labels preserve punctuation even with a shorter valid tag in scope'
   for (const invalid of ['总结「#A(B)', '总结「##A」', '总结“#a,b”']) assert.throws(() => tagIntent(invalid, known))
 })
 
+test('free-form parentheses wrap tag filters while quoted and direct labels stay literal', () => {
+  const files = [
+    { id: 'plain', tags: ['星桥', '项目'] },
+    { id: 'literal', tags: ['星桥)', '项目)'] },
+    { id: 'balanced', tags: ['A(B)', '星桥'] },
+    { id: 'extra', tags: ['A(B))', 'A(B'] }
+  ]
+  const known = files.flatMap(f => f.tags)
+  for (const [text, tags, ids, query = '总结这些资料'] of [
+    ['总结（#星桥）的资料', ['星桥'], ['plain', 'balanced']],
+    ['总结（ #星桥 ） 的资料', ['星桥'], ['plain', 'balanced']],
+    ['总结（#A(B)）的资料', ['A(B)'], ['balanced']],
+    ['总结 #A(B) 的资料', ['A(B)'], ['balanced']],
+    ['总结 ( #A(B) #星桥 ) 的资料', ['A(B)', '星桥'], ['balanced']],
+    ['（#星桥 #项目）', ['星桥', '项目'], ['plain'], ''],
+    ['总结 (#星桥) (#项目) 的资料', ['星桥', '项目'], ['plain']],
+    ['总结（#星桥 未知）的资料', ['星桥 未知'], []],
+    ['总结「#星桥)」的资料', ['星桥)'], ['literal']],
+    ['总结（「#星桥)」）的资料', ['星桥)'], ['literal']],
+    ['查找文件 #星桥)', ['星桥)'], ['literal'], '查找文件']
+  ]) {
+    const parsed = tagIntent(text, known)
+    assert.deepEqual(parsed, { tags, query }, text)
+    assert.deepEqual(files.filter(f => matchesTags(f, parsed.tags)).map(f => f.id), ids, text)
+  }
+  assert.deepEqual(tagIntent('总结（#星桥）的资料', ['星桥)']).tags, ['星桥'])
+  assert.deepEqual(tagIntent('总结（#A(B)）的资料', ['A(B', 'A(B))']).tags, ['A(B)'])
+  assert.throws(() => tagIntent('总结（#A(B)的资料', known), /括号/)
+})
+
 test('historical tag matches cannot select replacement contents or newer labels', () => {
   const prior = { id:'a', revision:2, tagVersion:5, tags:['甲'], hit:{ locator:'标签', excerpt:'#甲' } }
   assert.equal(currentLibraryMatch(prior, { ...prior }), true)

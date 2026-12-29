@@ -91,6 +91,26 @@ function intentLabel(raw, known, questionMark) {
   return full.replace(/的(?:资料|文件|文档|(?:专题|课程结课|结课|项目验收)?报告)$/u, '')
 }
 
+// Split only at paired parentheses that wrap a filter group. Parentheses in
+// quoted labels are literal, and an inner pair in #A(B) belongs to the label.
+function tagSections(text) {
+  const parts = [], stack = []
+  let start = 0
+  const marks = /「\s*#[^」]*」|“\s*#[^”]*”|"\s*#[^"]*"|[()]/gu
+  for (const { 0: mark, index } of text.matchAll(marks)) {
+    if (mark === '(') {
+      const wrapsTags = /^\s*(?:[「“"]\s*)?#/u.test(text.slice(index + 1))
+      stack.push(wrapsTags)
+      if (!wrapsTags) continue
+    } else if (mark !== ')' || !stack.pop()) continue
+    parts.push(text.slice(start, index))
+    start = index + 1
+  }
+  if (stack.includes(true)) throw Error('请补全标签两侧的括号')
+  parts.push(text.slice(start))
+  return parts
+}
+
 export function tagIntent(text, known = []) {
   const normalized = text.normalize('NFKC')
   const direct = normalized.match(/^(?:请帮我|帮我|请|给我)?\s*(?:语义搜索|语义检索|查找|搜索|找一下|找)(?:文件)?[:\s]*(#.*)$/u)
@@ -99,19 +119,19 @@ export function tagIntent(text, known = []) {
   // Match the *whole* quoted token first. Parentheses and punctuation are legal
   // inside a label and must never redirect a question to a shorter saved tag.
   const tokens = /「\s*#([^」]*)」|“\s*#([^”]*)”|"\s*#([^"]*)"|(?<![a-zA-Z0-9_])#([^#「」“”",、;。!?\n]*)/gu
-  const cleaned = normalized.replace(tokens,
+  const cleaned = tagSections(normalized).map(part => part.replace(tokens,
     (match, corner, smart, straight, raw, index) => {
       const literal = corner ?? smart ?? straight
       if (literal !== undefined) {
         tags.push(normalizeTag('#' + literal))
         return ''
       }
-      if (/[「“"]\s*$/u.test(normalized.slice(0, index))) throw Error('请补全标签两侧的引号')
-      const tag = intentLabel(raw, known, normalized[index + match.length] === '?')
+      if (/[「“"]\s*$/u.test(part.slice(0, index))) throw Error('请补全标签两侧的引号')
+      const tag = intentLabel(raw, known, part[index + match.length] === '?')
       if (!tag) throw Error('请在井号后输入完整的标签名')
       tags.push(normalizeTag(tag))
       return raw.trimStart().slice(tag.length)
-    })
+    })).join('')
   if (!tags.length) return { tags, query: text }
   if (cleaned.replace(/[a-zA-Z0-9_]#/g, '').includes('#')) throw Error('多个标签请用空格分开，例如 #项目 #验收')
   const query = cleaned.replace(/[「“"]\s*[」”"]/g, '').replace(/\s+/g, ' ').trim()
