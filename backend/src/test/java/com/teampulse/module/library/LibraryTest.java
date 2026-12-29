@@ -5,6 +5,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 class LibraryTest {
+    @Test void chatLimits() {
+        assertThrows(BizException.class, () -> Synthesis.chatPrompt(new Synthesis.Chat("  ", null)));
+        assertThrows(BizException.class, () -> Synthesis.chatPrompt(new Synthesis.Chat("问".repeat(1001), "")));
+        assertThrows(BizException.class, () -> Synthesis.chatPrompt(new Synthesis.Chat("你好", "文".repeat(1601))));
+        String prompt = Synthesis.chatPrompt(new Synthesis.Chat("继续", "旧问题"));
+        assertTrue(prompt.contains("旧问题") && prompt.endsWith("继续"));
+    }
     @Test void input(){
         for(String s:List.of("..","  ","../a","C:\\a","bad\nname","a".repeat(151)))
             assertThrows(BizException.class,()->Library.name(s));

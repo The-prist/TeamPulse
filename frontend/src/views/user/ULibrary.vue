@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '@/api/http'
@@ -159,6 +159,16 @@ async function applyLabel(){
  const category=await promptName('确认分类',result.value.text.slice(0,60))
  await http.put(url.value+'/'+scope.value[0],{category});panel.value='';await refresh()
 }
+function assistantContext({detail}) {
+  Object.assign(detail, {key:key.value, parent:parent.value, ids:selected.value.map(f=>f.id)})
+}
+onMounted(() => window.addEventListener('tp:assistant-context', assistantContext))
+onBeforeUnmount(() => window.removeEventListener('tp:assistant-context', assistantContext))
+function assistantSaved({detail}) {
+  if (detail.path === '/u/library' && detail.key === key.value) run(refresh)
+}
+onMounted(() => window.addEventListener('tp:assistant-saved', assistantSaved))
+onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistantSaved))
 </script>
 
 <template>

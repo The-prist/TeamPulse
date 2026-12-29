@@ -16,6 +16,11 @@ public class LibraryController {
     private final Synthesis ai;
     LibraryController(Library lib,Synthesis ai){this.lib=lib;this.ai=ai;}
     @GetMapping public ApiResponse<?> spaces(){return ok(Map.of("spaces",lib.spaces(),"model",ai.endpoint.isBlank()?"":ai.model));}
+    @PostMapping("/chat")
+    public ApiResponse<?> chat(@RequestBody Synthesis.Chat request) {
+        return ok(ai.chat(request));
+    }
+
     @GetMapping("/{key}") public ApiResponse<?> items(@PathVariable String key){return ok(lib.list(key));}
     @PostMapping("/{key}/folder")
     @Audited(module="library",action="library.folder")

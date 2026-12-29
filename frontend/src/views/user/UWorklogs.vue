@@ -160,7 +160,7 @@
   </div>
 </template>
 <script setup>
-import { reactive, ref, onMounted, computed } from 'vue'
+import { reactive, ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { worklogApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { ElMessage } from 'element-plus'
@@ -296,6 +296,12 @@ async function remove(row) {
     ElMessage.error('删除失败：' + (e.message||''))
   }
 }
+function assistantSaved({detail}) {
+  if (detail.path !== '/u/worklogs') return
+  load()
+}
+onMounted(() => window.addEventListener('tp:assistant-saved', assistantSaved))
+onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistantSaved))
 </script>
 
 <style scoped>

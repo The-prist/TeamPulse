@@ -163,7 +163,7 @@
   </div>
 </template>
 <script setup>
-import { reactive, ref, onMounted, computed } from 'vue'
+import { reactive, ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { scheduleApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { ElMessage } from 'element-plus'
@@ -312,6 +312,12 @@ async function createSchedule() {
 }
 
 onMounted(load)
+function assistantSaved({detail}) {
+  if (detail.path !== '/u/schedules') return
+  load()
+}
+onMounted(() => window.addEventListener('tp:assistant-saved', assistantSaved))
+onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistantSaved))
 </script>
 
 <style scoped>
