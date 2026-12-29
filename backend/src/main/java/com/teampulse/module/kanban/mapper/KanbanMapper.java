@@ -6,16 +6,22 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
-/**
- * 看板 Mapper。
- *
- * <p>看板自身的查询全部走 MyBatis-Plus 包装器（含 listByUser 的 inSql 子查询），
- * 这里只保留一处手写 SQL：创建看板前确认团队真实存在。
- * 团队模块的实体与 Mapper 由并行任务维护，直接引用会在编译期强耦合，
- * 用一条最小 COUNT 就能完成存在性校验。
- */
+import java.util.List;
+
 @Mapper
 public interface KanbanMapper extends BaseMapper<Kanban> {
+
+    /** 一次查询返回本人创建或加入的看板和卡片总数，不逐个请求看板详情。 */
+    @Select("""
+            SELECT k.*, (SELECT COUNT(*) FROM kanban_item i WHERE i.kanban_id = k.kanban_id) AS task_count
+            FROM kanban k
+            WHERE k.deleted = 0 AND (k.creator_id = #{userId} OR EXISTS (
+                SELECT 1 FROM team_member m
+                WHERE m.team_id = k.team_id AND m.user_id = #{userId} AND m.status = 'active'
+            ))
+            ORDER BY k.kanban_id DESC
+            """)
+    List<Kanban> selectMine(@Param("userId") Long userId);
 
     /** 团队是否存在（逻辑删除的团队视为不存在，避免看板挂到已解散团队上） */
     @Select("SELECT COUNT(1) FROM `team` WHERE team_id = #{teamId} AND deleted = 0")

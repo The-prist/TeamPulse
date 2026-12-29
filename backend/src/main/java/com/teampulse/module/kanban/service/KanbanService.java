@@ -103,18 +103,9 @@ public class KanbanService {
 
     /**
      * 当前用户可见的看板：自己创建的 + 自己所在（status=active）团队名下的。
-     *
-     * <p>用 inSql 子查询把「团队归属」交给数据库一次性判断，而不是先查出 teamId 列表再回表：
-     * 后者会产生两次往返，且团队一多就会拼出上千个 IN 参数。
-     * userId 是 Long，拼进子查询没有注入面（CONVENTIONS 允许 inSql 这种整段子查询写法）。
      */
     public List<Kanban> listByUser(Long userId) {
-        var wrapper = Wrappers.<Kanban>lambdaQuery()
-                .and(w -> w.eq(Kanban::getCreatorId, userId)
-                        .or().inSql(Kanban::getTeamId,
-                                "SELECT team_id FROM team_member WHERE status = 'active' AND user_id = " + userId))
-                .orderByDesc(Kanban::getKanbanId);
-        return kanbanMapper.selectList(wrapper);
+        return kanbanMapper.selectMine(userId);
     }
 
     /**

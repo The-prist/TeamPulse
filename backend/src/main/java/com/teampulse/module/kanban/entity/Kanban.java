@@ -1,6 +1,7 @@
 package com.teampulse.module.kanban.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.teampulse.common.entity.BaseEntity;
@@ -31,4 +32,8 @@ public class Kanban extends BaseEntity {
 
     /** 创建人；仅创建者与 admin 能改名/换团队/删除看板 */
     private Long creatorId;
+
+    /** /kanban/my 列表返回的实际卡片数。 */
+    @TableField(exist = false)
+    private Long taskCount;
 }

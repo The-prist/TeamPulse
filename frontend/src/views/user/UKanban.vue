@@ -22,11 +22,11 @@
 
     <!-- 看板分类标签页 -->
     <el-card class="kanban-list-card" shadow="never">
-      <el-tabs v-model="activeTab" @tab-change="handleTabChange">
+      <el-tabs v-model="activeTab">
         <el-tab-pane label="管理团队" name="managed">
-          <div v-loading="managedLoading" class="list-content">
+          <div v-loading="loading" class="list-content">
             <!-- 管理团队看板内容 -->
-            <div v-if="managedLoading" class="loading-skeleton">
+            <div v-if="loading" class="loading-skeleton">
               <div v-for="i in 6" :key="i" class="skeleton-item">
                 <el-skeleton animated>
                   <template #template>
@@ -66,7 +66,7 @@
                 </div>
                 <div class="kanban-stats">
                   <div class="stat">
-                    <span class="stat-number">{{ getTaskCount(kanban.kanbanId) }}</span>
+                    <span class="stat-number">{{ kanban.taskCount }}</span>
                     <span class="stat-label">任务</span>
                   </div>
                 </div>
@@ -76,9 +76,9 @@
         </el-tab-pane>
         
         <el-tab-pane label="参加团队" name="joined">
-          <div v-loading="joinedLoading" class="list-content">
+          <div v-loading="loading" class="list-content">
             <!-- 参加团队看板内容 -->
-            <div v-if="joinedLoading" class="loading-skeleton">
+            <div v-if="loading" class="loading-skeleton">
               <div v-for="i in 6" :key="i" class="skeleton-item">
                 <el-skeleton animated>
                   <template #template>
@@ -113,7 +113,7 @@
                 </div>
                 <div class="kanban-stats">
                   <div class="stat">
-                    <span class="stat-number">{{ getTaskCount(kanban.kanbanId) }}</span>
+                    <span class="stat-number">{{ kanban.taskCount }}</span>
                     <span class="stat-label">任务</span>
                   </div>
                 </div>
@@ -130,7 +130,6 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { kanbanApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
-import { ElMessage } from 'element-plus'
 import { Grid, Calendar, UserFilled, ArrowRight, Plus, User } from '@element-plus/icons-vue'
 
 const auth = useAuthStore()
@@ -139,39 +138,15 @@ const router = useRouter()
 const activeTab = ref('managed')
 const managedList = ref([])
 const joinedList = ref([])
-const managedLoading = ref(false)
-const joinedLoading = ref(false)
+const loading = ref(false)
 const showCreateDialog = ref(false)
 
-// 计算活跃看板数量
-const activeKanbanCount = computed(() => {
-  const allKanbans = [...managedList.value, ...joinedList.value]
-  return allKanbans.filter(kanban => getTaskCount(kanban.kanbanId) > 0).length
-})
-
-// 计算看板总数
-const list = computed(() => {
-  return [...managedList.value, ...joinedList.value]
-})
-
-// 获取看板任务总数
-function getTaskCount(kanbanId) {
-  // 这里可以根据需要实现任务计数逻辑
-  return 0
-}
+const list = computed(() => [...managedList.value, ...joinedList.value])
+const activeKanbanCount = computed(() => list.value.filter(board => board.taskCount > 0).length)
 
 // 跳转到看板详情
 function goToDetail(kanbanId) {
   router.push(`/u/kanban/${kanbanId}`)
-}
-
-// 标签页切换处理
-function handleTabChange(tabName) {
-  if (tabName === 'managed' && managedList.value.length === 0) {
-    loadManagedKanbans()
-  } else if (tabName === 'joined' && joinedList.value.length === 0) {
-    loadJoinedKanbans()
-  }
 }
 
 // 格式化日期
@@ -190,38 +165,19 @@ function formatDate(dateStr) {
   return `${Math.floor(days / 365)}年前`
 }
 
-// 加载我创建的看板：/kanban/my 返回「自己创建的 + 所在团队的」，
-// 新后端没有 managed/joined 两个独立接口，这里按 creatorId 在前端拆分
-async function loadManagedKanbans() {
-  managedLoading.value = true
+async function load() {
+  loading.value = true
   try {
-    const kanbans = await kanbanApi.my()
-    const uid = auth.user?.userId
-    managedList.value = (Array.isArray(kanbans) ? kanbans : []).filter(k => k.creatorId === uid)
-  } catch(e) {
-    ElMessage.error('加载管理团队看板失败：' + (e.message||''))
+    const boards = await kanbanApi.my()
+    const uid = auth.user.userId
+    managedList.value = boards.filter(board => board.creatorId === uid)
+    joinedList.value = boards.filter(board => board.creatorId !== uid)
+    if (!managedList.value.length && joinedList.value.length) activeTab.value = 'joined'
+  } catch {
+    // HTTP 拦截器负责提示请求失败
   } finally {
-    managedLoading.value = false
+    loading.value = false
   }
-}
-
-// 加载我参与（非本人创建）的看板
-async function loadJoinedKanbans() {
-  joinedLoading.value = true
-  try {
-    const kanbans = await kanbanApi.my()
-    const uid = auth.user?.userId
-    joinedList.value = (Array.isArray(kanbans) ? kanbans : []).filter(k => k.creatorId !== uid)
-  } catch(e) {
-    ElMessage.error('加载参加团队看板失败：' + (e.message||''))
-  } finally {
-    joinedLoading.value = false
-  }
-}
-
-// 初始加载
-function load() {
-  loadManagedKanbans()
 }
 
 onMounted(load)
