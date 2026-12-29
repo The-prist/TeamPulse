@@ -56,6 +56,33 @@ class InsightExtractorTest {
         assertEquals(List.of(),tags(rows("项目，问题，正常，提示。12345。"),List.of()));
     }
 
+    @Test void localCandidatesUseBoundedNounsInsteadOfClippedClauses(){
+        for(String body:List.of("读者需在检索平台登记。","会员应在借阅系统。","访客必须通过查询平台申请。")){
+            var local=tags(rows(body),List.of());
+            assertEquals(1,local.size(),body);
+            assertTrue(List.of("检索平台","借阅系统","查询平台").contains(local.get(0)),local.toString());
+            assertTrue(body.contains(local.get(0)));
+        }
+        for(String body:List.of("仪器编号与交接日期必须一致。","填写编号和日期。","代号及名称。","项目名称或编号。",
+                "设备代号由审查小组按照技术标准统一编排。","提示：问题正常。")){
+            assertEquals(List.of(),tags(rows(body),List.of()),body);
+        }
+    }
+
+    @Test void namesCanStartWithConjunctionCharactersAndProjectAliasesKeepTheFirstModelChoice(){
+        assertEquals(List.of("和平"),tags(rows("和平项目的指标。"),List.of()));
+        assertEquals(List.of("和平项目"),tags(rows("# 和平项目"),List.of()));
+        assertTrue(tags(rows("项目名称：和谐发展。收录《与光同行》。"),List.of()).containsAll(List.of("和谐发展","与光同行")));
+        String body="和平项目的核心是语义检索。";
+        for(String first:List.of("和平","和平项目")){
+            String other=first.equals("和平")?"和平项目":"和平";
+            var model=parse("{\"tags\":[\""+first+"\",\""+other+"\",\"捏造标签\"]}",body,JSON);
+            assertEquals(List.of(first),model);
+            assertEquals(List.of(first,"语义检索"),tags(rows(body),model));
+            assertEquals(List.of(first,"语义检索"),tags(rows(body),List.of(first,other)));
+        }
+    }
+
     @Test void samplesThreeRemoteRegionsWithoutBreakingUnicodeOrUsingMetadata(){
         String body="初始章节\n"+"🌱水".repeat(1400)+"\n中心章节\n"+"🌱水".repeat(1400)+"\n末尾章节";
         var rows=rows(body);

@@ -27,6 +27,11 @@ final class InsightExtractor {
         "(?m)^\\s*(?:#{1,6}\\s*|【|(?:项目名称|主题|关键词|关键字|代号|标题)\\s*[:：]\\s*)([^】\\r\\n。！？；;]{2,80})");
     private static final Pattern SUBJECT=Pattern.compile(
         "(?:^|[、，。；：:;\\s])([\\p{IsHan}]{2,6}?(?:项目|平台|系统|方案|管理|模型|算法|分析|开发|试验|研究|监测|控制|设计|检测))(?=$|[\\p{P}\\s]|[的将由需已于为在])");
+    private static final Set<String> TERMS=Set.of(TextIndex.TERMS.split(" "));
+    private static final Pattern FIELD=Pattern.compile("(?:编号|代号|项目名称)\\s*$");
+    private static final Pattern NAME_END=Pattern.compile("项目|平台|系统|的交付|尚有|已交付");
+    private static final Pattern ACTION=Pattern.compile("(?:应当|应该|需要|必须|可以|[应须需可请])(?:在|通过|进入|使用|登录|访问|向|由|从|到)");
+    private static final Pattern SYSTEM_NAME=Pattern.compile(ACTION.pattern()+"([\\p{IsHan}]{2,6}?(?:平台|系统))");
     private static final Pattern SENTENCE=Pattern.compile("(?<=[。！？!?])|(?<=\\.)\\s+|\\R");
 
     private InsightExtractor(){}
@@ -68,8 +73,7 @@ final class InsightExtractor {
             String source=Tags.normalize(body);
             for(var entry:tags){
                 if(!entry.isTextual())throw bad;
-                String tag=candidate(entry.textValue(),source);
-                if(tag!=null&&result.size()<LIMIT&&result.stream().noneMatch(tag::equalsIgnoreCase))result.add(tag);
+                offer(result,candidate(entry.textValue(),source));
             }
             return List.copyOf(result);
         }catch(JsonProcessingException ex){throw bad;}
@@ -94,9 +98,36 @@ final class InsightExtractor {
 
     private static boolean asciiWord(char c){return c<128&&Character.isLetterOrDigit(c);}
 
+    private static String projectName(String tag){
+        return tag.endsWith("项目")?tag.substring(0,tag.length()-2).stripTrailing():tag;
+    }
+
+    // 保留首次出现的实际用词。先处理模型给出的原词，再用本地候选补充。
+    private static void offer(List<String> chosen,String tag){
+        if(tag==null||chosen.size()>=LIMIT)return;
+        String name=projectName(tag);
+        if(chosen.stream().noneMatch(s->name.equalsIgnoreCase(projectName(s))))chosen.add(tag);
+    }
+
+    // 索引实体可在固定字数处截断。非词典中文实体只采纳在原文中能确定右边界的项。
+    private static boolean wholeEntity(String raw,String body){
+        String entity=Tags.normalize(raw);
+        if(entity.isEmpty())return false;
+        if(TERMS.contains(entity)||!entity.codePoints().allMatch(c->Character.UnicodeScript.of(c)==Character.UnicodeScript.HAN))
+            return true;
+        for(int pos=body.indexOf(entity);pos>=0;pos=body.indexOf(entity,pos+1)){
+            // “编号与…”多为并列字段。仅依据字段上下文判断，保留以“和”等字开头的真实名称。
+            if("与和或及并且".indexOf(entity.charAt(0))>=0&&FIELD.matcher(body).region(0,pos).find())continue;
+            int end=pos+entity.length();
+            if(end==body.length()||!Character.isLetterOrDigit(body.codePointAt(end))||
+                NAME_END.matcher(body).region(end,body.length()).lookingAt())return true;
+        }
+        return false;
+    }
+
     private static void add(Map<String,Integer> scores,String raw,String body,int score){
         var tag=candidate(raw,body);
-        if(tag!=null)scores.merge(tag,score,Integer::sum);
+        if(tag!=null&&!ACTION.matcher(tag).find())scores.merge(tag,score,Integer::sum);
     }
 
     static List<String> tags(List<Row> rows,List<String> modelTags){
@@ -107,14 +138,18 @@ final class InsightExtractor {
             while(heading.find()){
                 for(var part:heading.group(1).split("[、,|]"))add(scores,part,body,4);
             }
-            for(String entity:row.entities())add(scores,entity,body,3);
+            for(String entity:row.entities())if(wholeEntity(entity,body))add(scores,entity,body,3);
+            // “某人需在某平台…”只摘录有明确名词后缀的原文片段。
+            var system=SYSTEM_NAME.matcher(body);
+            while(system.find())add(scores,system.group(1),body,2);
             var subject=SUBJECT.matcher(body);
             while(subject.find())add(scores,subject.group(1),body,2);
         }
-        var result=new ArrayList<>(modelTags);
+        var result=new ArrayList<String>();
+        for(String tag:modelTags)offer(result,tag);
         for(var tag:scores.keySet().stream().sorted(Comparator.<String>comparingInt(scores::get).reversed()).toList()){
             if(result.size()>=LIMIT)break;
-            if(result.stream().noneMatch(tag::equalsIgnoreCase))result.add(tag);
+            offer(result,tag);
         }
         return List.copyOf(result);
     }

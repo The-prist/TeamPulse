@@ -215,6 +215,11 @@ class FileInsightsTest {
             assertEquals(local.summary(),result.summary());
             assertEquals(result,client.read(PRIVATE,id));
             assertEquals(List.of("未公开标签"),owner.list(PRIVATE).get(0).tags());
+            server.reply="{\"tags\":[\"雪岭项目\",\"雪岭\"]}";
+            var distinct=client.generate(PRIVATE,id,MODEL);
+            assertEquals(List.of("雪岭项目"),distinct.modelTags());
+            assertEquals(List.of("雪岭项目","语义检索"),distinct.tags());
+            assertEquals(distinct,client.read(PRIVATE,id));
             server.reply="{\"tags\":[\"不存在\"]}";
             var supplemented=client.generate(PRIVATE,id,MODEL);
             assertEquals(local.tags(),supplemented.tags());
