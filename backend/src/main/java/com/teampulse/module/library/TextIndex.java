@@ -43,13 +43,29 @@ final class TextIndex {
         List<String[]> raw=new ArrayList<>();
         try {
             switch(kind){
+                case "jpg","jpeg","png" -> add(raw,"图片 OCR",LocalOcr.read(data,kind));
                 case "pdf" -> {
                     try(var pdf=Loader.loadPDF(data)){
-                        if(pdf.isEncrypted()||pdf.getNumberOfPages()>100) throw invalid("仅支持未加密、100 页以内的文本 PDF");
+                        if(pdf.isEncrypted()||pdf.getNumberOfPages()>100) throw invalid("仅支持未加密、100 页以内的 PDF");
                         var reader=new PDFTextStripper();
+                        var renderer=new org.apache.pdfbox.rendering.PDFRenderer(pdf);
+                        int scans=0;
                         for(int i=1;i<=pdf.getNumberOfPages();i++){
                             reader.setStartPage(i);reader.setEndPage(i);
-                            add(raw,"第"+i+"页",reader.getText(pdf));
+                            String text=reader.getText(pdf);
+                            if(!text.isBlank())add(raw,"第"+i+"页",text);
+                            else if(LocalOcr.supported()&&pdf.getPage(i-1).getResources()!=null
+                                &&pdf.getPage(i-1).getResources().getXObjectNames().iterator().hasNext()){
+                                if(++scans>5)throw invalid("单份 PDF 最多识别 5 个扫描页，请拆分上传");
+                                var box=pdf.getPage(i-1).getCropBox();
+                                float scale=Math.min(2.5f,2200f/Math.max(box.getWidth(),box.getHeight()));
+                                var image=renderer.renderImage(i-1,scale);
+                                var buffer=new ByteArrayOutputStream();
+                                javax.imageio.ImageIO.write(image,"png",buffer);
+                                String recognized=LocalOcr.read(buffer.toByteArray(),"png");
+                                if(recognized.isBlank())throw invalid("第"+i+"页未识别到文字，请检查扫描质量");
+                                add(raw,"第"+i+"页 OCR",recognized);
+                            }
                         }
                     }
                 }
@@ -67,11 +83,11 @@ final class TextIndex {
                     var lines=StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data)).toString().split("\\R");
                     for(int n=0;n<lines.length;n++)add(raw,"第"+(n+1)+"行",lines[n]);
                 }
-                default -> throw invalid("仅支持 DOCX、文本 PDF、UTF-8 TXT 和 Markdown");
+                default -> throw invalid("支持 DOCX、PDF、UTF-8 TXT、Markdown、PNG 和 JPEG");
             }
         } catch(BizException ex){throw ex;}
         catch(Exception ex){throw invalid("文档解析失败，请检查格式、编码或密码");}
-        if(raw.isEmpty())throw invalid("未提取到正文，扫描件请先进行文字识别");
+        if(raw.isEmpty())throw invalid("未提取到正文，请检查图片质量或服务器 OCR 支持");
         String all=String.join("\n",raw.stream().map(r->r[1]).toList());
         Set<String> dict=new LinkedHashSet<>(List.of(TERMS.split(" ")));
         Matcher m=NAMED.matcher(all);

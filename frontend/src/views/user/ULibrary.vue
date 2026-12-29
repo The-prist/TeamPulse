@@ -124,7 +124,7 @@ async function archive(){
 }
 
 const labels={ask:'跨文档问答',summary:'内容摘要',report:'专题报告',classify:'分类建议'}
-const title=computed(()=>({batch:'批量归类',preview:focus.value?.name,graph:'知识图谱',move:'移动到',share:'发布团队副本',link:'关联日程与日志',ai:labels[operation.value]})[panel.value])
+const title=computed(()=>({related:'语义检索',batch:'批量归类',preview:focus.value?.name,graph:'知识图谱',move:'移动到',share:'发布团队副本',link:'关联日程与日志',ai:labels[operation.value]})[panel.value])
 async function run(fn){
  if(busy.value)return
  busy.value=true
@@ -180,7 +180,7 @@ async function upload(event){
  for(const file of list){
   try{
    if(file.size>8388608)throw Error('超过 8 MB')
-   if(!/\.(docx|pdf|txt|md)$/i.test(file.name))throw Error('不支持的格式')
+   if(!/\.(docx|pdf|txt|md|png|jpe?g)$/i.test(file.name))throw Error('不支持的格式')
    const parts=file.webkitRelativePath?file.webkitRelativePath.split('/').slice(0,-1):[]
    const parentId=await importParent(parts,cache)
    const body=new FormData();body.append('file',file,file.name)
@@ -230,7 +230,7 @@ async function maintain(op,row){
  }[op]
  await ElMessageBox.confirm(message,label+'「'+target.name+'」',{type:'warning',confirmButtonText:label,cancelButtonText:'取消'})
  if(base!==url.value||mode!==maintenance.value)return
- if(op==='revert')await http.post(base+'/'+target.id+'/versions/'+row.revision+'/restore')
+ if(op==='revert')await http.post(base+'/'+target.id+'/versions/'+row.revision+'/restore',null,{timeout:90000})
  else if(op==='restore')await http.post(base+'/trash/'+row.id+'/restore')
  else await http.delete(base+(op==='purge'?'/trash/':'/')+row.id)
  maintenance.value=''
@@ -277,11 +277,24 @@ async function toggle(t){
  await http.post(base+'/link',null,{params:{kind:t.kind,target:t.target,remove:hasLink(t)}})
  linked.value=await http.get(base+'/links')
 }
-async function openTool(op){
- const batch=selectedDocs()
+const matches=ref(null), phrase=ref('')
+async function rankFiles(){
+ const q=phrase.value.trim()
+ if(q.length<2)return ElMessage.warning('请至少输入两个字')
+ const rows=await http.post(url.value+'/semantic',{ids:scope.value,q},{timeout:60000})
+ if(panel.value!=='related'||phrase.value.trim()!==q)return
+ matches.value=rows.map(hit=>{
+  const file=files.value.find(f=>f.id===hit.id)
+  return {...hit,file,path:[fullPath(file),file.name].filter(Boolean).join(' / ')}
+ })
+}
+async function openTool(op,batch=selectedDocs()){
  if(!batch.length||batch.length>60)return ElMessage.warning('请选择 1 至 60 份文件')
  scope.value=batch.map(f=>f.id)
- graphReady.value=false;result.value=null;query.value=''
+ graphReady.value=panel.value==='related';result.value=null;query.value=''
+ if(op==='related'){
+  phrase.value=search.value;matches.value=null;panel.value='related';return
+ }
  if(op==='graph'){pages.value=await http.post(url.value+'/passages',scope.value)
  const paths=new Map(files.value.map(f=>[f.id,[fullPath(f),f.name].filter(Boolean).join('/')]))
  pages.value=pages.value.map(p=>({...p,name:paths.get(p.id)||p.name}))
@@ -337,7 +350,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-button type="primary" icon="Upload" @click="choose(null)">上传文件</el-button>
  <el-button icon="FolderOpened" @click="directory.click()">上传文件夹</el-button>
  <input ref="directory" type="file" hidden webkitdirectory multiple @change="e=>run(()=>upload(e))">
- <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md" @change="e=>run(()=>upload(e))">
+ <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg" @change="e=>run(()=>upload(e))">
  <el-button @click="run(()=>inspect('duplicates'))">文件查重</el-button>
  <el-button @click="run(()=>inspect('trash'))">回收站</el-button>
  </header>
@@ -386,6 +399,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <div class="tools"><el-checkbox v-model="deep">包含子目录</el-checkbox>
  <b v-if="searching">检索中…</b><b v-else>{{selected.length?'已选 '+selected.length+' 份':'当前 '+count+' 份'}}</b>
  <el-button v-for="(text,op) in {graph:'知识图谱',ask:'问答',summary:'摘要',report:'专题报告'}" :key="op" :disabled="searching" text @click="run(()=>openTool(op))">{{text}}</el-button>
+ <el-button text :disabled="searching" @click="run(()=>openTool('related'))">语义检索</el-button>
  <el-button text :disabled="searching" @click="run(prepareBatch)">批量归类</el-button>
  <el-button v-if="model && selected.length===1 && selected[0].editable" text @click="useModel=true;run(()=>openTool('classify'))">模型归类</el-button>
  </div>
@@ -413,9 +427,9 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-dropdown-menu></template></el-dropdown></template></el-table-column>
  <template #empty><el-empty :description="search||category||included?'没有匹配的资料':'上传文件后，将根据正文自动归类'" :image-size="84"/></template>
  </el-table>
- <footer>DOCX、文本 PDF、TXT、Markdown · 单份最大 8 MB · 未勾选时按当前检索范围分析，每次最多 60 份。上传目录保留子目录结构，不导入空目录。</footer>
+ <footer>DOCX、PDF、TXT、Markdown、PNG、JPEG · 本机 OCR 最多识别每份 PDF 的 5 个扫描页 · 单份最大 8 MB · 未勾选时按当前检索范围分析，每次最多 60 份。上传目录保留子目录结构，不导入空目录。</footer>
  </section>
- <el-dialog :model-value="!!panel" :title="title" :width="['graph','ai','preview','batch'].includes(panel)?'min(860px,95vw)':'min(500px,95vw)'" destroy-on-close @opened="graphReady=true" @close="panel=''" :close-on-click-modal="false">
+ <el-dialog :model-value="!!panel" :title="title" :width="['graph','ai','preview','batch','related'].includes(panel)?'min(860px,95vw)':'min(500px,95vw)'" destroy-on-close @opened="graphReady=true" @close="panel=''" :close-on-click-modal="false">
  <div v-loading="busy">
  <div v-if="panel==='preview'" class="scroll"><article v-for="p in pages" :key="p.seq"><small>{{p.locator}} · v{{p.revision}}</small><p>{{p.body}}</p></article></div>
  <template v-if="panel==='move'||panel==='share'">
@@ -435,6 +449,24 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-checkbox v-model="r.take"/><div>{{r.name}}<br><small>{{fullPath(r)||'根目录'}} · {{r.category}}</small></div>
  <el-input v-model="r.label" maxlength="60" aria-label="目标分类"/></div></div>
  </template>
+ <section v-if="panel==='related'" v-loading="busy" class="ranked">
+  <p>在当前 {{scope.length}} 份资料中按含义查找。相似度用于排序，请核对原文。</p>
+  <el-input v-model="phrase" maxlength="120" clearable placeholder="例如，忘记登录密码怎么办" @input="matches=null" @keyup.enter="run(rankFiles)">
+   <template #append><el-button @click="run(rankFiles)">查找相关段落</el-button></template>
+  </el-input>
+  <el-empty v-if="matches && !matches.length" description="没有达到相似度阈值的段落，请换个说法"/>
+  <div v-if="matches?.length" class="entry">
+   <div>命中 {{matches.length}} 份资料 · 每份显示最相关的段落</div>
+   <el-button @click="run(()=>openTool('graph',matches.map(h=>h.file)))">查看关联图谱</el-button>
+   <el-button type="primary" @click="run(()=>openTool('summary',matches.map(h=>h.file)))">汇总命中文档</el-button>
+  </div>
+  <article v-for="hit in matches" :key="hit.id">
+   <el-button link type="primary" @click="run(()=>action('preview',hit.file))">{{hit.path}}</el-button>
+   <small>{{hit.locator}} · 相似度 {{hit.similarity}}%</small>
+   <p>{{hit.excerpt}}</p>
+   <el-tag v-for="entity in hit.entities" :key="entity" size="small">{{entity}}</el-tag>
+  </article>
+ </section>
  <EvidenceGraph v-if="panel==='graph' && graphReady" :pages="pages"/>
  <div v-if="panel==='ai'" class="scroll">
  <nav><span>{{scope.length}} 份资料</span><el-checkbox v-if="operation==='ask'" v-model="graph">图谱辅助</el-checkbox>
@@ -459,6 +491,12 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 </section>
 </template>
 <style scoped>
+.ranked{max-height:62vh;overflow:auto;overflow-wrap:anywhere}
+.ranked article{border-bottom:1px solid var(--el-border-color-lighter);padding:16px 4px}
+.ranked article button{white-space:normal;height:auto;text-align:left}
+.ranked small{display:block;color:var(--el-text-color-secondary);margin-top:6px}
+.ranked p{line-height:1.65}
+.ranked .el-tag{margin:2px 5px 2px 0}
 .life{max-height:60vh;overflow:auto;overflow-wrap:anywhere}
 .life p,.entry small{display:block;color:var(--el-text-color-secondary);margin:4px 0 12px}
 .life section{padding:12px 0}

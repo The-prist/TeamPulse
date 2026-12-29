@@ -14,7 +14,14 @@ import static com.teampulse.common.api.ApiResponse.ok;
 public class LibraryController {
     private final Library lib;
     private final Synthesis ai;
-    LibraryController(Library lib,Synthesis ai){this.lib=lib;this.ai=ai;}
+    private final SemanticSearch semantic;
+    LibraryController(Library lib,Synthesis ai,SemanticSearch semantic){
+        this.lib=lib;this.ai=ai;this.semantic=semantic;
+    }
+    @PostMapping("/{key}/semantic")
+    public ApiResponse<?> semantic(@PathVariable String key,@RequestBody SemanticSearch.Query query){
+        return ok(semantic.search(key,query));
+    }
     @GetMapping public ApiResponse<?> spaces(){return ok(Map.of("spaces",lib.spaces(),"model",ai.endpoint.isBlank()?"":ai.model));}
     @PostMapping("/chat")
     public ApiResponse<?> chat(@RequestBody Synthesis.Chat request) {

@@ -1,0 +1,7 @@
+{
+  "name":"teampulse-local-rank",
+  "private":true,
+  "type":"module",
+  "dependencies":{"node-llama-cpp":"3.22.5"},
+  "scripts":{"start":"node rank.mjs bge.gguf"}
+}
