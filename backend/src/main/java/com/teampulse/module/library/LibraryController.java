@@ -1,4 +1,8 @@
 package com.teampulse.module.library;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.teampulse.common.api.ApiResponse;
 import com.teampulse.module.audit.annotation.Audited;
 import io.swagger.v3.oas.annotations.Operation;
@@ -80,7 +84,26 @@ public class LibraryController {
         // 保留每个 tag 字段的原文，避免 Spring 将单个含逗号的非法标签拆成多个标签。
         if(fields.getOrDefault("category",List.of()).size()>1)throw TextIndex.invalid("只能指定一个分类");
         return ok(lib.upload(key,parent,file.getOriginalFilename(),file.getBytes(),replace,
-            fields.get("tag"),fields.getFirst("category")));
+            fields.get("tag"),fields.getFirst("category"),uploadPath(fields.get("expectedPath"))));
+    }
+    // 普通上传不传该字段。带标签上传逐份提交从空间根目录开始的完整目录链。
+    private static final ObjectReader PATH_JSON=new ObjectMapper().reader()
+        .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+    private static List<Library.PathSegment> uploadPath(List<String> values){
+        if(values==null)return null;
+        var invalid=TextIndex.invalid("保存目录路径无效，请重新选择");
+        if(values.size()!=1||values.get(0)==null)throw invalid;
+        try{
+            var array=PATH_JSON.readTree(values.get(0));
+            if(array==null||!array.isArray())throw invalid;
+            var result=new ArrayList<Library.PathSegment>();
+            for(var segment:array){
+                if(!segment.isObject()||segment.size()!=2||!segment.path("id").isTextual()||
+                    !segment.path("name").isTextual())throw invalid;
+                result.add(new Library.PathSegment(segment.get("id").textValue(),segment.get("name").textValue()));
+            }
+            return result;
+        }catch(JsonProcessingException ex){throw invalid;}
     }
     @Operation(summary="批量更新文件标签")
     @PutMapping("/{key}/tags")

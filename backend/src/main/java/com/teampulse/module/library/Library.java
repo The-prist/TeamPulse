@@ -127,8 +127,14 @@ public class Library {
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String upload(String key,String parent,String filename,byte[] bytes,String replace,List<String> tags,String category){
+        return upload(key,parent,filename,bytes,replace,tags,category,null);
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public String upload(String key,String parent,String filename,byte[] bytes,String replace,List<String> tags,String category,
+                         List<PathSegment> expectedPath){
         if(replace!=null&&(tags!=null||category!=null))throw invalid("替换文件时不能同时修改标签或分类");
-        return create(key,parent,filename,bytes,replace,null,tags==null?List.of():Tags.validate(tags),
+        if(replace!=null&&expectedPath!=null)throw invalid("替换文件时不能指定新的保存路径");
+        return create(key,parent,filename,bytes,replace,expectedPath,tags==null?List.of():Tags.validate(tags),
             category==null?null:categoryName(category));
     }
     private String create(String key,String parent,String filename,byte[] bytes,String replace,
