@@ -46,16 +46,20 @@ async function probe([width, height, theme], index) {
   assert.ok(Number.isSafeInteger(userId))
   const result = { width, height, theme, tests:[], positions:[], simulated:[], errors:[], clean:false }
   evidence.views.push(result)
-  let page
+  let page, employee
   const pass = text => result.tests.push(text)
   try {
     const login = await anonymous('auth/login', user)
     assert.equal(login.userId, userId)
+    employee = client(login.token)
     verifySession('employee', login)
     assert.ok(!login.employeeNo)
     page = await newPage({...login, role:'member', roleName:'member', permissions:[]}, theme)
     await page.setViewportSize({width,height})
     page.setDefaultTimeout(7000)
+    const draft = {punchTime:'2025-10-10 09:10:05', punchType:'CHECK_IN', reason:'测试设备恢复'}
+    const sent = []
+    let allowRetry = false
     const failNext = new Set()
     const expected = new Set()
     page.on('pageerror', () => result.errors.push('script'))
@@ -67,8 +71,14 @@ async function probe([width, height, theme], index) {
     })
     await page.route('**/api/v1/**', route => {
       const path = new URL(route.request().url()).pathname
+      const isSubmit = path === '/api/v1/makeup' && route.request().method() === 'POST'
+      if (isSubmit) sent.push(route.request().postDataJSON())
       if (!failNext.delete(path)) {
-        // Never send a real makeup application, even if the form submits twice.
+        // Forward exactly one deliberate retry for this fresh account.
+        if (isSubmit && allowRetry && sent.length === 2) {
+          allowRetry = false
+          return route.continue()
+        }
         if (route.request().method() !== 'GET') {
           result.errors.push('unexpected write')
           return route.abort()
@@ -119,23 +129,70 @@ async function probe([width, height, theme], index) {
     await apply.click()
     const dialog = page.getByRole('dialog',{name:'申请补卡'})
     const date = dialog.getByPlaceholder('选择漏打卡的时间')
-    await date.fill('2026-10-10 09:10:05')
+    await date.fill(draft.punchTime)
     await date.press('Enter')
     const reason = dialog.locator('textarea')
-    await reason.fill('测试设备恢复')
+    await dialog.getByText('上班',{exact:true}).click()
+    await reason.fill(draft.reason)
     failNext.add('/api/v1/makeup')
     await btn(dialog,'提交申请').click()
     await notice.waitFor()
-    assert.equal(await reason.inputValue(),'测试设备恢复')
+    assert.equal(await reason.inputValue(),draft.reason)
+    assert.equal(await date.inputValue(),draft.punchTime)
+    assert.ok(await dialog.locator('input[value="CHECK_IN"]').isChecked())
     await shot('dialog')
     await btn(notice,'关闭网络提示').click()
     await notice.waitFor({state:'hidden'})
     assert.ok(await dialog.isVisible())
-    assert.equal(await reason.inputValue(),'测试设备恢复')
+    assert.equal(await reason.inputValue(),draft.reason)
+    assert.equal(await date.inputValue(),draft.punchTime)
+    assert.ok(await dialog.locator('input[value="CHECK_IN"]').isChecked())
     assert.ok(await btn(dialog,'提交申请').isEnabled())
-    await btn(dialog,'取消').click()
+    assert.deepEqual(sent,[draft])
+    assert.equal((await employee('makeup/mine')).total,0)
+    pass('dismiss a submission error without losing time, type or reason')
+
+    const submit = btn(dialog,'提交申请')
+    const [response] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/makeup' && r.request().method() === 'POST'),
+      (async () => {
+        allowRetry = true
+        if (round !== 1) await submit.tap()
+        else await submit.click()
+      })(),
+    ])
+    assert.equal(response.status(),200)
+    const requestId = (await response.json()).data.requestId
+    assert.ok(Number.isSafeInteger(requestId))
     await dialog.waitFor({state:'hidden'})
-    pass('dismiss a submission error without losing the draft')
+    await ready()
+    const row = page.locator('.makeup-card .el-table__body .el-table__row').filter({hasText:draft.reason})
+    await row.getByText('待审批',{exact:true}).waitFor()
+    assert.equal(await row.count(),1)
+    const mine = await employee('makeup/mine')
+    assert.equal(mine.total,1)
+    const saved = mine.records[0]
+    assert.equal(saved.requestId,requestId)
+    assert.equal(saved.userId,userId)
+    assert.equal(saved.status,'pending')
+    assert.equal(saved.punchTime.replace('T',' '),draft.punchTime)
+    assert.equal(saved.punchType,draft.punchType)
+    assert.equal(saved.reason,draft.reason)
+    pass('retry once and verify a single pending request through the UI and API')
+
+    const remark = '测试审批已核对'
+    await admin('makeup/'+requestId+'/review',{approved:false,remark})
+    await refresh()
+    await row.getByText('已驳回',{exact:true}).waitFor()
+    assert.ok((await row.innerText()).includes(remark))
+    const reviewed = await employee('makeup/mine')
+    assert.equal(reviewed.total,1)
+    assert.equal(reviewed.records[0].status,'rejected')
+    assert.equal(reviewed.records[0].requestId,requestId)
+    assert.equal(reviewed.records[0].approveRemark,remark)
+    assert.deepEqual(sent,[draft,draft])
+    result.submission = {attempts:sent.length, accepted:reviewed.total, unchanged:true, reviewed:true}
+    pass('employee sees the review decision and remark without an extra application')
 
     for (const path of ['attendance/my','makeup/mine']) {
       failNext.add('/api/v1/'+path)
@@ -182,7 +239,18 @@ async function probe([width, height, theme], index) {
   } finally {
     try { await page?.close() }
     finally {
-      await admin('user/'+userId, undefined, 'DELETE')
+      try {
+        // Close a pending application if an assertion failed after submission.
+        if (employee) {
+          for (const item of (await employee('makeup/mine')).records) {
+            if (item.userId === userId && item.status === 'pending') {
+              await admin('makeup/'+item.requestId+'/review',{approved:false,remark:'回归清理'})
+            }
+          }
+        }
+      } finally {
+        await admin('user/'+userId, undefined, 'DELETE')
+      }
       result.clean = true
     }
   }

@@ -49,7 +49,7 @@ foreach ($n in 1, 2, 3) {
 | detail-experience.mjs | 七个详情页的深浅主题、可测文字、控件标注、容器宽度及回复表单 | detail-experience |
 | folder-destination.mjs | 无效链接、刷新失败、目录改名及移动、确认后的并发目录变化、刷新和重新确认 | folder-destination |
 | preview-refresh.mjs | 助手保存并自动刷新后，下载原始文件，检查改名、替换、移动、移除及同名新文件 | preview-refresh |
-| attendance-recovery.mjs | 旧角色缓存、绑定工号、个人资料与考勤加载重试、补卡弹窗的草稿和网络提示。检查 320、390 和 1366 像素下的实际点击、触摸及文字对比度 | attendance-recovery |
+| attendance-recovery.mjs | 旧角色缓存、绑定工号、个人资料与考勤加载重试、补卡提交失败后的时间、类型、原因和网络提示。重试后核对只有一条申请，再核对审批结果和备注。检查 320、390 和 1366 像素下的实际点击、触摸及文字对比度 | attendance-recovery |
 
 `folder-destination.mjs` 在浏览器发出建目录请求后暂缓该请求，再由另一位成员修改上级目录，最后放行原请求。冲突必须返回 409，读取团队目录须确认没有新增文件夹。只有重新加载并再次确认后才会写入。旧调用的空体和空对象也会被检查。
 
