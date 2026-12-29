@@ -22,6 +22,27 @@ public class LibraryController {
     }
 
     @GetMapping("/{key}") public ApiResponse<?> items(@PathVariable String key){return ok(lib.list(key));}
+    @GetMapping("/{key}/duplicates")
+    public ApiResponse<?> duplicates(@PathVariable String key){return ok(lib.duplicates(key));}
+    @GetMapping("/{key}/trash")
+    public ApiResponse<?> trash(@PathVariable String key){return ok(lib.trash(key));}
+    @PostMapping("/{key}/trash/{id}/restore")
+    @Audited(module="library",action="library.restore")
+    public ApiResponse<?> restore(@PathVariable String key,@PathVariable String id){
+        lib.recycle(key,id,false);return ok();
+    }
+    @DeleteMapping("/{key}/trash/{id}")
+    @Audited(module="library",action="library.purge")
+    public ApiResponse<?> purge(@PathVariable String key,@PathVariable String id){
+        lib.recycle(key,id,true);return ok();
+    }
+    @GetMapping("/{key}/{id}/versions")
+    public ApiResponse<?> versions(@PathVariable String key,@PathVariable String id){return ok(lib.versions(key,id));}
+    @PostMapping("/{key}/{id}/versions/{revision}/restore")
+    @Audited(module="library",action="library.revert")
+    public ApiResponse<?> revert(@PathVariable String key,@PathVariable String id,@PathVariable int revision){
+        lib.revert(key,id,revision);return ok();
+    }
     @PostMapping("/{key}/folder")
     @Audited(module="library",action="library.folder")
     public ApiResponse<?> folder(@PathVariable String key,@RequestParam String name,@RequestParam(defaultValue="") String parent){

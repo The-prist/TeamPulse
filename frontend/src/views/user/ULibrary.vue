@@ -206,9 +206,42 @@ function save(blob,name){
  const a=document.createElement('a');a.download=name;a.href=URL.createObjectURL(blob);a.click()
  setTimeout(()=>URL.revokeObjectURL(a.href),3000)
 }
+const maintenance=ref(''), records=ref([])
+const maintenanceLabels={trash:'回收站',duplicates:'重复文件',versions:'版本历史'}
+watch(key,()=>{maintenance.value='';records.value=[]})
+async function inspect(mode,file){
+ const endpoint=mode==='versions'?file.id+'/versions':mode
+ const rows=await http.get(url.value+'/'+endpoint)
+ if(mode==='duplicates'){
+  const byId=new Map(files.value.map(f=>[f.id,f]))
+  records.value=rows.map(ids=>ids.map(id=>byId.get(id)).filter(Boolean)).filter(group=>group.length>1)
+ }else records.value=rows
+ maintenance.value=mode
+}
+async function maintain(op,row){
+ const mode=maintenance.value
+ const target=mode==='versions'?focus.value:row
+ const base=url.value
+ const [label,message]={
+  revert:['恢复版本','将正文和分类恢复到 v'+row.revision+'，保留当前名称和目录。现有内容会存为历史版本。'],
+  restore:['还原','原目录不存在时，将还原到根目录。'],
+  purge:['永久删除','原件、所有历史版本、索引和关联将永久删除，此操作无法撤销。'],
+  remove:['移入回收站','此文件可在回收站还原，其他副本保持不变。']
+ }[op]
+ await ElMessageBox.confirm(message,label+'「'+target.name+'」',{type:'warning',confirmButtonText:label,cancelButtonText:'取消'})
+ if(base!==url.value||mode!==maintenance.value)return
+ if(op==='revert')await http.post(base+'/'+target.id+'/versions/'+row.revision+'/restore')
+ else if(op==='restore')await http.post(base+'/trash/'+row.id+'/restore')
+ else await http.delete(base+(op==='purge'?'/trash/':'/')+row.id)
+ maintenance.value=''
+ await refresh()
+ ElMessage.success(label+'成功')
+ if(mode!=='versions')await inspect(mode)
+}
 async function action(op,f){
  focus.value=f;destination.value=''
  const base=url.value+'/'+f.id
+ if(op==='versions')return inspect(op,f)
  if(op==='preview'){
   if(f.kind==='folder'){navigate(f.id);return}
   pages.value=await http.post(url.value+'/passages',[f.id]);panel.value=op;return
@@ -219,7 +252,7 @@ async function action(op,f){
  }
  if(op==='replace'){await choose(f);return}
  if(op==='delete'){
-  await ElMessageBox.confirm('将永久删除「'+f.name+'」及其关联索引。','删除确认',{type:'warning',confirmButtonText:'删除',cancelButtonText:'取消'})
+  await ElMessageBox.confirm('将「'+f.name+'」移入回收站后，检索和 AI 分析将不再使用它。','移入回收站',{type:'warning',confirmButtonText:'移入回收站',cancelButtonText:'取消'})
   await http.delete(base)
  }else if(op==='rename'||op==='category'){
   const prop=op==='rename'?'name':'category'
@@ -305,7 +338,40 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-button icon="FolderOpened" @click="directory.click()">上传文件夹</el-button>
  <input ref="directory" type="file" hidden webkitdirectory multiple @change="e=>run(()=>upload(e))">
  <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md" @change="e=>run(()=>upload(e))">
+ <el-button @click="run(()=>inspect('duplicates'))">文件查重</el-button>
+ <el-button @click="run(()=>inspect('trash'))">回收站</el-button>
  </header>
+ <el-dialog :model-value="!!maintenance" @close="maintenance=''" :title="maintenanceLabels[maintenance]" width="min(660px,94vw)" append-to-body destroy-on-close>
+  <div class="life" v-loading="busy">
+   <template v-if="maintenance==='duplicates'">
+    <p>当前空间内内容完全相同的文件共 {{records.length}} 组。移除前请核对目录、版本及关联。</p>
+    <section v-for="(group,i) in records" :key="group[0].id">
+     <strong>第 {{i+1}} 组 · 每份 {{group[0].size}} 字节</strong>
+     <div class="entry" v-for="f in group" :key="f.id">
+      <div>{{f.name}} · v{{f.revision}}<small>{{fullPath(f)||'根目录'}} · {{f.updated}}</small></div>
+      <el-button v-if="f.editable" text type="danger" @click="run(()=>maintain('remove',f))">移入回收站</el-button>
+     </div>
+    </section>
+   </template>
+   <template v-else-if="maintenance==='trash'">
+    <p>仅显示你可以管理的项目。原目录已移除的项目将还原到根目录。</p>
+    <div class="entry" v-for="f in records" :key="f.id">
+     <div>{{f.name}}<small>{{fullPath(f)||'根目录'}} · {{f.removed}} 移入</small></div>
+     <el-button text type="primary" @click="run(()=>maintain('restore',f))">还原</el-button>
+     <el-button text type="danger" @click="run(()=>maintain('purge',f))">永久删除</el-button>
+    </div>
+   </template>
+   <template v-else-if="maintenance==='versions'">
+    <p>{{focus.name}} · 当前版本 v{{focus.revision}}</p>
+    <div class="entry" v-for="v in records" :key="v.revision">
+     <div>v{{v.revision}} · {{v.name}}<small>{{v.category}} · {{v.size}} 字节 · {{v.saved}} 归档</small></div>
+     <el-button text type="primary" @click="run(()=>maintain('revert',v))">恢复版本</el-button>
+    </div>
+   </template>
+   <el-empty v-if="!records.length" :image-size="72" :description="maintenance==='versions'?'替换内容时将保留旧版本':maintenance==='trash'?'回收站为空':'未发现重复文件'"/>
+  </div>
+ </el-dialog>
+
  <section class="paper">
  <div class="setting" v-if="model"><el-checkbox v-model="semantic">上传时使用模型归类</el-checkbox><small>{{semantic?'新文件的正文片段将发送给 '+model+'，仅上传获授权资料':'默认按正文关键词归类，可手动校正'}}</small></div>
  <nav>
@@ -341,9 +407,9 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <template v-if="f.kind!=='folder'">
  <el-dropdown-item command="download">下载</el-dropdown-item>
  <el-dropdown-item v-if="key.startsWith('p')" command="share">共享到团队</el-dropdown-item>
- <template v-if="f.editable"><el-dropdown-item command="category">校正分类</el-dropdown-item><el-dropdown-item command="replace">替换内容</el-dropdown-item>
+ <template v-if="f.editable"><el-dropdown-item command="category">校正分类</el-dropdown-item><el-dropdown-item command="versions">版本历史</el-dropdown-item><el-dropdown-item command="replace">替换内容</el-dropdown-item>
  <el-dropdown-item command="link">关联日程与日志</el-dropdown-item></template></template>
- <template v-if="f.editable"><el-dropdown-item command="rename">重命名</el-dropdown-item><el-dropdown-item command="move">移动</el-dropdown-item><el-dropdown-item command="delete" divided>删除</el-dropdown-item></template>
+ <template v-if="f.editable"><el-dropdown-item command="rename">重命名</el-dropdown-item><el-dropdown-item command="move">移动</el-dropdown-item><el-dropdown-item command="delete" divided>移入回收站</el-dropdown-item></template>
  </el-dropdown-menu></template></el-dropdown></template></el-table-column>
  <template #empty><el-empty :description="search||category||included?'没有匹配的资料':'上传文件后，将根据正文自动归类'" :image-size="84"/></template>
  </el-table>
@@ -393,6 +459,12 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 </section>
 </template>
 <style scoped>
+.life{max-height:60vh;overflow:auto;overflow-wrap:anywhere}
+.life p,.entry small{display:block;color:var(--el-text-color-secondary);margin:4px 0 12px}
+.life section{padding:12px 0}
+.entry{display:flex;align-items:center;border-bottom:1px solid var(--el-border-color-lighter);padding:12px 0;flex-wrap:wrap}
+.entry>div{flex:1;min-width:120px}
+.entry small{margin-bottom:0}
 .excerpt{line-height:1.6;font-size:13px;overflow-wrap:anywhere;margin-top:4px}
 .batchrow{display:grid;grid-template-columns:28px minmax(0,1fr) 32%;gap:8px;align-items:center;border-bottom:1px solid var(--tp-border);padding:9px 0;overflow-wrap:anywhere}
 

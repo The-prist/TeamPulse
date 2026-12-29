@@ -37,7 +37,7 @@ public class Library {
         long me=uid();
         return db.query("""
             SELECT id,parent_id,name,kind,category,bytes_count,revision,owner_id,updated_at
-            FROM library_item WHERE space_key=? ORDER BY kind='folder' DESC,updated_at DESC,name
+            FROM library_item WHERE trash_at IS NULL AND space_key=? ORDER BY kind='folder' DESC,updated_at DESC,name
             """,(r,i)->new Item(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
             r.getInt(6),r.getInt(7),space.leader||r.getLong(8)==me,r.getString(9)),key);
     }
@@ -76,7 +76,7 @@ public class Library {
         for(var p:doc.passages())args.add(new Object[]{id,++seq,p.locator(),p.body(),String.join("\n",p.entities())});
         db.batchUpdate("INSERT INTO library_passage(item_id,seq,locator,body,entities) VALUES(?,?,?,?,?)",args);
     }
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String create(String key,String parent,String filename,byte[] bytes,String replace){
         String title=name(filename);
         String type=bytes==null?"folder":kind(title);
@@ -87,6 +87,7 @@ public class Library {
         if(replace!=null){
             var old=find(items,replace,true);
             if(doc==null||!old.kind.equals(type))throw invalid("替换文件须与原格式一致");
+            snapshot(replace);
             db.update("UPDATE library_item SET original=?,bytes_count=?,category=IF(manual,category,?),revision=revision+1 WHERE id=?",
                 bytes,bytes.length,doc.category(),replace);
             index(replace,doc);
@@ -101,7 +102,7 @@ public class Library {
         if(doc!=null)index(id,doc);
         return id;
     }
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void edit(String key,String id,Edit e){
         var items=lock(key);
         var item=find(items,id,true);
@@ -115,21 +116,86 @@ public class Library {
                 title,parent,e.category==null?item.category:e.category.strip(),e.category!=null,id);
         }catch(DuplicateKeyException x){throw invalid("目标位置已有同名项目");}
     }
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void delete(String key,String id){
         var items=lock(key);
         find(items,id,true);
         if(items.stream().anyMatch(i->i.parent.equals(id)))throw invalid("请先移出目录中的内容");
-        db.update("DELETE FROM library_item WHERE id=?",id);
+        db.update("UPDATE library_item SET trash_at=NOW(),trash_slot=id WHERE id=?",id);
     }
+    private void snapshot(String id){
+        db.update("""
+            INSERT INTO library_version(item_id,revision,name,category,manual,bytes_count,original)
+            SELECT id,revision,name,category,manual,bytes_count,original FROM library_item WHERE id=?
+            """,id);
+    }
+    record Version(int revision,String name,String category,int size,String saved){}
+    List<Version> versions(String key,String id){
+        find(list(key),id,true);
+        return db.query("""
+            SELECT revision,name,category,bytes_count,saved_at FROM library_version
+            WHERE item_id=? ORDER BY revision DESC
+            """,(r,i)->new Version(r.getInt(1),r.getString(2),r.getString(3),r.getInt(4),r.getString(5)),id);
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void revert(String key,String id,int revision){
+        var item=find(lock(key),id,true);
+        var history=db.query("SELECT original FROM library_version WHERE item_id=? AND revision=?",
+            (r,i)->r.getBytes(1),id,revision);
+        if(history.isEmpty())throw BizException.of(ErrorCode.NOT_FOUND);
+        var doc=parse(item.kind,history.get(0));
+        snapshot(id);
+        db.update("""
+            UPDATE library_item f JOIN library_version v ON f.id=v.item_id
+            SET f.original=v.original,f.category=v.category,f.manual=v.manual,
+                f.bytes_count=v.bytes_count,f.revision=f.revision+1
+            WHERE f.id=? AND v.revision=?
+            """,id,revision);
+        index(id,doc);
+    }
+    record Deleted(String id,String name,String parent,String removed){}
+    List<Deleted> trash(String key){
+        var space=access(key);
+        return db.query("""
+            SELECT id,name,parent_id,trash_at FROM library_item
+            WHERE space_key=? AND trash_at IS NOT NULL AND (owner_id=? OR ?)
+            ORDER BY trash_at DESC,name
+            """,(r,i)->new Deleted(r.getString(1),r.getString(2),r.getString(3),r.getString(4)),key,uid(),space.leader);
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void recycle(String key,String id,boolean purge){
+        var items=lock(key);
+        var entry=trash(key).stream().filter(t->t.id.equals(id)).findFirst()
+            .orElseThrow(()->BizException.of(ErrorCode.NOT_FOUND));
+        if(purge){
+            db.update("DELETE FROM library_item WHERE id=? AND trash_at IS NOT NULL",id);
+            return;
+        }
+        String parent=items.stream().anyMatch(i->i.id.equals(entry.parent))?entry.parent:"";
+        try{
+            db.update("UPDATE library_item SET trash_at=NULL,trash_slot='',parent_id=? WHERE id=?",parent,id);
+        }catch(DuplicateKeyException e){throw invalid("恢复位置已有同名项目，请先重命名或移走该项目");}
+    }
+    List<List<String>> duplicates(String key){
+        access(key);
+        return db.query("""
+            SELECT id,HEX(digest) FROM library_item
+            WHERE space_key=? AND trash_at IS NULL AND digest IS NOT NULL ORDER BY digest,updated_at,id
+            """,rs->{
+                Map<String,List<String>> groups=new LinkedHashMap<>();
+                while(rs.next())groups.computeIfAbsent(rs.getString(2),k->new ArrayList<>()).add(rs.getString(1));
+                return groups.values().stream().filter(g->g.size()>1).toList();
+            },key);
+    }
+
     record Binary(String name,byte[] bytes){}
     Binary download(String key,String id){
         var item=find(list(key),id,false);
         if(item.kind.equals("folder"))throw invalid("请选择文件");
-        return new Binary(item.name,db.queryForObject("SELECT original FROM library_item WHERE id=? AND space_key=?",byte[].class,id,key));
+        return new Binary(item.name,db.queryForObject("SELECT original FROM library_item WHERE trash_at IS NULL AND id=? AND space_key=?",byte[].class,id,key));
     }
     // 团队共享是显式发布一份副本，不改变个人文件的权限或自动同步后续修改。
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String share(String key,String id,String target){
         if(!target.startsWith("t")||!key.startsWith("p"))throw invalid("仅支持个人文件共享到团队");
         access(target);
@@ -150,7 +216,7 @@ public class Library {
         List<Hit> hits=new ArrayList<>();
         String sql="""
             SELECT f.id,p.locator,p.body FROM library_item f JOIN library_passage p ON f.id=p.item_id
-            WHERE f.space_key=? ORDER BY f.id,p.seq
+            WHERE f.trash_at IS NULL AND f.space_key=? ORDER BY f.id,p.seq
             """;
         db.query(sql,(org.springframework.jdbc.core.ResultSetExtractor<Void>) rs->{
             String lastId="",lastLoc="",tail="",found="";
@@ -177,7 +243,7 @@ public class Library {
 
     record Change(String id,int revision,String parent,String category) {}
     record Batch(List<Change> changes,String destination,boolean move) {}
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void organize(String key,Batch batch){
         var items=new ArrayList<>(lock(key));
         if(batch.changes()==null||batch.changes().isEmpty()||batch.changes().size()>60)
@@ -224,7 +290,7 @@ public class Library {
               AND s.creator_id=? AND IFNULL(s.team_id,0)=? AND s.deleted=0
             LEFT JOIN worklog w ON l.target_kind='worklog' AND w.worklog_id=l.target_id
               AND w.creator_id=? AND IFNULL(w.related_team_id,0)=? AND w.deleted=0
-            WHERE f.space_key=? AND (s.schedule_id IS NOT NULL OR w.worklog_id IS NOT NULL) AND f.id IN (
+            WHERE f.trash_at IS NULL AND f.space_key=? AND (s.schedule_id IS NOT NULL OR w.worklog_id IS NOT NULL) AND f.id IN (
             """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY summary",String.class,args.toArray());
     }
 
@@ -235,7 +301,7 @@ public class Library {
         String sql="""
             SELECT f.id,f.name,f.category,f.revision,p.seq,p.locator,p.body,p.entities
             FROM library_item f JOIN library_passage p ON f.id=p.item_id
-            WHERE f.space_key=? AND f.id IN (
+            WHERE f.trash_at IS NULL AND f.space_key=? AND f.id IN (
             """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY f.name,f.id,p.seq";
         var rows=db.query(sql,(r,n)->new Row(r.getString(1),r.getString(2),r.getString(3),r.getInt(4),
             r.getInt(5),r.getString(6),r.getString(7),Arrays.stream(r.getString(8).split("\n")).filter(s->!s.isBlank()).toList()),args.toArray());
@@ -255,7 +321,7 @@ public class Library {
         var linked=db.query("SELECT target_kind,target_id FROM library_link WHERE item_id=?",(r,n)->r.getString(1)+r.getLong(2),id);
         return targets(key).stream().filter(l->linked.contains(l.kind+l.target)).toList();
     }
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void link(String key,String id,String kind,long target,boolean remove){
         var item=find(lock(key),id,true);
         if(item.kind.equals("folder")||targets(key).stream().noneMatch(l->l.kind.equals(kind)&&l.target==target))
@@ -265,6 +331,6 @@ public class Library {
     }
     List<String> related(String key,String kind,long target){
         if(targets(key).stream().noneMatch(l->l.kind.equals(kind)&&l.target==target))return List.of();
-        return db.queryForList("SELECT f.id FROM library_item f JOIN library_link l ON f.id=l.item_id WHERE f.space_key=? AND target_kind=? AND target_id=?",String.class,key,kind,target);
+        return db.queryForList("SELECT f.id FROM library_item f JOIN library_link l ON f.id=l.item_id WHERE f.trash_at IS NULL AND f.space_key=? AND target_kind=? AND target_id=?",String.class,key,kind,target);
     }
 }
