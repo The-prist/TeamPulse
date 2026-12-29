@@ -67,7 +67,6 @@
                   placeholder="全部"
                   clearable
                   filterable
-
                 >
                   <el-option
                     v-for="u in users"
@@ -333,15 +332,12 @@ function resetQuery() {
   load()
 }
 
-/** 与后端一致：本人可删自己的，comment:manage 可删任意 */
 function canDelete(row) {
-  if (auth.role === 'auditor') return false
-  if (auth.hasPerm('comment:manage')) return true
-  const me = auth.user?.userId
-  return row && row.creatorId != null && me != null && row.creatorId === me
+  return auth.role !== 'auditor' && row.canDelete
 }
 
 async function removeComment(row) {
+  if (!canDelete(row)) return
   try {
     await ElMessageBox.confirm(`确定删除这条评论（#${row.commentId}）？删除后无法恢复。`, '删除评论', {
       type: 'warning',
@@ -363,9 +359,8 @@ async function removeComment(row) {
 }
 
 async function loadUsers() {
-  if (!auth.hasPerm('user:view')) return
   try {
-    users.value = (await userApi.options()) || []
+    users.value = (await userApi.authors()) || []
   } catch {
     users.value = []
   }

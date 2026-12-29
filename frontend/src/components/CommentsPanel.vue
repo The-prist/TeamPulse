@@ -28,9 +28,9 @@
               <span class="comment-time">{{ formatTime(comment.createTime) }}</span>
             </div>
             <div v-if="!readOnly" class="comment-actions">
-              <el-button 
-                type="text" 
-                size="small" 
+              <el-button
+                text type="primary"
+                size="small"
                 @click="showReplyForm(comment.commentId)"
                 :icon="ChatDotRound"
               >
@@ -42,9 +42,8 @@
               >
                 <template #reference>
                   <el-button 
-                    type="text" 
-                    size="small" 
-                    style="color: #f56c6c;"
+                    text type="danger"
+                    size="small"
                     :loading="deleting === comment.commentId"
                   >
                     删除
@@ -62,6 +61,7 @@
               :readonly="posting"
               type="textarea"
               :rows="2"
+              :aria-label="`回复 ${comment.nickname || comment.creatorId}`"
               :placeholder="`回复 ${comment.nickname || comment.creatorId}...`"
             />
             <div class="reply-actions">
@@ -92,9 +92,8 @@
                   >
                     <template #reference>
                       <el-button 
-                        type="text" 
-                        size="small" 
-                        style="color: #f56c6c; font-size: 12px;"
+                        text type="danger"
+                        size="small"
                         :loading="deleting === reply.commentId"
                       >
                         删除
@@ -123,6 +122,7 @@
         :readonly="!!loadError || posting"
         type="textarea"
         :rows="3"
+        aria-label="新评论"
         :placeholder="mode === 'schedule' ? '对此日程发表评论...' : '写下你的评论...'"
       />
       <div style="text-align:right;margin-top:8px">
@@ -137,7 +137,6 @@
 import { ref, watch, onMounted, computed } from 'vue'
 import { filterSensitiveWords } from '@/utils/sensitive'
 import { noLongerAvailable } from '@/utils/listHistory'
-import { useAuthStore } from '@/stores/auth'
 import { commentApi } from '@/api'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound } from '@element-plus/icons-vue'
@@ -151,8 +150,7 @@ const props = defineProps({
   relatedId: { type: [String, Number], required: true }
 })
 
-const auth = useAuthStore()
-const canDelete = comment => !props.readOnly && (auth.hasPerm('comment:manage') || comment.creatorId === auth.userId)
+const canDelete = comment => !props.readOnly && comment.canDelete
 const loadError = ref('')
 function failed(error) {
   if (!noLongerAvailable(error)) return false
@@ -243,7 +241,7 @@ async function submit(){
 
 // 显示回复表单
 function showReplyForm(commentId) {
-  if (posting.value || replyingTo.value === commentId) return
+  if (props.readOnly || posting.value || replyingTo.value === commentId) return
   if (replyContent.value) return ElMessage.warning('请先处理已有的回复草稿')
   replyingTo.value = commentId
   replyContent.value = ''
@@ -324,109 +322,98 @@ onMounted(load)
   border-radius: 8px;
 }
 
-.comment-header {
+.comment-header, .reply-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 8px;
 }
 
-.comment-meta {
+.comment-meta, .reply-meta {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  min-width: 0;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
-.comment-author {
-  font-weight: 500;
-  color: #303133;
+.comment-author, .reply-author {
+  color: var(--tp-ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
-.comment-time {
-  color: #909399;
+.comment-time, .reply-time {
+  color: var(--tp-muted);
   font-size: 12px;
+  white-space: nowrap;
 }
 
-.comment-actions {
+.comment-actions, .reply-actions {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
 }
 
-.comment-content {
+.comments .el-button + .el-button { margin-left: 0; }
+.comments .el-button { min-height: 32px; }
+
+.comment-content, .reply-content {
   white-space: pre-wrap;
   line-height: 1.6;
-  color: #606266;
-  margin-bottom: 12px;
+  color: var(--tp-ink);
+  overflow-wrap: anywhere;
 }
 
 .reply-form {
   margin-top: 12px;
   padding: 12px;
-  background-color: #f8f9fa;
+  background-color: var(--tp-bg-subtle);
   border-radius: 6px;
 }
 
-.reply-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+.reply-form .reply-actions {
   margin-top: 8px;
 }
 
 .replies-list {
   margin-top: 12px;
   padding-left: 16px;
-  border-left: 2px solid #e4e7ed;
+  border-left: 2px solid var(--tp-line);
 }
 
 .reply-item {
   padding: 8px 0;
-  border-bottom: 1px solid #f0f2f5;
+  border-bottom: 1px solid var(--tp-line);
 }
 
 .reply-item:last-child {
   border-bottom: none;
 }
 
-.reply-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 4px;
-}
-
-.reply-meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.reply-actions {
-  display: flex;
-  gap: 4px;
-}
-
 .reply-author {
-  font-weight: 500;
-  color: #409eff;
-  font-size: 13px;
-}
-
-.reply-time {
-  color: #909399;
-  font-size: 11px;
+  color: var(--tp-accent);
+  font-size: 14px;
 }
 
 .reply-content {
-  white-space: pre-wrap;
-  line-height: 1.5;
-  color: #606266;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .composer { 
   margin-top: 16px;
   padding-top: 16px;
-  border-top: 1px solid #e4e7ed;
+  border-top: 1px solid var(--tp-line);
+}
+
+@media (max-width: 520px) {
+  .comment-card :deep(.el-card__body) { padding: 12px; }
+  .replies-list { padding-left: 10px; }
+  .reply-form { padding: 8px; }
+  .comments .el-button { min-height: 36px; }
 }
 </style>

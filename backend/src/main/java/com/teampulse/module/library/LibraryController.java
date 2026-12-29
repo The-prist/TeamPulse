@@ -52,8 +52,9 @@ public class LibraryController {
     }
     @PostMapping("/{key}/folder")
     @Audited(module="library",action="library.folder")
-    public ApiResponse<?> folder(@PathVariable String key,@RequestParam String name,@RequestParam(defaultValue="") String parent){
-        return ok(lib.create(key,parent,name,null,null));
+    public ApiResponse<?> folder(@PathVariable String key,@RequestParam String name,@RequestParam(defaultValue="") String parent,
+            @RequestBody(required=false) Library.FolderRequest request){
+        return ok(lib.createFolder(key,parent,name,request));
     }
     @PostMapping("/{key}/upload")
     @Audited(module="library",action="library.upload")

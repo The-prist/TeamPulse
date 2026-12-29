@@ -66,8 +66,14 @@ export async function command(input, auth, space, folder, config) {
   if (/^(新建|创建|建一个|添加)(一个)?文件夹/.test(q)) {
     const name = q.replace(/^(新建|创建|建一个|添加)(一个)?文件夹[：:\s]*(叫做|名为|叫)?/,'').trim().replace(/^[“「]|[”」]$/g,'')
     if (!name) return {text:'请输入文件夹名称，例如「新建文件夹 项目归档」。'}
-    return plan('创建文件夹','位置  '+space.name+' / '+(folder?.name||'根目录')+'\n名称  '+name,
-      '/library/'+space.key+'/folder',null,'/u/library',{name,parent:folder?.id||''})
+    if (folder && (!folder.snapshot || !folder.expectedPath)) return {text:'目录已变化，请刷新文件列表并重新选择保存位置。'}
+    const proposal = plan('创建文件夹','位置  '+space.name+' / '+(folder?.path||'根目录')+'\n名称  '+name,
+      '/library/'+space.key+'/folder',{expectedPath:folder?.expectedPath||[]},'/u/library',{name,parent:folder?.id||''})
+    if (folder) {
+      proposal.action.checkIds = [folder.id]
+      proposal.action.snapshot = folder.snapshot
+    }
+    return proposal
   }
   if (/^(新建|写一篇|记录|添加|创建|写)(工作)?日志/.test(q)) {
     const content=q.replace(/^(新建|写一篇|记录|添加|创建|写)(工作)?日志[：:\s]*/,'').trim()

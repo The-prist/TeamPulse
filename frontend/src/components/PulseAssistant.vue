@@ -95,18 +95,30 @@ const followingPage = ref(true)
 const picked = ref([]), includeSubfolders=ref(true)
 const selected = computed(()=>focus.value==='selection')
 const target = computed(()=>files.value.find(f=>f.id===focus.value))
+const filesById = computed(()=>new Map(files.value.map(f=>[f.id,f])))
+function filePath(id){
+  const segments=[]
+  const seen=new Set()
+  while(id){
+    const item=filesById.value.get(id)
+    if(!item||seen.has(id))return null
+    seen.add(id)
+    segments.push({id,name:item.name})
+    id=item.parent
+  }
+  return segments.reverse()
+}
 const folder = computed(()=>{
-  if (target.value?.kind==='folder') return target.value
-  const id=target.value?.parent || (selected.value && followingPage.value ? pageSnapshot.value?.parent : '')
-  return id ? files.value.find(f=>f.kind==='folder' && f.id===id) : null
+  const id=selected.value ? (followingPage.value && pageSnapshot.value?.parent)
+    : target.value && target.value.kind!=='folder' ? target.value.parent : focus.value
+  if(!id)return null
+  return {id,path:pathById.value.get(id),expectedPath:filePath(id),snapshot:librarySnapshot(files.value,[id])}
 })
 const pathById = computed(()=>{
-  const filesById=new Map(files.value.map(f=>[f.id,f]))
   const paths=new Map()
   for(const file of files.value){
-    const path=[file.name]
-    for(let p=filesById.get(file.parent);p;p=filesById.get(p.parent))path.unshift(p.name)
-    paths.set(file.id,path.join(' / '))
+    const path=filePath(file.id)
+    paths.set(file.id,path?path.map(p=>p.name).join(' / '):file.name)
   }
   return paths
 })
@@ -132,19 +144,21 @@ const docs = computed(()=>scopedDocs(files.value))
 async function checkScope(){
   requireCurrentScope()
   const spaceKey=key.value
+  const destination=folder.value
   const ids=docs.value.map(f=>f.id)
   const expected=librarySnapshot(files.value,ids)
   const current=await http.get('/library/'+spaceKey,config())
   requireCurrentScope()
   if(spaceKey!==key.value)throw Error('空间已切换，请核对资料。')
+  if(destination)requireSameFiles(destination.snapshot,current,[destination.id])
   requireSameFiles(expected,current,scopedDocs(current).map(f=>f.id))
 }
 function resultTarget(){
   const parent=folder.value?.id||''
   return {
     space:key.value, parent,
-    saveAt:space.value.name+' / '+(pathById.value.get(parent)||'根目录'),
-    parentSnapshot:parent?librarySnapshot(files.value,[parent]):null
+    saveAt:space.value.name+' / '+(folder.value?.path||'根目录'),
+    parentSnapshot:folder.value?.snapshot
   }
 }
 const tips = computed(()=>mode.value==='docs' ? [
@@ -451,14 +465,21 @@ async function commit(){
   pending.value=null
   await run('正在保存',async()=>{
     const library=a.route==='/u/library'
+    if(library&&mode.value==='docs')requireCurrentScope()
     if(library&&a.checkIds?.length){
       const current=await http.get('/library/'+a.space,config())
+      if(mode.value==='docs')requireCurrentScope()
       requireSameFiles(a.snapshot,current,a.checkIds)
     }
     const opts={...config(),params:a.params}
     if(a.payload instanceof FormData)opts.headers={'Content-Type':'multipart/form-data'}
-    if(a.method==='put')await http.put(a.path,a.payload,opts)
-    else await http.post(a.path,a.payload,opts)
+    try{
+      if(a.method==='put')await http.put(a.path,a.payload,opts)
+      else await http.post(a.path,a.payload,opts)
+    }catch(e){
+      if(library&&a.payload?.expectedPath&&e.code===409)throw new LibraryScopeChanged(e.message)
+      throw e
+    }
     if(!valid())return
     const savedKey=a.space||key.value
     const parent=a.parent||a.params?.parent
@@ -655,7 +676,7 @@ function send(){
       <div class="plan-heading"><b>{{plan.modelPlanned?'模型规划':'任务预览'}}</b>
         <HelpTip label="检索范围" text="只在下方列出的资料范围内检索。留空时使用全部所选文件，填写关键词后可先预览命中项。执行计划只会生成回复，不会自动保存。"/>
       </div>
-      <div class="scope-name">{{space?.name}} / {{scopeLabel}}（{{docs.length}} 份）</div>
+      <div class="scope-name">{{space?.name}} / {{selected && folder?.path ? folder.path + ' / ' : ''}}{{scopeLabel}}（{{docs.length}} 份）</div>
       <fieldset :disabled="!!busy">
         <legend>1　检索资料</legend>
         <label>关键词<input ref="planField" v-model="plan.keyword" maxlength="120" placeholder="留空使用全部所选资料"></label>

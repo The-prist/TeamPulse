@@ -81,6 +81,9 @@ public final class CommentDtos {
 
         private Long replyTo;
 
+        /** 当前查看者是否可删除这一条评论或回复。 */
+        private boolean canDelete;
+
         private LocalDateTime createTime;
 
         /** 子回复，仅顶层评论会有内容；预置空集合，前端免判空 */

@@ -26,6 +26,7 @@ import com.teampulse.module.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -51,8 +52,8 @@ import java.util.stream.Collectors;
  *   <li>设备存在性 / 是否禁用</li>
  *   <li>设备时钟漂移检查（防止把设备时间错乱记成考勤）</li>
  *   <li>HMAC 签名校验（防伪造）</li>
- *   <li>幂等检查（messageId / 员工+时间）+ nonce 防重放</li>
  *   <li>工号匹配系统用户（未匹配仍留痕，状态 INVALID）</li>
+ *   <li>幂等检查（messageId / 员工+时间）+ nonce 防重放</li>
  *   <li>判定签到/签退，并按考勤规则计算迟到/早退分钟数</li>
  *   <li>落库 + 立即重算当日汇总 + 下发 MQTT 回执</li>
  * </ol>
@@ -91,7 +92,7 @@ public class AttendanceService {
      * <p>除「报文无法解析」这类致命错误外，业务性失败也以 {@link DeviceMessages.AckMessage}
      * 的 code 返回，而不是抛异常——设备需要明确知道成功/失败原因。
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public DeviceMessages.AckMessage handlePunch(DeviceMessages.PunchMessage message, String source) {
         String deviceSn = trimToNull(message.getDeviceSn());
         String employeeNo = trimToNull(message.getEmployeeNo());
@@ -136,6 +137,7 @@ public class AttendanceService {
             }
         }
 
+        User user = lockEmployee(employeeNo, null);
         // --- 幂等：同一报文重复投递直接返回已有结果 ---
         String messageId = resolveMessageId(message, deviceSn, employeeNo, punchTimeText);
         AttendanceRecord existing = recordMapper.selectOne(Wrappers.<AttendanceRecord>lambdaQuery()
@@ -147,14 +149,7 @@ public class AttendanceService {
             return buildAck(existing, 0, "duplicate message, already processed");
         }
 
-        // 同一员工同一秒只允许一条记录（数据库唯一索引兜底，这里先给出友好提示）
-        boolean sameSecond = recordMapper.exists(Wrappers.<AttendanceRecord>lambdaQuery()
-                .eq(AttendanceRecord::getEmployeeNo, employeeNo)
-                .eq(AttendanceRecord::getPunchTime, punchTime));
-        if (sameSecond) {
-            attendanceMetrics.idempotentHit("employee_time");
-            throw BizException.of(ErrorCode.ATTENDANCE_DUPLICATE, "该员工在该时刻已有打卡记录");
-        }
+        requireUnusedPunchTime(user, employeeNo, punchTime);
 
         // --- 防重放 ---
         String nonce = trimToNull(message.getNonce());
@@ -163,7 +158,6 @@ public class AttendanceService {
         }
 
         LocalDate workDate = punchTime.toLocalDate();
-        User user = userMapper.findByEmployeeNo(employeeNo);
 
         // --- 判定签到 / 签退 ---
         long todayRecords = punchCount(user, employeeNo, workDate);
@@ -259,6 +253,31 @@ public class AttendanceService {
     // 二、手工补卡
     // ==================================================================
 
+    /**
+     * 设备、手工和审批按同一用户行串行写入，换工号也需要持有该行的锁。
+     * 最外层事务使用 READ_COMMITTED，等锁后再读流水和汇总可见前一笔已提交的数据。
+     */
+    private User lockEmployee(String employeeNo, Long applicantId) {
+        return userMapper.selectOne(Wrappers.<User>lambdaQuery()
+                .select(User::getUserId, User::getEmployeeNo)
+                .eq(User::getEmployeeNo, employeeNo)
+                .eq(applicantId != null, User::getUserId, applicantId)
+                .last("FOR UPDATE"));
+    }
+
+    private void requireUnusedPunchTime(User user, String employeeNo, LocalDateTime punchTime) {
+        // 先按稳定的账号判重，再兼容旧工号唯一键和未注册设备流水。
+        boolean sameUser = user != null && recordMapper.exists(Wrappers.<AttendanceRecord>lambdaQuery()
+                .eq(AttendanceRecord::getUserId, user.getUserId())
+                .eq(AttendanceRecord::getPunchTime, punchTime));
+        if (sameUser || recordMapper.exists(Wrappers.<AttendanceRecord>lambdaQuery()
+                .eq(AttendanceRecord::getEmployeeNo, employeeNo)
+                .eq(AttendanceRecord::getPunchTime, punchTime))) {
+            attendanceMetrics.idempotentHit("employee_time");
+            throw BizException.of(ErrorCode.ATTENDANCE_DUPLICATE);
+        }
+    }
+
     private long punchCount(User user, String employeeNo, LocalDate workDate) {
         var query = Wrappers.<AttendanceRecord>lambdaQuery().eq(AttendanceRecord::getWorkDate, workDate);
         if (user != null) {
@@ -269,20 +288,16 @@ public class AttendanceService {
         return recordMapper.selectCount(query);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AttendanceRecord manualPunch(AttendanceDtos.ManualPunchRequest request) {
         return manualPunch(request, null);
     }
 
     /** 审批保留申请时的身份与工号，工号变更后不能给新持有人补卡。 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AttendanceRecord manualPunch(AttendanceDtos.ManualPunchRequest request, Long applicantId) {
         String employeeNo = request.getEmployeeNo().trim();
-        var target = Wrappers.<User>lambdaQuery().select(User::getUserId, User::getEmployeeNo)
-                .eq(User::getEmployeeNo, employeeNo)
-                .eq(applicantId != null, User::getUserId, applicantId)
-                .last("FOR UPDATE");
-        User user = userMapper.selectOne(target);
+        User user = lockEmployee(employeeNo, applicantId);
         if (user == null && applicantId != null) {
             throw BizException.of(ErrorCode.CONFLICT, "申请人的工号已变更或账号已移除。请核对后驳回原申请，由本人重新申请。");
         }
@@ -296,6 +311,7 @@ public class AttendanceService {
         } catch (Exception ex) {
             throw BizException.of(ErrorCode.BAD_REQUEST, "打卡时间格式应为 yyyy-MM-dd HH:mm:ss");
         }
+        requireUnusedPunchTime(user, employeeNo, punchTime);
         LocalDate workDate = punchTime.toLocalDate();
 
         long todayRecords = punchCount(user, employeeNo, workDate);
@@ -323,7 +339,7 @@ public class AttendanceService {
         record.setLateMinutes(lateMinutes);
         record.setEarlyLeaveMinutes(earlyLeaveMinutes);
         record.setSource(SOURCE_MANUAL);
-        record.setMessageId("MANUAL-" + employeeNo + "-" + punchTime.format(PUNCH_TIME_FORMAT));
+        record.setMessageId("MANUAL:USER:" + user.getUserId() + ":" + punchTime.format(PUNCH_TIME_FORMAT));
         record.setSignVerified(1);
         record.setRemark(request.getRemark());
         record.setCreatedAt(LocalDateTime.now());

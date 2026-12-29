@@ -4,16 +4,16 @@
       <template #header>
          <div class="header-container">
            <div class="header-left">
-             <el-button type="text" @click="goBack" class="back-btn">
+             <el-button text @click="goBack" class="back-btn">
                <el-icon><ArrowLeft /></el-icon> 返回
              </el-button>
              <span class="header-title">看板详情</span>
            </div>
-           <div class="header-actions">
-             <el-button type="primary" size="small" v-if="canManage" @click="openAddItem">
+           <div v-if="canManage" class="header-actions">
+             <el-button type="primary" size="small" @click="openAddItem">
                <el-icon><Plus /></el-icon> 添加卡片
              </el-button>
-             <el-button type="danger" size="small" v-if="canManage" @click="deleteKanban">
+             <el-button type="danger" size="small" @click="deleteKanban">
                <el-icon><Delete /></el-icon> 删除看板
              </el-button>
            </div>
@@ -55,17 +55,16 @@
             <el-tag size="small">{{ getColumnItemCount(column.columnId) }}</el-tag>
           </div>
           <div class="column-content">
-            <div 
-              v-for="item in getColumnItems(column.columnId)" 
-              :key="item.itemId" 
+            <button
+              v-for="item in getColumnItems(column.columnId)"
+              :key="item.itemId"
+              type="button"
               class="kanban-item"
               @click="viewItemDetail(item)"
             >
-              <div class="item-title">{{ filterSensitiveWords(item.title || '无标题') }}</div>
-              <div class="item-meta">
-                <el-tag size="small" v-if="item.scheduleId">关联日程</el-tag>
-              </div>
-            </div>
+              <span class="item-title">{{ filterSensitiveWords(item.title || '无标题') }}</span>
+              <el-tag size="small" v-if="item.scheduleId">关联日程</el-tag>
+            </button>
             <div v-if="getColumnItems(column.columnId).length === 0" class="empty-column">
               暂无卡片
             </div>
@@ -75,8 +74,9 @@
     </div>
 
     <!-- 添加卡片对话框 -->
-    <el-dialog v-model="showAddItemDialog" title="添加卡片" width="500px">
-      <el-form :model="itemForm" label-width="80px" ref="itemFormRef">
+    <el-dialog v-model="showAddItemDialog" title="添加卡片" width="500px"
+               :close-on-click-modal="!submitting" :close-on-press-escape="!submitting" :show-close="!submitting">
+      <el-form :model="itemForm" label-position="top" ref="itemFormRef" :disabled="submitting">
         <p class="link-hint">卡片沿用日程标题。选择待办、进行中或已完成时，日程及其他看板中的状态会同步更新。</p>
         <el-form-item label="所属列" prop="columnId" required>
           <el-select v-model="itemForm.columnId" placeholder="请选择列">
@@ -108,7 +108,7 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button @click="showAddItemDialog = false">取消</el-button>
+          <el-button :disabled="submitting" @click="showAddItemDialog = false">取消</el-button>
           <el-button type="primary" @click="submitItem" :loading="submitting">确定</el-button>
         </div>
       </template>
@@ -330,7 +330,7 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
 .link-hint { margin:0 0 16px; color:var(--tp-muted); line-height:1.65 }
 .kanban-info,.kanban-item { overflow-wrap:anywhere }
 .kanban-detail {
-  padding: 20px;
+  min-width: 0;
 }
 
 .header-card {
@@ -339,25 +339,29 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
 
 .header-container {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
 }
 
 .header-left {
   display: flex;
+  flex-shrink: 0;
+  white-space: nowrap;
   align-items: center;
   gap: 12px;
 }
 
 .back-btn {
-  color: #606266;
+  color: var(--tp-muted);
   font-size: 14px;
   padding: 8px 12px;
 }
 
 .back-btn:hover {
-  color: #409eff;
-  background-color: #ecf5ff;
+  color: var(--tp-accent);
+  background-color: var(--tp-tint);
 }
 
 .header-title {
@@ -367,8 +371,12 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
+
+.header-actions .el-button + .el-button { margin-left: 0; }
+.header-actions .el-button { min-height: 32px; }
 
 .kanban-info {
   padding: 10px 0;
@@ -378,32 +386,28 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
   font-weight: 600;
   font-size: 24px;
   margin-bottom: 12px;
-  color: #303133;
+  color: var(--tp-ink);
 }
 
 .meta {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 8px 20px;
   margin-bottom: 12px;
-  color: #606266;
+  color: var(--tp-muted);
   font-size: 14px;
 }
 
 .description {
   margin-bottom: 12px;
-  color: #606266;
+  color: var(--tp-ink);
   line-height: 1.5;
 }
 
 .stats {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
-}
-
-.err {
-  color: #f56c6c;
-  text-align: center;
-  padding: 20px;
 }
 
 /* 看板样式 */
@@ -423,9 +427,10 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
 
 .column {
   flex: 0 0 300px;
-  background: var(--tp-bg-card);
+  min-width: 0;
+  background: var(--tp-surface);
   border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--tp-shadow-card);
   display: flex;
   flex-direction: column;
   max-height: 600px;
@@ -437,7 +442,8 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: #fafafa;
+  background: var(--tp-surface);
+  gap: 8px;
   border-radius: 8px 8px 0 0;
 }
 
@@ -445,7 +451,8 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: #303133;
+  color: var(--tp-ink);
+  overflow-wrap: anywhere;
 }
 
 .column-content {
@@ -455,38 +462,41 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
 }
 
 .kanban-item {
-  background: var(--tp-bg-card);
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  background: var(--tp-surface);
   border: 1px solid var(--tp-border);
   border-radius: 6px;
   padding: 12px;
   margin-bottom: 12px;
   cursor: pointer;
-  transition: all 0.3s ease;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  box-shadow: var(--tp-shadow-card);
 }
 
 .kanban-item:hover {
-  border-color: #409eff;
-  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.2);
-  transform: translateY(-2px);
+  border-color: var(--tp-accent);
+  box-shadow: var(--tp-shadow-hover);
+}
+
+.kanban-item:focus-visible {
+  outline: 2px solid var(--tp-accent);
+  outline-offset: 2px;
 }
 
 .item-title {
+  display: block;
   font-weight: 500;
-  color: #303133;
+  color: var(--tp-ink);
   margin-bottom: 8px;
   line-height: 1.4;
 }
 
-.item-meta {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
 .empty-column {
   text-align: center;
-  color: #909399;
+  color: var(--tp-muted);
   padding: 40px 20px;
   font-style: italic;
 }
@@ -497,8 +507,19 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
 
 /* 响应式设计 */
 @media (max-width: 768px) {
-  .kanban-detail {
+  .kanban-board {
     padding: 10px;
+    min-height: 0;
+  }
+
+  .header-actions {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+
+  .header-actions .el-button {
+    min-height: 36px;
+    flex: 1 1 auto;
   }
   
   .columns-container {
@@ -506,7 +527,7 @@ const canManage = computed(() => !loading.value && !error.value && !!detail.kanb
   }
   
   .column {
-    flex: 0 0 250px;
+    flex: 0 0 min(100%, 280px);
   }
   
   .meta {

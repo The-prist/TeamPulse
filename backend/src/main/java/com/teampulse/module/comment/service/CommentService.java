@@ -12,6 +12,7 @@ import com.teampulse.module.comment.mapper.CommentMapper;
 import com.teampulse.module.user.entity.User;
 import com.teampulse.module.user.mapper.UserMapper;
 import com.teampulse.security.LoginUser;
+import com.teampulse.module.rbac.service.DataScope;
 import com.teampulse.module.rbac.service.DataScopeService;
 import com.teampulse.module.rbac.service.CollaborationAccess;
 import com.teampulse.security.SecurityUtils;
@@ -118,21 +119,25 @@ public class CommentService {
     /**
      * 删除评论（逻辑删除），仅作者或有权管理该作者所在范围的人员。
      *
-     * <p>直接回复仅级联删除当前人能管理的部分，范围外的回复由 tree 提升为顶层。
+     * <p>仅级联删除同一讨论中当前人能管理的回复，其余回复成为新的顶层评论。
      */
     @Transactional
     public void delete(Long commentId, Long operatorId) {
         Comment comment = getOrThrow(commentId);
-        boolean canManage = SecurityUtils.hasPermission(Perms.COMMENT_MANAGE);
-        var scope = dataScopeService.current();
-        if (!Objects.equals(comment.getCreatorId(), operatorId)
-                && !(canManage && scope.includes(comment.getCreatorId()))) {
+        DataScope scope = deletableAuthors(operatorId);
+        if (!scope.includes(comment.getCreatorId())) {
             throw BizException.of(ErrorCode.FORBIDDEN, "只有评论作者或管理员可以删除该评论");
         }
         commentMapper.deleteById(commentId);
-        var replies = canManage ? dataScopeService.query(scope, Comment::getCreatorId)
-                : Wrappers.<Comment>lambdaQuery().eq(Comment::getCreatorId, operatorId);
-        commentMapper.delete(replies.eq(Comment::getReplyTo, commentId));
+        commentMapper.delete(dataScopeService.query(scope, Comment::getCreatorId)
+                .eq(Comment::getRelatedType, comment.getRelatedType())
+                .eq(Comment::getRelatedId, comment.getRelatedId())
+                .eq(Comment::getReplyTo, commentId));
+        commentMapper.update(null, Wrappers.<Comment>lambdaUpdate()
+                .eq(Comment::getRelatedType, comment.getRelatedType())
+                .eq(Comment::getRelatedId, comment.getRelatedId())
+                .eq(Comment::getReplyTo, commentId)
+                .set(Comment::getReplyTo, null));
         log.info("删除评论: commentId={}, operatorId={}", commentId, operatorId);
     }
 
@@ -278,8 +283,8 @@ public class CommentService {
         for (CommentDtos.CommentVO vo : vos) {
             CommentDtos.CommentVO parent = vo.getReplyTo() == null ? null : index.get(vo.getReplyTo());
             if (parent == null) {
-                // 父评论被删除（逻辑删除后查不到）时把子回复提到顶层，
-                // 否则这串讨论会从页面上整段消失，用户只看到「评论数量对不上」
+                // 旧数据可能仍引用已删除的父评论，对外始终返回有效挂载点。
+                vo.setReplyTo(null);
                 roots.add(vo);
             } else {
                 parent.getChildren().add(vo);
@@ -312,7 +317,27 @@ public class CommentService {
         if (!relatedType.equals(parent.getRelatedType()) || !Objects.equals(parent.getRelatedId(), relatedId)) {
             throw BizException.of(ErrorCode.BAD_REQUEST, "不能回复其他日程或日志下的评论");
         }
-        return parent.getReplyTo() != null ? parent.getReplyTo() : parent.getCommentId();
+        if (parent.getReplyTo() == null) {
+            return parent.getCommentId();
+        }
+        Comment root = commentMapper.selectById(parent.getReplyTo());
+        if (root != null && relatedType.equals(root.getRelatedType()) && relatedId.equals(root.getRelatedId())) {
+            return root.getCommentId();
+        }
+        // 兼容旧版仅在页面上提升的孤立回复，修复挂载点后，新回复归到当前讨论。
+        commentMapper.update(null, Wrappers.<Comment>lambdaUpdate()
+                .eq(Comment::getCommentId, parent.getCommentId())
+                .eq(Comment::getReplyTo, parent.getReplyTo())
+                .set(Comment::getReplyTo, null));
+        return parent.getCommentId();
+    }
+
+    /** 管理范围包含本人。无管理权限时只允许删除本人评论，每次请求统一解析一次。 */
+    private DataScope deletableAuthors(Long viewerId) {
+        if (SecurityUtils.hasPermission(Perms.COMMENT_MANAGE)) {
+            return dataScopeService.current();
+        }
+        return DataScope.ofUsers(viewerId == null ? Set.of() : Set.of(viewerId));
     }
 
     /** 实体转 VO，并一次性批量补齐评论人昵称/头像 */
@@ -333,6 +358,7 @@ public class CommentService {
         LoginUser viewer = SecurityUtils.currentUserOrNull();
         Long viewerId = viewer == null ? null : viewer.getUserId();
         boolean viewerIsAdmin = viewer != null && viewer.isSysAdmin();
+        DataScope deletable = deletableAuthors(viewerId);
 
         List<CommentDtos.CommentVO> vos = new ArrayList<>(comments.size());
         for (Comment comment : comments) {
@@ -352,6 +378,7 @@ public class CommentService {
             boolean visibleOriginal = viewerIsAdmin || Objects.equals(viewerId, comment.getCreatorId());
             vo.setOriginalContent(visibleOriginal ? comment.getOriginalContent() : null);
             vo.setReplyTo(comment.getReplyTo());
+            vo.setCanDelete(deletable.includes(comment.getCreatorId()));
             vo.setCreateTime(comment.getCreatedAt());
             vos.add(vo);
         }

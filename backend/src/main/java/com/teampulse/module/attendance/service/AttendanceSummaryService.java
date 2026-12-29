@@ -14,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 考勤日汇总服务。
@@ -42,12 +44,15 @@ public class AttendanceSummaryService {
      */
     @Transactional
     public AttendanceDaily rebuild(Long userId, String employeeNo, LocalDate workDate) {
-        List<AttendanceRecord> records = recordMapper.selectList(Wrappers.<AttendanceRecord>lambdaQuery()
+        List<AttendanceRecord> raw = recordMapper.selectList(Wrappers.<AttendanceRecord>lambdaQuery()
                 // 工号可调整及重新分配，同一人的历史流水始终以用户 ID 归属。
                 .eq(AttendanceRecord::getUserId, userId)
                 .eq(AttendanceRecord::getWorkDate, workDate)
                 .ne(AttendanceRecord::getStatus, AttendanceCalculator.STATUS_INVALID)
-                .orderByAsc(AttendanceRecord::getPunchTime));
+                .orderByAsc(AttendanceRecord::getPunchTime, AttendanceRecord::getId));
+        // 旧库中可能已有换号前后的同秒流水。保留原始记录，仅用最先写入的一条计算签退和早退。
+        Set<LocalDateTime> seen = new HashSet<>();
+        List<AttendanceRecord> records = raw.stream().filter(r -> seen.add(r.getPunchTime())).toList();
 
         AttendanceRule rule = ruleService.getOrNull();
         boolean workDay = rule != null && AttendanceCalculator.isWorkDay(workDate, rule.getWorkDays());

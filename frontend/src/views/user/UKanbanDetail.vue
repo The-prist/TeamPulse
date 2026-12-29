@@ -90,19 +90,19 @@
               </div>
               <div class="filter-item">
                 <el-icon class="filter-icon"><Filter /></el-icon>
-                <el-select v-model="q.columnId" clearable placeholder="选择列" class="filter-select">
+                <el-select v-model="q.columnId" clearable aria-label="按列筛选" placeholder="选择列" class="filter-select">
                   <el-option v-for="c in detail.columns" :key="c.columnId" :label="c.columnName" :value="c.columnId" />
                 </el-select>
               </div>
               <div class="filter-item">
                 <el-icon class="filter-icon"><UserFilled /></el-icon>
-                <el-select v-model="q.assigneeId" :disabled="!canPickMember" clearable filterable placeholder="选择受让人" class="filter-select">
+                <el-select v-model="q.assigneeId" :disabled="!canPickMember" clearable filterable aria-label="按受让人筛选" placeholder="选择受让人" class="filter-select">
                   <el-option v-for="m in members" :key="m.userId" :label="displayName(m.userId)" :value="m.userId" />
                 </el-select>
               </div>
               <div class="filter-item">
                 <el-icon class="filter-icon"><Flag /></el-icon>
-                <el-select v-model="q.priority" clearable placeholder="选择优先级" class="filter-select">
+                <el-select v-model="q.priority" clearable aria-label="按优先级筛选" placeholder="选择优先级" class="filter-select">
                   <el-option label="低" value="low" />
                   <el-option label="中" value="medium" />
                   <el-option label="高" value="high" />
@@ -195,11 +195,14 @@
         <div class="list-pager">
           <el-pagination
             v-model:current-page="page"
-            v-model:page-size="size"
+            :page-size="size"
             :total="filteredItems.length"
-            layout="total, prev, pager, next, sizes"
-            :page-sizes="[10,20,50]"
-          />
+            layout="total, prev, pager, next, slot"
+          >
+            <el-select v-model="size" aria-label="每页任务数" style="width:110px">
+              <el-option v-for="n in [10,20,50]" :key="n" :value="n" :label="n + ' 条/页'" />
+            </el-select>
+          </el-pagination>
         </div>
       </div>
       <!-- 看板模式 -->
@@ -312,7 +315,7 @@
 
     <!-- 分配弹窗 -->
     <el-dialog v-model="assignVisible" title="分配成员" width="420px">
-      <el-select v-model="assignTargetUser" filterable style="width:100%" placeholder="选择成员">
+      <el-select v-model="assignTargetUser" aria-label="分配给成员" filterable style="width:100%" placeholder="选择成员">
         <el-option v-for="m in members" :key="m.userId" :label="displayName(m.userId)" :value="m.userId" />
       </el-select>
       <template #footer>

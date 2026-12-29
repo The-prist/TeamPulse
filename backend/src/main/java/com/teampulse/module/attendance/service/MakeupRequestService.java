@@ -19,6 +19,7 @@ import com.teampulse.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -154,7 +155,7 @@ public class MakeupRequestService {
      * <p>通过时生成正式打卡记录：复用 manualPunch，保证补卡与手工补卡走同一套判定逻辑
      * （迟到/早退分钟、日汇总重建都不会漏）。
      */
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.READ_COMMITTED)
     public void review(Long requestId, MakeupDtos.ReviewRequest request) {
         // 串行处理同一份申请，避免两个审批人同时写入相互冲突的结果。
         MakeupRequest entity = makeupRequestMapper.selectOne(Wrappers.<MakeupRequest>lambdaQuery()

@@ -18,6 +18,8 @@ public class Library {
                 boolean editable,String updated){}
     record Link(String kind,long target,String title){}
     record Edit(String name,String parent,String category){}
+    record PathSegment(String id,String name){}
+    record FolderRequest(List<PathSegment> expectedPath){}
     record Row(String id,String name,String category,int revision,int seq,String locator,String body,List<String> entities){}
     long uid(){return SecurityUtils.currentUserId();}
     List<Space> spaces(){
@@ -81,14 +83,37 @@ public class Library {
         for(var p:doc.passages())args.add(new Object[]{id,++seq,p.locator(),p.body(),String.join("\n",p.entities())});
         db.batchUpdate("INSERT INTO library_passage(item_id,seq,locator,body,entities) VALUES(?,?,?,?,?)",args);
     }
+    // 路径始于空间根目录，逐层核对原名和父子关系，防止同名替换或目录整体移动。
+    private boolean sameFolderPath(List<Item> items,String parent,List<PathSegment> expected){
+        if(expected.size()>items.size())return false;
+        Map<String,Item> folders=new HashMap<>();
+        for(var item:items)if("folder".equals(item.kind))folders.put(item.id,item);
+        String current="";
+        for(var segment:expected){
+            Item item=segment==null?null:folders.get(segment.id);
+            if(item==null||!current.equals(item.parent)||!item.name.equals(segment.name))return false;
+            current=item.id;
+        }
+        return current.equals(parent);
+    }
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public String createFolder(String key,String parent,String name,FolderRequest request){
+        return create(key,parent,name,null,null,request==null?null:request.expectedPath);
+    }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public String create(String key,String parent,String filename,byte[] bytes,String replace){
+        return create(key,parent,filename,bytes,replace,null);
+    }
+    private String create(String key,String parent,String filename,byte[] bytes,String replace,List<PathSegment> expectedPath){
         String title=name(filename);
         String type=bytes==null?"folder":kind(title);
         if(bytes!=null&&(bytes.length==0||bytes.length>8388608||!title.contains(".")))throw invalid("需要有效扩展名和 8 MB 以内的非空文件");
         access(key);
         var doc=bytes==null?null:parse(type,bytes);
         var items=lock(key);
+        if(expectedPath!=null&&!sameFolderPath(items,parent,expectedPath)){
+            throw BizException.of(ErrorCode.CONFLICT,"保存目录已变化或已删除，请刷新文件列表并重新核对保存位置。");
+        }
         if(replace!=null){
             var old=find(items,replace,true);
             if(doc==null||!old.kind.equals(type))throw invalid("替换文件须与原格式一致");

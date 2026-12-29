@@ -27,6 +27,7 @@ const analysisTools=[
 ]
 const route=useRoute(), router=useRouter()
 const spaces=ref([]), key=ref(''), files=ref([]), selected=ref([]), parent=ref(''), search=ref(''), category=ref('')
+const listReady=ref(false), listIssue=ref('')
 const model=ref(''), modelPreference=ref(false), busy=ref(false), picker=ref(), replacement=ref()
 const targets=ref([]), linked=ref([]), focus=ref(), pages=ref([]), panel=ref(''), destination=ref('')
 const query=ref(''), result=ref(), graph=ref(true), operation=ref('ask'), scope=ref([]), graphReady=ref(false)
@@ -83,7 +84,7 @@ const term=computed(()=>search.value.trim().toLowerCase())
 const fullPath=f=>treePath(f.parent).map(p=>p.name).join(' / ')
 const inScope=f=>f.parent===parent.value||
  (deep.value&&(!parent.value||treePath(f.parent).some(p=>p.id===parent.value)))
-const results=computed(()=>files.value.filter(f=>{
+const results=computed(()=>!listReady.value?[]:files.value.filter(f=>{
  if(included.value&&!included.value.includes(f.id))return false
  if(!inScope(f)||category.value&&f.category!==category.value)return false
  if(!term.value)return true
@@ -100,7 +101,6 @@ const flattened=computed(()=>canExpand.value && flatView.value)
 const filtered=computed(()=>flattened.value?documents.value:
  results.value.filter(f=>filtering.value||f.parent===parent.value))
 const scopeCount=computed(()=>selected.value.length||count.value)
-const listReady=ref(false), listIssue=ref('')
 const unavailable=computed(()=>!listReady.value||relatedError.value||Boolean(searchError.value))
 const analysisDisabled=computed(()=>searching.value||unavailable.value||!scopeCount.value||scopeCount.value>60)
 const hasSubfolders=computed(()=>folders.value.some(f=>f.parent===parent.value))
@@ -110,10 +110,10 @@ function resetFilters(){
  category.value='';search.value=''
 }
 watch([parent,deep,key],()=>{flatView.value=false})
-watch([term,key,files],([q,space],_,cleanup)=>{
+watch([term,key,files,listReady],([q,space],_,cleanup)=>{
  hits.value=new Map()
  searchError.value=''
- searching.value=Boolean(q&&space)
+ searching.value=Boolean(listReady.value&&q&&space)
  if(!searching.value)return
  const ctrl=new AbortController()
  const timer=setTimeout(async()=>{
@@ -195,6 +195,7 @@ async function exportWord(){
 }
 async function archive(){
  const name=await promptName('保存到当前目录',layout.value+'.md')
+ if(!canUseList())return
  if(!name.toLowerCase().endsWith('.md'))return ElMessage.warning('请使用 .md 扩展名')
  const data=new FormData()
  data.append('file',new Blob([referencedText()]),name)
@@ -206,26 +207,41 @@ async function archive(){
 
 const labels={ask:'跨文档问答',summary:'内容摘要',report:'专题报告',classify:'分类建议'}
 const title=computed(()=>({related:'语义检索',batch:'批量归类',preview:focus.value?.name,graph:'知识图谱',move:'移动到',share:'发布团队副本',link:'关联日程与日志',ai:labels[operation.value]})[panel.value])
-async function run(fn){
- if(busy.value)return
+function canUseList(){
+ return mounted&&listReady.value&&!queuedStart
+}
+function run(fn){
+ if(canUseList())return perform(fn)
+}
+// 只有入口加载、切换空间和重试可以在列表尚未就绪时执行。
+async function perform(fn){
+ if(!mounted||busy.value)return
  busy.value=true
  try{await fn()}catch(e){if(e!=='cancel'&&e!=='close'&&!e?.response&&!e?.code)ElMessage.error(e.message||'操作未完成')}
  finally{
   busy.value=false;progress.value=''
   if(queuedStart&&mounted){
    queuedStart=false
-   void run(start)
+   void perform(start)
   }
  }
 }
+function clearSelection(){
+ selected.value=[]
+ fileTable.value?.clearSelection()
+}
 function navigate(id=''){
- parent.value=id;category.value='';search.value='';selected.value=[]
+ parent.value=id;resetFilters();clearSelection()
+}
+function selectRows(rows){
+ const visible=new Set(filtered.value)
+ selected.value=rows.filter(f=>visible.has(f)&&f.kind!=='folder')
 }
 async function loadRelated(){
  const request=relatedRequest.value
  relation.value=null;relatedError.value=false
  if(!request)return
- selected.value=[];fileTable.value?.clearSelection()
+ clearSelection()
  try{
   const ids=await http.get('/library/'+request.space+'/related',{
    params:{kind:request.kind,target:request.target},silent:true
@@ -237,33 +253,69 @@ async function loadRelated(){
  }
 }
 let mounted=true, entryVersion=0, queuedStart=false, retryEntry=true, cancelToolWait
-async function refresh(){
+function resetList(){
  listReady.value=false
  listIssue.value=''
- selected.value=[]
+ clearSelection()
+ files.value=[]
+ relation.value=null
+ relatedError.value=false
+ replacement.value=null
+}
+async function refresh(params={}){
+ resetList()
  const base=url.value
+ const current=()=>mounted&&base===url.value&&!queuedStart
  try{
   const entries=await http.get(base,{silent:true})
-  if(!mounted||base!==url.value||queuedStart)return
+  if(!current())return
   if(!Array.isArray(entries))throw Error()
-  files.value=entries
-  if(parent.value&&!folders.value.some(f=>f.id===parent.value)){
-   listIssue.value='当前目录已移动或删除，请重新选择目录。'
+  // 先验证深链接，再一次性发布目录及文件，失效入口不能回落到根目录。
+  const doc='preview' in params ? entries.find(f=>f.id===params.preview&&f.kind!=='folder') : null
+  if('preview' in params&&!doc){
+   listIssue.value='找不到指定的文件，请重新选择。'
    return
   }
+  const directoryId='folder' in params ? params.folder : doc?.parent??parent.value
+  if(('folder' in params&&!directoryId)||
+     (directoryId&&!entries.some(f=>f.kind==='folder'&&f.id===directoryId))||
+     (doc&&doc.parent!==directoryId)){
+   listIssue.value='指定目录不可用，已暂停分析。请返回个人空间或重新选择。'
+   return
+  }
+  if(doc){
+   try{
+    const contents=await http.post(base+'/passages',[doc.id],{silent:true})
+    if(!current())return
+    if(!Array.isArray(contents))throw Error()
+    pages.value=contents
+   }catch{
+    if(current())listIssue.value='文件预览加载失败，请重新加载或返回个人空间。'
+    return
+   }
+  }
   await loadRelated()
-  listReady.value=!queuedStart&&mounted
+  if(!current())return
+  parent.value=directoryId
+  files.value=entries
+  listReady.value=true
+  if(doc){focus.value=doc;panel.value='preview'}
  }catch{
-  listIssue.value='文件列表加载失败，已暂停分析。请重新加载后核对资料。'
+  if(current())listIssue.value='文件列表加载失败，已暂停分析。请重新加载后核对资料。'
+ }finally{
+  if(!listReady.value){
+   panel.value='';maintenance.value='';pages.value=[];focus.value=null
+  }
  }
 }
 // 入口转换只重放最新的一次导航，不重放任何写操作。
 function requestStart(){
  entryVersion++
  listReady.value=false
+ clearSelection()
  cancelToolWait?.()
  if(busy.value){queuedStart=true;return}
- void run(start)
+ void perform(start)
 }
 onBeforeUnmount(()=>{mounted=false;entryVersion++;cancelToolWait?.()})
 async function start(){
@@ -271,9 +323,9 @@ async function start(){
  const params={...route.query}
  const current=()=>mounted&&version===entryVersion&&route.path==='/u/library'
  retryEntry=true
- panel.value='';maintenance.value='';listIssue.value=''
- listReady.value=false
- navigate();files.value=[]
+ panel.value='';maintenance.value=''
+ resetList()
+ navigate()
  let data
  try{data=await http.get('/library',{silent:true})}
  catch{
@@ -290,27 +342,8 @@ async function start(){
   return
  }
  key.value=selectedSpace.key
- await changeSpace()
+ await changeSpace(params)
  if(!current()||!listReady.value)return
- if(params.preview){
-  const doc=files.value.find(f=>f.id===params.preview)
-  if(!doc){
-   listReady.value=false
-   listIssue.value='找不到指定的文件，请重新选择。'
-   return
-  }
-  navigate(doc.parent)
-  await action('preview',doc)
-  if(!current())return
- }
- if(params.folder){
-  if(!folders.value.some(f=>f.id===params.folder)){
-   listReady.value=false
-   listIssue.value='指定目录不可用，已暂停分析。请返回个人空间或重新选择。'
-   return
-  }
-  navigate(params.folder)
- }
  if(params.category)category.value=String(params.category)
  if(params.q)search.value=String(params.q).slice(0,120)
  retryEntry=false
@@ -327,13 +360,13 @@ async function start(){
   else await openTool(params.tool)
  }
 }
-async function changeSpace(){
- navigate();files.value=[];result.value=null;pages.value=[];graphReady.value=false
- await refresh()
+async function changeSpace(params){
+ navigate();result.value=null;pages.value=[];graphReady.value=false
+ await refresh(params)
 }
 function chooseSpace(){
  retryEntry=false
- void run(changeSpace)
+ void perform(changeSpace)
 }
 let confirmingRefresh=false
 async function refreshList(){
@@ -355,7 +388,7 @@ async function refreshList(){
 }
 function retryList(){
  if(retryEntry)requestStart()
- else void run(refresh)
+ else void perform(refresh)
 }
 function homeSpace(){
  if(route.fullPath==='/u/library')requestStart()
@@ -379,6 +412,7 @@ async function promptName(title,initial='',isCategory=false){
 }
 async function create(){
  const name=await promptName('新建文件夹')
+ if(!canUseList())return
  await http.post(url.value+'/folder',null,{params:{name,parent:parent.value}})
  flatView.value=false;await refresh()
  ElMessage.success('已在当前目录新建「'+name+'」')
@@ -400,12 +434,14 @@ async function upload(event){
  const failed=[], cache=new Map()
  const replacing=event.target===picker.value?replacement.value:null
  for(const [index,file] of list.entries()){
+  if(!canUseList())return
   progress.value='正在处理 '+(index+1)+' / '+list.length+'  ·  '+file.name.slice(0,45)
   try{
    if(file.size>8388608)throw Error('超过 8 MB')
    if(!/\.(docx|pdf|txt|md|png|jpe?g)$/i.test(file.name))throw Error('不支持的格式')
    const parts=file.webkitRelativePath?file.webkitRelativePath.split('/').slice(0,-1):[]
    const parentId=await importParent(parts,cache)
+   if(!canUseList())return
    const body=new FormData();body.append('file',file,file.name)
    const id=await http.post(url.value+'/upload',body,{params:{parent:parentId,replace:replacing?.id},headers:{'Content-Type':'multipart/form-data'},timeout:90000})
    if(semantic.value&&!replacing){
@@ -430,7 +466,9 @@ async function upload(event){
  else ElMessage.success('已处理 '+list.length+' 份文件')
 }
 async function choose(f){
- replacement.value=f;await nextTick();picker.value.click()
+ if(!canUseList())return
+ replacement.value=f;await nextTick()
+ if(canUseList())picker.value.click()
 }
 function save(blob,name){
  const a=document.createElement('a');a.download=name;a.href=URL.createObjectURL(blob);a.click()
@@ -459,16 +497,17 @@ async function maintain(op,row){
   remove:['移入回收站','此文件可在回收站还原，其他副本保持不变。']
  }[op]
  await ElMessageBox.confirm(message,label+'「'+target.name+'」',{type:'warning',confirmButtonText:label,cancelButtonText:'取消'})
- if(base!==url.value||mode!==maintenance.value)return
+ if(!canUseList()||base!==url.value||mode!==maintenance.value)return
  if(op==='revert')await http.post(base+'/'+target.id+'/versions/'+row.revision+'/restore',null,{timeout:90000})
  else if(op==='restore')await http.post(base+'/trash/'+row.id+'/restore')
  else await http.delete(base+(op==='purge'?'/trash/':'/')+row.id)
  maintenance.value=''
  await refresh()
  ElMessage.success(label+'成功')
- if(mode!=='versions')await inspect(mode)
+ if(mode!=='versions'&&canUseList())await inspect(mode)
 }
 async function action(op,f){
+ if(!canUseList()||!files.value.includes(f))return
  focus.value=f;destination.value=op==='move'?undefined:''
  const base=url.value+'/'+f.id
  if(op==='versions')return inspect(op,f)
@@ -483,10 +522,13 @@ async function action(op,f){
  if(op==='replace'){await choose(f);return}
  if(op==='delete'){
   await ElMessageBox.confirm('将「'+f.name+'」移入回收站后，检索和 AI 分析将不再使用它。','移入回收站',{type:'warning',confirmButtonText:'移入回收站',cancelButtonText:'取消'})
+  if(!canUseList())return
   await http.delete(base)
  }else if(op==='rename'||op==='category'){
   const prop=op==='rename'?'name':'category'
-  await http.put(base,{[prop]:await promptName(prop==='name'?'重命名':'校正分类',f[prop],prop==='category')})
+  const value=await promptName(prop==='name'?'重命名':'校正分类',f[prop],prop==='category')
+  if(!canUseList())return
+  await http.put(base,{[prop]:value})
  }else{
   if(op==='link'){
    targets.value=await http.get(url.value+'/targets');linked.value=await http.get(base+'/links')
@@ -595,8 +637,8 @@ publishLibraryScope(()=>{
  return {
    key:key.value,parent:parent.value,deep:deep.value,restricted,refreshList,
    pending:searching.value||busy.value,unavailable:unavailable.value,
-   files:files.value,
-   ids:(selected.value.length||restricted)?selectedDocs().map(f=>f.id):[]
+   files:listReady.value?files.value:[],
+   ids:listReady.value&&(selected.value.length||restricted)?selectedDocs().map(f=>f.id):[]
  }
 })
 function assistantSaved({detail}) {
@@ -667,8 +709,8 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   <el-button link @click="reviewFiles.forEach(f=>pendingLabels.delete(f.id))">保留原分类</el-button>
  </el-alert>
  <div class="search-line">
-  <el-input class="file-search" maxlength="120" prefix-icon="Search" aria-label="搜索文件" :placeholder="narrow?'查找名称或正文':'查找文件名、分类或正文'" clearable v-model="search"/>
-  <el-select v-model="category" aria-label="按分类筛选" placeholder="全部分类" clearable class="category-filter">
+  <el-input :disabled="!listReady" class="file-search" maxlength="120" prefix-icon="Search" aria-label="搜索文件" :placeholder="narrow?'查找名称或正文':'查找文件名、分类或正文'" clearable v-model="search"/>
+  <el-select :disabled="!listReady" v-model="category" aria-label="按分类筛选" placeholder="全部分类" clearable class="category-filter">
    <el-option v-for="c in categories" :key="c" :label="c" :value="c"/>
   </el-select>
   <div class="maintenance">
@@ -681,7 +723,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-alert v-if="relatedError" type="warning" title="关联资料加载失败，已暂停分析" :closable="false">
   <el-button link type="primary" @click="run(loadRelated)">重新加载关联资料</el-button>
  </el-alert>
- <nav class="path" aria-label="文件夹路径">
+ <nav v-if="listReady" class="path" aria-label="文件夹路径">
   <el-button v-if="parent" link icon="Back" aria-label="上一级目录" @click="navigate(path.at(-2)?.id)"/>
   <el-button link icon="FolderOpened" @click="included?router.push('/u/library'):navigate()">全部文件</el-button>
   <span v-if="included">/ 已关联资料</span>
@@ -706,7 +748,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   <div class="analysis-actions">
    <el-button v-for="tool in analysisTools" :key="tool.op" :icon="tool.icon" :disabled="analysisDisabled" text @click="run(()=>openTool(tool.op))">{{tool.label}}</el-button>
    <el-button text icon="Collection" :disabled="analysisDisabled" @click="run(prepareBatch)">批量归类</el-button>
-   <el-button v-if="model && selected.length===1 && selected[0].editable" text icon="PriceTag" @click="run(()=>openTool('classify'))">模型归类</el-button>
+   <el-button v-if="model && selected.length===1 && selected[0].editable" :disabled="analysisDisabled" text icon="PriceTag" @click="run(()=>openTool('classify'))">模型归类</el-button>
   </div>
  </div>
  <div class="scope-warning" v-if="!searching && !relatedError && (scopeCount>60||(!count&&hasSubfolders&&!deep))">
@@ -714,7 +756,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   {{scopeCount>60?'当前范围超过 60 份，请减少勾选的文件或缩小检索范围。':'本层没有匹配的文件，可开启“包含子目录”扩大范围。'}}
   <el-button v-if="!count" link type="primary" @click="deep=true">查找下级文件</el-button>
  </div>
- <el-table class="file-list" ref="fileTable" :data="filtered" :row-class-name="rowStyle" @selection-change="v=>selected=v" row-key="id">
+ <el-table class="file-list" ref="fileTable" :data="filtered" :row-class-name="rowStyle" @selection-change="selectRows" row-key="id">
  <el-table-column type="selection" width="44" :selectable="f=>f.kind!=='folder'"/>
  <el-table-column label="名称" prop="name" sortable min-width="116"><template #default="{row:f}">
  <button class="file" @click="run(()=>action('preview',f))"><FileMark :kind="f.kind"/><span>{{f.name}}</span></button>

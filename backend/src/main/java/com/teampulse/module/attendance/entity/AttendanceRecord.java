@@ -14,7 +14,8 @@ import java.time.LocalDateTime;
  * <p>幂等设计：
  * <ul>
  *   <li>{@code messageId} 唯一 —— 同一报文集重投不会重复落库</li>
- *   <li>{@code (employeeNo, punchTime)} 唯一 —— 同一人同一秒只能有一条记录</li>
+ *   <li>{@code (employeeNo, punchTime)} 唯一，未注册工号也受保护</li>
+ *   <li>已注册员工另由服务在用户行锁内按 {@code (userId, punchTime)} 判重，覆盖换工号场景</li>
  * </ul>
  */
 @Data

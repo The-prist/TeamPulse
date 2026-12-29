@@ -1,6 +1,8 @@
 package com.teampulse.module.attendance.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -29,6 +31,8 @@ public class AttendanceDaily {
 
     private LocalDateTime firstCheckIn;
 
+    /** 重算后可能只剩一次有效打卡，需要清空旧汇总的签退时间。 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime lastCheckOut;
 
     /** 在岗分钟数（最后一次打卡 - 第一次打卡） */

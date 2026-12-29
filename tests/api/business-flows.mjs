@@ -17,7 +17,7 @@ function step(label){
 }
 
 function client(token){
-  return async (path,body,method=body===undefined?'GET':'POST',expected=200)=>{
+  return async (path,body,method=body===undefined?'GET':'POST',expected=200,expectedCode)=>{
     const url=path.startsWith('iot/') ? origin+'/'+path : apiBase+'/'+path
     const response=await fetch(url,{
       method,redirect:'error',signal:AbortSignal.timeout(40000),
@@ -29,6 +29,7 @@ function client(token){
     const operation=method+' '+path.split('?')[0]
     assert.equal(response.status,expected,operation+' HTTP '+response.status+' code '+data.code)
     if (expected===200) assert.equal(data.code,0,operation)
+    else if (expectedCode!=null) assert.equal(data.code,expectedCode,operation)
     else assert.notEqual(data.code,0,operation)
     return data.data
   }
@@ -204,6 +205,8 @@ assert.equal((await hr('comment/admin/page'+query)).records[0].originalContent??
 assert.equal((await hr('comment/admin/page'+query+'&keyword='+encodeURIComponent(word))).total,0)
 await peer('comment',{...related,content:'已查阅',replyTo:parent.commentId})
 const thread=(await me('comment/tree'+query))[0]
+assert.equal(thread.canDelete,true)
+assert.equal(thread.children[0].canDelete,false)
 assert.equal(thread.children[0].content,'已查阅')
 const reply='comment/'+thread.children[0].commentId
 await peer(reply,{content:tag+'回复已更新'},'PUT')
@@ -223,10 +226,30 @@ assert.ok(!managerAuthors.some(u=>u.userId===two.userId))
 assert.deepEqual((await me(authors)).map(u=>u.userId),[userId])
 assert.ok((await admin(authors)).some(u=>u.userId===two.userId))
 await peer('comment',{...related,content:tag+'异部门回复',replyTo:localNote.commentId})
-const externalReply=(await me('comment/tree'+query))[0].children[0]
+const localThread=(await people.manager('comment/tree'+query))[0]
+const externalReply=localThread.children[0]
+assert.equal(localThread.canDelete,true)
+assert.equal(externalReply.canDelete,false)
+assert.equal(externalReply.replyTo,localNote.commentId)
+await people.manager('comment/'+externalReply.commentId,undefined,'DELETE',403)
 await people.manager('comment/'+localNote.commentId,undefined,'DELETE')
-assert.equal((await me('comment/tree'+query))[0].commentId,externalReply.commentId)
+const [promoted]=await peer('comment/tree'+query)
+assert.equal(promoted.commentId,externalReply.commentId)
+assert.equal(promoted.replyTo??null,null)
+assert.equal(promoted.canDelete,true)
+await me('comment',{relatedType:'worklog',relatedId:worklogId,content:'不能跨对象回复',replyTo:promoted.commentId},'POST',400)
+await me('comment',{...related,content:'继续讨论',replyTo:promoted.commentId})
+const continued=await people.manager('comment/tree'+query)
+assert.equal(continued.length,1)
+assert.equal(continued[0].canDelete,false)
+assert.equal(continued[0].children.length,1)
+const followUp=continued[0].children[0]
+assert.equal(followUp.replyTo,promoted.commentId)
+assert.equal(followUp.content,'继续讨论')
+assert.equal(followUp.canDelete,true)
+await people.manager('comment/'+followUp.commentId,undefined,'DELETE')
 await peer('comment/'+externalReply.commentId,undefined,'DELETE')
+assert.equal((await me('comment'+query)).total,0)
 await admin('user/'+two.userId,{departmentId:sessions.manager.departmentId},'PUT')
 await admin(wordPath,undefined,'DELETE')
 assert.equal((await sensitive()).hit,false)
@@ -310,6 +333,28 @@ const reassigned='user/'+two.userId
 const newNumber=employeeNo+'A'
 await admin('user/'+userId,{employeeNo:newNumber},'PUT')
 await admin(reassigned,{employeeNo},'PUT')
+// 旧工号流水与换号后的手工、审批、设备打卡仍属于同一人，不能被当成第二次打卡。
+const sameTime={punchTime:older+' 08:12:00',punchType:'CHECK_OUT'}
+const duplicate=await me('makeup',{...sameTime,reason:'核对换号前的同秒记录'})
+const duplicateReview='makeup/'+duplicate.requestId+'/review'
+const newNonce=randomUUID()
+await Promise.all([
+  hr('attendance/manual',{...sameTime,employeeNo:newNumber,remark:'重复补卡'},'POST',409,61003),
+  hr(duplicateReview,{approved:true,remark:'重复审批补卡'},'POST',409,61003),
+  guest('iot/v1/punch',{...punch,employeeNo:newNumber,nonce:newNonce,messageId:randomUUID(),
+    sign:sign(deviceSn,newNumber,stamp,newNonce)},'POST',409,61003)
+])
+const unchanged=(await me('makeup/mine')).records.find(r=>r.requestId===duplicate.requestId)
+assert.equal(unchanged.status,'pending')
+assert.equal(unchanged.recordId??null,null)
+await hr(duplicateReview,{approved:false,remark:'该时刻已打卡'})
+for(const [day,id] of [[otherDay,first.id],['?from='+local(clock)+'&to='+local(clock),ack.recordId]]){
+  const detail=await hr('attendance/employee/'+userId+day)
+  assert.deepEqual(detail.records.map(r=>r.id),[id])
+  assert.ok(detail.days[0].firstCheckIn)
+  assert.equal(detail.days[0].lastCheckOut??null,null)
+  assert.equal(detail.days[0].workMinutes,0)
+}
 const reviewPath='makeup/'+beforeChange.requestId+'/review'
 await hr(reviewPath,{approved:true,remark:'核对申请人'},'POST',409)
 assert.equal((await me('makeup/mine')).records.find(r=>r.requestId===beforeChange.requestId).status,'pending')
@@ -322,7 +367,7 @@ assert.ok(former.firstCheckIn.includes('08:12') && former.lastCheckOut.includes(
 assert.ok(currentOwner.firstCheckIn.includes('10:15') && !currentOwner.lastCheckOut)
 await admin(reassigned,{employeeNo:two.employeeNo},'PUT')
 await admin('user/'+userId,{employeeNo},'PUT')
-step('工号更换、旧申请保留待审、拒绝错配、两位员工跨工号按账号汇总')
+step('换号后手工、审批和设备同秒判重，旧申请保留待审，拒绝错配并按账号汇总')
 
 const library='library/p'+userId
 const fileId=await me(library+'/folder?name='+tag,{})

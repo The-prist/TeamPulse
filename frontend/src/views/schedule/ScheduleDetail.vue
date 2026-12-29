@@ -27,19 +27,19 @@
           <el-descriptions-item label="创建人">{{ creatorName || d.creatorId }}</el-descriptions-item>
           <el-descriptions-item label="日程内容" :span="2"><div style="white-space:pre-wrap">{{ d.content || '未填写' }}</div></el-descriptions-item>
         </el-descriptions>
-        <div v-if="canDelete" class="actions">
-          <span class="actions-label">状态：</span>
-          <div class="status-buttons">
+        <div v-if="canChangeStatus || canDelete" class="actions">
+          <span v-if="canChangeStatus" class="actions-label">状态：</span>
+          <div v-if="canChangeStatus" class="status-buttons">
             <el-button size="small" plain :loading="updatingStatus" @click="setStatus('todo')" :type="d.status==='todo' ? 'primary' : 'info'">待办</el-button>
             <el-button size="small" plain :loading="updatingStatus" @click="setStatus('doing')" :type="d.status==='doing' ? 'primary' : 'info'">进行中</el-button>
             <el-button size="small" plain :loading="updatingStatus" @click="setStatus('done')" :type="d.status==='done' ? 'success' : 'info'">已完成</el-button>
             <el-button size="small" plain :loading="updatingStatus" @click="setStatus('canceled')" :type="d.status==='canceled' ? 'warning' : 'info'">作废</el-button>
-            <el-popconfirm v-if="canDelete" title="确认删除该日程吗？" @confirm="deleteSchedule">
-              <template #reference>
-                <el-button size="small" type="danger" plain :loading="deleting">删除</el-button>
-              </template>
-            </el-popconfirm>
           </div>
+          <el-popconfirm v-if="canDelete" title="确认删除该日程吗？" @confirm="deleteSchedule">
+            <template #reference>
+              <el-button size="small" type="danger" plain :loading="deleting" :disabled="updatingStatus">删除</el-button>
+            </template>
+          </el-popconfirm>
         </div>
       </div>
     </el-card>
@@ -106,7 +106,7 @@ async function loadScheduleDetail() {
 
 // 设置状态
 async function setStatus(status) {
-  if (!d.scheduleId || updatingStatus.value || deleting.value || !canDelete.value) return
+  if (!d.scheduleId || updatingStatus.value || deleting.value || !canChangeStatus.value) return
   if (d.status === status) return
   updatingStatus.value = true
   const id = d.scheduleId
@@ -145,9 +145,8 @@ async function deleteSchedule() {
 onMounted(async () => {
   await loadScheduleDetail()
 })
-/** 与后端一致：日程创建人 或 拥有 schedule:manage 才能删除 */
-const canDelete = computed(() => auth.role !== 'auditor' &&
-  d.canEdit)
+const canChangeStatus = computed(() => auth.role !== 'auditor' && d.canChangeStatus)
+const canDelete = computed(() => auth.role !== 'auditor' && d.canEdit)
 </script>
 
 <style scoped>
@@ -165,5 +164,5 @@ const canDelete = computed(() => auth.role !== 'auditor' &&
 .actions-label { color: var(--tp-muted); font-size: 13px; }
 .status-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .status-buttons .el-button+.el-button{margin-left:0}
-@media(max-width:520px){.status-buttons .el-button{min-height:32px}}
+@media(max-width:520px){.actions .el-button{min-height:32px}}
 </style>
