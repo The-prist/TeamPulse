@@ -4,23 +4,25 @@
       <template #header>
          <div class="header-container">
            <div class="header-left">
-             <el-button type="text" @click="$router.back()" class="back-btn">
+             <el-button type="text" @click="goBack" class="back-btn">
                <el-icon><ArrowLeft /></el-icon> 返回
              </el-button>
              <span class="header-title">看板详情</span>
            </div>
            <div class="header-actions">
-             <el-button type="primary" size="small" @click="showAddItemDialog = true">
+             <el-button type="primary" size="small" v-if="canManage" @click="openAddItem">
                <el-icon><Plus /></el-icon> 添加卡片
              </el-button>
-             <el-button type="danger" size="small" v-if="canDeleteKanban" @click="deleteKanban">
+             <el-button type="danger" size="small" v-if="canManage" @click="deleteKanban">
                <el-icon><Delete /></el-icon> 删除看板
              </el-button>
            </div>
          </div>
        </template>
       <div v-if="loading">加载中...</div>
-      <div v-else-if="error" class="err">{{ error }}</div>
+      <el-alert v-else-if="error" title="看板详情加载失败" type="error" :closable="false">
+        <el-button link type="primary" @click="loadKanbanDetail">重新加载</el-button>
+      </el-alert>
       <div v-else class="kanban-info">
         <div class="title">{{ detail.kanban?.kanbanName }}</div>
         <div class="meta">
@@ -34,7 +36,7 @@
         <div class="stats">
           <el-tag>{{ (detail.columns||[]).length }} 个列</el-tag>
           <el-tag type="success">{{ (detail.items||[]).length }} 张卡片</el-tag>
-          <el-tag type="warning">在制品(WIP)：{{ wipCount }}</el-tag>
+          <el-tag type="warning">进行中 {{ wipCount }}</el-tag>
           <el-tag type="danger" v-if="overdueCount>0">逾期：{{ overdueCount }}</el-tag>
         </div>
       </div>
@@ -75,10 +77,8 @@
     <!-- 添加卡片对话框 -->
     <el-dialog v-model="showAddItemDialog" title="添加卡片" width="500px">
       <el-form :model="itemForm" label-width="80px" ref="itemFormRef">
-        <el-form-item label="标题" prop="title">
-          <el-input v-model="itemForm.title" placeholder="请输入卡片标题"></el-input>
-        </el-form-item>
-        <el-form-item label="所属列" prop="columnId">
+        <p class="link-hint">卡片沿用日程标题。选择待办、进行中或已完成时，日程及其他看板中的状态会同步更新。</p>
+        <el-form-item label="所属列" prop="columnId" required>
           <el-select v-model="itemForm.columnId" placeholder="请选择列">
             <el-option 
               v-for="column in detail.columns" 
@@ -88,8 +88,14 @@
             ></el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="关联日程" prop="scheduleId" :rules="[{ required: true, message: '请输入日程ID', trigger: 'blur' }]">
-          <el-input v-model.number="itemForm.scheduleId" placeholder="必须输入日程ID"></el-input>
+        <el-form-item label="关联日程" prop="scheduleId" required>
+          <el-select v-model="itemForm.scheduleId" placeholder="搜索标题或地点" filterable remote
+                     :remote-method="searchSchedules" :loading="searching" no-data-text="没有匹配的日程">
+            <el-option v-for="s in schedules" :key="s.scheduleId" :value="s.scheduleId"
+                       :disabled="linkedIds.has(s.scheduleId)"
+                       :label="s.title+' · #'+s.scheduleId+(linkedIds.has(s.scheduleId)?'（已添加）':'')" />
+          </el-select>
+          <el-button v-if="searchError" link type="primary" @click="searchSchedules()">重新加载日程</el-button>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -108,11 +114,13 @@ const auth = useAuthStore()
 import { onMounted, reactive, ref, computed } from 'vue'
 import { filterSensitiveWords } from '@/utils/sensitive'
 import { useRoute, useRouter } from 'vue-router'
-import { kanbanApi } from '@/api'
+import { kanbanApi, scheduleApi } from '@/api'
+import { useBackToList } from '@/utils/listHistory'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, ArrowLeft, Delete } from '@element-plus/icons-vue'
 
 const route = useRoute()
+const goBack = useBackToList('/kanban')
 const router = useRouter()
 const loading = ref(false)
 const error = ref('')
@@ -120,9 +128,35 @@ const detail = reactive({ kanban: null, columns: [], items: [] })
 const showAddItemDialog = ref(false)
 const submitting = ref(false)
 const itemFormRef = ref()
+const schedules = ref([])
+const searching = ref(false)
+const searchError = ref(false)
+const linkedIds = computed(() => new Set(detail.items.map(item => item.scheduleId)))
+let searchRequest = 0
+
+async function searchSchedules(keyword = '') {
+  const request = ++searchRequest
+  searching.value = true
+  searchError.value = false
+  try {
+    const result = await scheduleApi.page({ keyword: keyword.trim(), page: 1, size: 50 })
+    if (request === searchRequest) schedules.value = result.records || []
+  } catch {
+    if (request === searchRequest) {
+      searchError.value = true
+      schedules.value = []
+    }
+  } finally {
+    if (request === searchRequest) searching.value = false
+  }
+}
+function openAddItem() {
+  Object.assign(itemForm, { columnId: null, scheduleId: null })
+  showAddItemDialog.value = true
+  searchSchedules()
+}
 
 const itemForm = reactive({
-  title: '',
   columnId: null,
   scheduleId: null
 })
@@ -134,7 +168,7 @@ const formatTime = (timeStr) => {
 }
 
 // 简单度量
-const wipCount = computed(() => (detail.items||[]).length)
+const wipCount = computed(() => detail.items.filter(item => item.scheduleStatus === 'doing').length)
 const overdueCount = computed(() => {
   const now = Date.now()
   let c = 0
@@ -170,8 +204,9 @@ const viewItemDetail = (item) => {
 
 // 提交新卡片
 const submitItem = async () => {
-  if (!itemForm.title || !itemForm.columnId || !itemForm.scheduleId) {
-    ElMessage.warning('请填写标题、选择列和输入日程ID')
+  if (submitting.value || !canManage.value) return
+  if (!itemForm.columnId || !itemForm.scheduleId) {
+    ElMessage.warning('请先选择所属列和要关联的日程')
     return
   }
   
@@ -189,7 +224,6 @@ const submitItem = async () => {
     
     // 重置表单
     Object.assign(itemForm, {
-      title: '',
       columnId: null,
       scheduleId: null
     })
@@ -198,7 +232,7 @@ const submitItem = async () => {
     await loadKanbanDetail()
   } catch (e) {
     console.error('添加卡片失败:', e)
-    ElMessage.error('添加卡片失败: ' + String(e))
+    // 保留选择以便修正或重试。
   } finally {
     submitting.value = false
   }
@@ -259,17 +293,14 @@ const loadKanbanDetail = async () => {
 onMounted(() => {
   loadKanbanDetail()
 })
-/** 与后端一致：看板创建者 或 拥有 kanban:manage 才能删除看板 */
-const canDeleteKanban = computed(() => {
-  if (auth.hasPerm('kanban:manage')) return true
-  const me = auth.user?.userId
-  const creator = detail.value?.creatorId
-  return creator != null && me != null && creator === me
-})
+const canManage = computed(() => !loading.value && !error.value && !!detail.kanban &&
+  auth.role !== 'auditor' && (auth.hasPerm('kanban:manage') || detail.kanban.creatorId === auth.userId))
 
 </script>
 
 <style scoped>
+.link-hint { margin:0 0 16px; color:var(--tp-muted); line-height:1.65 }
+.kanban-info,.kanban-item { overflow-wrap:anywhere }
 .kanban-detail {
   padding: 20px;
 }

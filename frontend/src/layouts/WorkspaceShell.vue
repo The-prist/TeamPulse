@@ -33,6 +33,19 @@ const navProps = computed(()=>compact.value
 const groups = computed(()=>(props.admin ? management : personal)
   .map(group=>({...group,links:group.links.filter(link=>auth.hasPerm(link[3]))}))
   .filter(group=>group.links.length))
+// Narrow phones keep common destinations and the default assistant launcher clear of the scroll area.
+const shortcuts = computed(() => {
+  const items = props.admin
+    ? [['/dashboard','概览'],['/attendance/records','考勤'],
+        auth.hasPerm('attendance:approve') ? ['/attendance/approvals','审批'] : ['/worklogs','日志'],
+        ['/teams','团队']]
+    : [['/u/home','主页'],['/u/library','文件'],['/u/schedules','日程'],['/u/teams','团队']]
+  const visible = groups.value.flatMap(group => group.links)
+  return items.flatMap(([path, label]) => {
+    const entry = visible.find(link => link[0] === path)
+    return entry ? [{path, label, icon:entry[2], title:entry[1]}] : []
+  })
+})
 const activeMenu = computed(()=>route.meta.parent || route.path)
 const home = computed(()=>props.admin ? '/dashboard' : '/u/home')
 const zone = computed(()=>props.admin ? '管理后台' : '用户工作台')
@@ -111,6 +124,15 @@ function switchPanel(event) {
           <router-view />
         </div>
       </main>
+      <nav v-if="compact" class="phone-nav" aria-label="常用页面">
+        <router-link v-for="item in shortcuts" :key="item.path" :to="item.path"
+                     :aria-label="item.title" :aria-current="activeMenu===item.path?'page':undefined"
+                     :class="{current:activeMenu===item.path}"
+                     @click="route.path===item.path && main?.scrollTo(0,0)">
+          <el-icon><component :is="item.icon"/></el-icon>
+          <span>{{ item.label }}</span>
+        </router-link>
+      </nav>
     </el-container>
   </el-container>
 </template>
@@ -173,4 +195,21 @@ nav { flex:1; padding-bottom:16px }
  .location { font-size:14px }
 }
 @media(max-width:400px) { .profile { display:none } .header-right { gap:0 } }
+.phone-nav { display:none }
+@media (max-width:520px) and (min-height:520px) {
+  .phone-nav {
+    flex:none; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); align-items:center;
+    border-top:1px solid var(--tp-line); background:var(--tp-surface);
+    padding:5px 66px calc(5px + env(safe-area-inset-bottom)) 4px;
+  }
+  .phone-nav a {
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;
+    height:54px; font-size:12px; line-height:1.2; color:var(--tp-muted); text-decoration:none
+  }
+  .phone-nav .el-icon { padding:3px 13px; font-size:18px; border-radius:14px; box-sizing:content-box }
+  .phone-nav .current { color:var(--tp-accent); font-weight:650 }
+  .phone-nav .current .el-icon { background:var(--tp-tint) }
+  .phone-nav a:focus-visible { border-radius:8px; outline:2px solid var(--tp-accent) }
+  .main>.content-container { padding-bottom:24px }
+}
 </style>

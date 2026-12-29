@@ -12,7 +12,7 @@
       </el-radio-group>
     </div>
 
-    <AttendanceCalendar v-if="viewMode === 'calendar'" @manual="openManualForDate" />
+    <AttendanceCalendar ref="calendarRef" v-if="viewMode === 'calendar'" @manual="openManualForDate" />
 
     <template v-else>
     <el-card shadow="never" class="filter-card">
@@ -76,7 +76,7 @@
           <template #default="{ row }">
             <!-- 点人名看这个人的考勤详情（统计 + 按天明细 + 流水） -->
             <el-button v-if="row.userId" link type="primary" @click="openEmployee(row)">
-              {{ row.userName || '未注册工号' }}
+              {{ row.userName || '已删除员工' }}
             </el-button>
             <span v-else class="muted">未注册工号</span>
           </template>
@@ -305,7 +305,9 @@ function openManualForDate(dateKey) {
   }
 }
 
+const calendarRef = ref(null)
 async function submitManual() {
+  if (submitting.value) return
   const valid = await manualFormRef.value?.validate().catch(() => false)
   if (!valid) return
 
@@ -315,6 +317,7 @@ async function submitManual() {
     ElMessage.success('补卡成功')
     manualVisible.value = false
     handleSearch()
+    await calendarRef.value?.refresh()
   } catch {
     /* 提示已由 http 层处理 */
   } finally {

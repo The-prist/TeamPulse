@@ -6,7 +6,6 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.teampulse.common.api.PageResult;
 import com.teampulse.module.rbac.service.DataScopeService;
-import com.teampulse.module.rbac.service.DataScope;
 import com.teampulse.common.exception.BizException;
 import com.teampulse.common.exception.ErrorCode;
 import com.teampulse.module.user.entity.User;
@@ -85,18 +84,9 @@ public class WorklogService {
         long safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
 
         boolean asc = !"desc".equalsIgnoreCase(order);
-        LambdaQueryWrapper<Worklog> wrapper = Wrappers.<Worklog>lambdaQuery()
+        LambdaQueryWrapper<Worklog> wrapper = dataScopeService.query(Worklog::getCreatorId)
                 .orderBy(true, asc, Worklog::getLogDate)
                 .orderBy(true, asc, Worklog::getWorklogId);
-        // 数据范围：员工只看自己的、经理看本部门、管理员不限制
-        DataScope scope = dataScopeService.current();
-        if (!scope.isUnrestricted()) {
-            if (scope.userIds().isEmpty()) {
-                wrapper.apply("1 = 0");
-            } else {
-                wrapper.in(Worklog::getCreatorId, scope.userIds());
-            }
-        }
         if (creatorId != null) {
             wrapper.eq(Worklog::getCreatorId, creatorId);
         }
@@ -179,24 +169,25 @@ public class WorklogService {
     public void update(Long id, WorklogDtos.UpdateRequest req, Long operatorId) {
         Worklog worklog = getById(id);
         requireOwnerOrAdmin(worklog.getCreatorId(), operatorId);
+        if ((req.isClearRelatedSchedule() && req.getRelatedScheduleId() != null)
+                || (req.isClearRelatedTeam() && req.getRelatedTeamId() != null)) {
+            throw BizException.of(ErrorCode.BAD_REQUEST, "不能同时指定和解除同一项关联");
+        }
         validateRelation(req.getRelatedTeamId(), req.getRelatedScheduleId());
-
+        // 局部更新，只有明确要求解除关联才写 SQL NULL。
+        var fields = Wrappers.<Worklog>lambdaUpdate().eq(Worklog::getWorklogId, id);
         if (StringUtils.hasText(req.getTitle())) {
-            worklog.setTitle(req.getTitle().trim());
+            fields.set(Worklog::getTitle, req.getTitle().trim());
         }
-        if (req.getContent() != null) {
-            worklog.setContent(req.getContent());
+        fields.set(req.getContent() != null, Worklog::getContent, req.getContent())
+                .set(req.getLogDate() != null, Worklog::getLogDate, req.getLogDate())
+                .set(req.isClearRelatedSchedule() || req.getRelatedScheduleId() != null,
+                        Worklog::getRelatedScheduleId, req.getRelatedScheduleId())
+                .set(req.isClearRelatedTeam() || req.getRelatedTeamId() != null,
+                        Worklog::getRelatedTeamId, req.getRelatedTeamId());
+        if (StringUtils.hasText(fields.getSqlSet())) {
+            worklogMapper.update(null, fields);
         }
-        if (req.getLogDate() != null) {
-            worklog.setLogDate(req.getLogDate());
-        }
-        if (req.getRelatedScheduleId() != null) {
-            worklog.setRelatedScheduleId(req.getRelatedScheduleId());
-        }
-        if (req.getRelatedTeamId() != null) {
-            worklog.setRelatedTeamId(req.getRelatedTeamId());
-        }
-        worklogMapper.updateById(worklog);
     }
 
     /** 删除日志：仅本人或 admin，逻辑删除（误删可恢复） */
@@ -226,7 +217,7 @@ public class WorklogService {
         }
 
         // 只取统计需要的两列（日期 + 正文），不把整行日志（含长文本以外的列）带进内存
-        var wrapper = Wrappers.<Worklog>lambdaQuery()
+        var wrapper = dataScopeService.query(Worklog::getCreatorId)
                 .select(Worklog::getLogDate, Worklog::getContent)
                 .ge(Worklog::getLogDate, start)
                 .le(Worklog::getLogDate, end);

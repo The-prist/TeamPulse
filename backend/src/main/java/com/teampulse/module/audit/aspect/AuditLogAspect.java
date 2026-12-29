@@ -1,6 +1,10 @@
 package com.teampulse.module.audit.aspect;
 
+import com.teampulse.common.api.ApiResponse;
+import com.teampulse.module.attendance.entity.AttendanceRecord;
+import com.teampulse.module.attendance.entity.IotDevice;
 import com.teampulse.module.audit.annotation.Audited;
+import java.util.Map;
 import com.teampulse.module.audit.entity.AuditLog;
 import com.teampulse.module.audit.service.AuditLogService;
 import com.teampulse.security.LoginUser;
@@ -42,16 +46,16 @@ public class AuditLogAspect {
         long start = System.currentTimeMillis();
         try {
             Object result = pjp.proceed();
-            write(audited, pjp, "SUCCESS", null, System.currentTimeMillis() - start);
+            write(audited, pjp, result, "SUCCESS", null, System.currentTimeMillis() - start);
             return result;
         } catch (Throwable ex) {
             // 失败也要留痕：否则「谁尝试删了但被拒绝」这类关键线索会丢
-            write(audited, pjp, "FAILURE", ex.getMessage(), System.currentTimeMillis() - start);
+            write(audited, pjp, null, "FAILURE", ex.getMessage(), System.currentTimeMillis() - start);
             throw ex;
         }
     }
 
-    private void write(Audited audited, ProceedingJoinPoint pjp, String result, String errorMsg, long costMs) {
+    private void write(Audited audited, ProceedingJoinPoint pjp, Object response, String result, String errorMsg, long costMs) {
         try {
             AuditLog entry = new AuditLog();
             entry.setModule(audited.module());
@@ -69,9 +73,8 @@ public class AuditLogAspect {
                 entry.setActorRole(user.getRole());
             }
 
-            // 资源类型与 id：约定写操作第一个简单参数是被操作对象的 id
             entry.setResource(audited.module());
-            entry.setResourceId(extractResourceId(pjp.getArgs()));
+            entry.setResourceId(resourceId(audited.action(), pjp.getArgs(), response));
 
             fillRequest(entry);
             auditLogService.record(entry);
@@ -105,16 +108,25 @@ public class AuditLogAspect {
         return truncate(request.getRemoteAddr());
     }
 
-    /** 取第一个 String/Long/Integer 参数作为资源 id；拿不到就算了（不猜） */
-    private String extractResourceId(Object[] args) {
-        if (args == null) {
-            return null;
-        }
-        for (Object arg : args) {
-            if (arg instanceof Long || arg instanceof Integer || arg instanceof String) {
-                return truncate(String.valueOf(arg));
+    /** 只记录明确的资源标识。创建设备的返回体还包含一次性密钥，禁止序列化参数或整个响应。 */
+    static String resourceId(String action, Object[] args, Object response) {
+        Object data = response instanceof ApiResponse<?> api ? api.getData() : null;
+        Map<?, ?> fields = data instanceof Map<?, ?> map ? map : Map.of();
+        Object id = switch (action) {
+            case "device.create" -> fields.get("device") instanceof IotDevice device ? device.getId() : null;
+            case "attendance.manual" -> data instanceof AttendanceRecord record ? record.getId() : null;
+            case "user.create" -> fields.get("userId");
+            case "team.create" -> fields.get("teamId");
+            case "sensitive.create" -> fields.get("wordId");
+            case "library.folder", "library.upload" -> data;
+            case "library.organize" -> args != null && args.length > 0 ? args[0] : null; // 批量整理，关联整个空间
+            default -> {
+                int index = action.startsWith("library.") ? 1 : 0;
+                yield args != null && args.length > index ? args[index] : null;
             }
-        }
+        };
+        if (id instanceof Number number) return Long.toString(number.longValue());
+        if (action.startsWith("library.") && id instanceof String key && key.length() <= 64) return key;
         return null;
     }
 

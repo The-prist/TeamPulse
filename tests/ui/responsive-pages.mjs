@@ -1,7 +1,7 @@
+import { origin } from './local-target.mjs'
 // Local verification data only. Every pass scans all top-level navigation destinations.
 import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
-const origin='http://127.0.0.1:18993'
 const [username,password]=[process.env.ADMIN_USER,process.env.ADMIN_PASS]
 assert(username && password,'Set ADMIN_USER and ADMIN_PASS')
 const r=await fetch(origin+'/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})})

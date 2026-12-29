@@ -63,6 +63,7 @@ import java.util.stream.Collectors;
 public class AttendanceService {
 
     private static final DateTimeFormatter PUNCH_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final String FORMER_EMPLOYEE = "已删除员工";
     private static final String SOURCE_MANUAL = "MANUAL";
 
     private final AttendanceRecordMapper recordMapper;
@@ -267,6 +268,7 @@ public class AttendanceService {
         if (user == null) {
             throw BizException.of(ErrorCode.EMPLOYEE_NOT_FOUND, "工号不存在: " + employeeNo);
         }
+        requireVisibleEmployee(user.getUserId());
         LocalDateTime punchTime;
         try {
             punchTime = LocalDateTime.parse(request.getPunchTime().trim(), PUNCH_TIME_FORMAT);
@@ -321,17 +323,8 @@ public class AttendanceService {
         long size = Math.min(Math.max(1, query.getSize() == null ? 10 : query.getSize()), 200);
         long page = Math.max(1, query.getPage() == null ? 1 : query.getPage());
 
-        LambdaQueryWrapper<AttendanceRecord> wrapper = Wrappers.<AttendanceRecord>lambdaQuery()
+        LambdaQueryWrapper<AttendanceRecord> wrapper = dataScopeService.query(AttendanceRecord::getUserId)
                 .orderByDesc(AttendanceRecord::getPunchTime);
-        // 数据范围：员工只看自己的打卡、经理看本部门、管理员不限制
-        DataScope scope = dataScopeService.current();
-        if (!scope.isUnrestricted()) {
-            if (scope.userIds().isEmpty()) {
-                wrapper.apply("1 = 0");
-            } else {
-                wrapper.in(AttendanceRecord::getUserId, scope.userIds());
-            }
-        }
         if (StringUtils.hasText(query.getEmployeeNo())) {
             wrapper.like(AttendanceRecord::getEmployeeNo, query.getEmployeeNo().trim());
         }
@@ -373,7 +366,7 @@ public class AttendanceService {
     /** 实时打卡流：前端每 5 秒轮询一次，取最近 N 条 */
     public List<AttendanceRecordVO> recentPunches(int limit) {
         int safeLimit = Math.min(Math.max(1, limit), 50);
-        List<AttendanceRecord> records = recordMapper.selectList(Wrappers.<AttendanceRecord>lambdaQuery()
+        List<AttendanceRecord> records = recordMapper.selectList(dataScopeService.query(AttendanceRecord::getUserId)
                 .orderByDesc(AttendanceRecord::getPunchTime)
                 .last("LIMIT " + safeLimit));
         return enrich(records);
@@ -382,27 +375,33 @@ public class AttendanceService {
     /** 看板顶部指标卡 */
     public AttendanceDtos.OverviewResponse overview(LocalDate date) {
         LocalDate target = date != null ? date : LocalDate.now();
-        List<AttendanceDaily> dailies = dailyMapper.selectList(Wrappers.<AttendanceDaily>lambdaQuery()
-                .eq(AttendanceDaily::getWorkDate, target));
+        DataScope scope = dataScopeService.current();
+        // 分母和分子使用同一份在册工号集合。已删除账号的历史流水仍可查，不再计入应到/实到。
+        List<Long> employees = userMapper.selectList(dataScopeService.query(scope, User::getUserId)
+                        .select(User::getUserId)
+                        .isNotNull(User::getEmployeeNo)
+                        .ne(User::getEmployeeNo, "")
+                        .eq(User::getStatus, "active"))
+                .stream().map(User::getUserId).toList();
+        List<AttendanceDaily> dailies = employees.isEmpty() ? List.of() :
+                dailyMapper.selectList(Wrappers.<AttendanceDaily>lambdaQuery()
+                        .in(AttendanceDaily::getUserId, employees)
+                        .eq(AttendanceDaily::getWorkDate, target));
 
         long checkedIn = dailies.stream().filter(d -> d.getFirstCheckIn() != null).count();
         long late = dailies.stream().filter(d -> nvl(d.getLateMinutes()) > 0).count();
         long absent = dailies.stream()
                 .filter(d -> AttendanceCalculator.STATUS_ABSENT.equals(d.getAttendanceStatus()))
                 .count();
-        long totalEmployees = userMapper.selectCount(Wrappers.<User>lambdaQuery()
-                .isNotNull(User::getEmployeeNo)
-                .eq(User::getStatus, "active"));
-
         Map<String, Long> deviceStats = deviceService.statistics();
 
-        AttendanceRecord latest = recordMapper.selectOne(Wrappers.<AttendanceRecord>lambdaQuery()
+        AttendanceRecord latest = recordMapper.selectOne(dataScopeService.query(scope, AttendanceRecord::getUserId)
                 .orderByDesc(AttendanceRecord::getPunchTime)
                 .last("LIMIT 1"));
 
         AttendanceDtos.OverviewResponse response = new AttendanceDtos.OverviewResponse();
         response.setWorkDate(target);
-        response.setTotalEmployees(totalEmployees);
+        response.setTotalEmployees((long) employees.size());
         response.setCheckedIn(checkedIn);
         response.setLateCount(late);
         response.setAbsentCount(absent);
@@ -417,7 +416,7 @@ public class AttendanceService {
         LocalDate end = to != null ? to : LocalDate.now();
         LocalDate start = from != null ? from : end.minusDays(6);
 
-        List<AttendanceDaily> dailies = dailyMapper.selectList(Wrappers.<AttendanceDaily>lambdaQuery()
+        List<AttendanceDaily> dailies = dailyMapper.selectList(dataScopeService.query(AttendanceDaily::getUserId)
                 .ge(AttendanceDaily::getWorkDate, start)
                 .le(AttendanceDaily::getWorkDate, end));
 
@@ -469,7 +468,7 @@ public class AttendanceService {
         LocalDate end = to != null ? to : LocalDate.now();
         LocalDate start = from != null ? from : end.minusMonths(1).withDayOfMonth(1);
 
-        List<AttendanceDaily> rows = dailyMapper.selectList(Wrappers.<AttendanceDaily>lambdaQuery()
+        List<AttendanceDaily> rows = dailyMapper.selectList(dataScopeService.query(AttendanceDaily::getUserId)
                 .ge(AttendanceDaily::getWorkDate, start)
                 .le(AttendanceDaily::getWorkDate, end)
                 .orderByAsc(AttendanceDaily::getWorkDate));
@@ -504,9 +503,13 @@ public class AttendanceService {
         if (userId == null) {
             throw BizException.of(ErrorCode.BAD_REQUEST, "员工ID不能为空");
         }
+        requireVisibleEmployee(userId);
         User user = userMapper.selectById(userId);
-        if (user == null) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "员工不存在: " + userId);
+        if (user == null && !recordMapper.exists(Wrappers.<AttendanceRecord>lambdaQuery()
+                .eq(AttendanceRecord::getUserId, userId))
+                && !dailyMapper.exists(Wrappers.<AttendanceDaily>lambdaQuery()
+                .eq(AttendanceDaily::getUserId, userId))) {
+            throw BizException.of(ErrorCode.NOT_FOUND, "未找到员工或历史考勤");
         }
 
         LocalDate end = to != null ? to : LocalDate.now();
@@ -554,8 +557,16 @@ public class AttendanceService {
 
         AttendanceDtos.EmployeeAttendance vo = new AttendanceDtos.EmployeeAttendance();
         vo.setUserId(userId);
-        vo.setEmployeeNo(user.getEmployeeNo());
-        vo.setUserName(StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername());
+        vo.setArchived(user == null);
+        if (user == null) {
+            // 不读取已删除的个人资料，也不按工号重新绑定到其他账号。
+            vo.setUserName(FORMER_EMPLOYEE);
+            if (!rawRecords.isEmpty()) vo.setEmployeeNo(rawRecords.get(0).getEmployeeNo());
+            else if (!days.isEmpty()) vo.setEmployeeNo(days.get(0).getEmployeeNo());
+        } else {
+            vo.setEmployeeNo(user.getEmployeeNo());
+            vo.setUserName(StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername());
+        }
         vo.setFrom(start);
         vo.setTo(end);
         vo.setSummary(summary);
@@ -570,7 +581,7 @@ public class AttendanceService {
         item.setUserId(daily.getUserId());
         item.setEmployeeNo(daily.getEmployeeNo());
         if (user == null) {
-            item.setUserName("未知员工");
+            item.setUserName(daily.getUserId() == null ? "未注册工号" : FORMER_EMPLOYEE);
         } else {
             item.setUserName(StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername());
         }
@@ -598,6 +609,12 @@ public class AttendanceService {
     // ==================================================================
     // 四、内部工具
     // ==================================================================
+
+    private void requireVisibleEmployee(Long userId) {
+        if (!dataScopeService.current().includes(userId)) {
+            throw BizException.of(ErrorCode.FORBIDDEN, "该员工不在当前考勤范围内");
+        }
+    }
 
     /** 批量补齐姓名与设备位置，避免逐行查询 */
     private List<AttendanceRecordVO> enrich(List<AttendanceRecord> records) {
@@ -633,7 +650,7 @@ public class AttendanceService {
             User user = record.getUserId() == null ? null : userMap.get(record.getUserId());
             vo.setUserName(user != null
                     ? (StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername())
-                    : null);
+                    : record.getUserId() == null ? null : FORMER_EMPLOYEE);
             vo.setDeviceSn(record.getDeviceSn());
             IotDevice device = deviceMap.get(record.getDeviceSn());
             vo.setDeviceLocation(device != null ? device.getLocation() : null);

@@ -1,7 +1,7 @@
+import { origin } from './local-target.mjs'
 // Read-only smoke test for a local seeded employee. Never writes to demo accounts.
 import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
-const origin='http://127.0.0.1:18993'
 const login=await fetch(origin+'/api/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
  body:JSON.stringify({username:process.env.DEMO_USER,password:process.env.DEMO_PASS})})
 const user=(await login.json()).data

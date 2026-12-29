@@ -1,9 +1,9 @@
+import { origin } from './local-target.mjs'
 // Run only against the isolated local verification database.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { chromium } from 'playwright'
 
-const origin='http://127.0.0.1:18993'
 const api=origin+'/api/v1/'
 const tag=randomUUID().slice(0,8)
 const username='relcheck'+tag
@@ -50,14 +50,20 @@ try{
   localStorage.setItem('preferredPanel','user')
  },login)
  const btn=(name,root=page)=>root.getByRole('button',{name,exact:true})
- async function expectScope(count){
+ async function expectScope(count,unavailable=false){
   await page.getByText('当前 '+count+' 份',{exact:true}).waitFor()
   assert.equal(await page.locator('.paper button.file').count(),count)
   assert.equal(await page.locator('.paper').getByText('other.txt',{exact:true}).count(),0)
   await btn('打开 AI 助手').click()
   const panel=page.locator('.assistant')
   const toggle=panel.locator('.scope-toggle:enabled')
-  await toggle.filter({hasText:new RegExp('^'+count+' 份文件')}).waitFor()
+  if(unavailable){
+   await toggle.filter({hasText:'页面资料暂不可用'}).waitFor()
+   await panel.getByLabel('输入消息').fill('总结这些文件')
+   assert(await btn('发送消息',panel).isDisabled())
+   assert(await btn('规划多步任务',panel).isDisabled())
+   await panel.getByLabel('输入消息').fill('')
+  }else await toggle.filter({hasText:new RegExp('^'+count+' 份文件')}).waitFor()
   assert.equal(await panel.getByLabel('选择资料').inputValue(),'selection')
   await toggle.click()
   assert.equal(await panel.locator('.paths button').count(),count)
@@ -77,7 +83,7 @@ try{
   if(title===scheduleTitle){
    await btn('重新加载关联资料').waitFor()
    assert(await btn('专题报告').isDisabled())
-   await expectScope(0)
+   await expectScope(0,true)
    await btn('重新加载关联资料').click()
   }
   await expectScope(1)

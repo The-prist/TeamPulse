@@ -1,3 +1,4 @@
+import { origin } from './local-target.mjs'
 import { chromium } from 'playwright'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -5,7 +6,6 @@ import path from 'node:path'
 import os from 'node:os'
 import assert from 'node:assert/strict'
 
-const origin='http://127.0.0.1:18993'
 const api=origin+'/api/v1/'
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const tag=randomUUID().slice(0,8)
@@ -26,9 +26,20 @@ try{
  const call=(url,body,status)=>request(base+url,body,u.token,status)
  const dir=path.join(root,'验收','附件')
  fs.mkdirSync(dir,{recursive:true})
- for(const ext of ['png','jpg','pdf']){
-  const name='scan.'+ext
-  fs.copyFileSync(path.join(process.env.SCAN_DIR||'backend/target',name),path.join(dir,name))
+ if(process.env.SCAN_DIR){
+  for(const ext of ['png','jpg','pdf']){
+   const name='scan.'+ext
+   fs.copyFileSync(path.join(process.env.SCAN_DIR,name),path.join(dir,name))
+  }
+ }else{
+  // Build actual image-only inputs, including the PDF. No previous Maven target required.
+  const fixture=await browser.newPage({viewport:{width:1280,height:480}})
+  await fixture.setContent('<body style="margin:0;padding:60px;font:54px/2 Microsoft YaHei, sans-serif">人工智能与知识图谱<br>人工智能辅助的在线文件管理系统<br>文件分类和知识图谱构建</body>')
+  const raster=await fixture.screenshot({path:path.join(dir,'scan.png')})
+  await fixture.screenshot({path:path.join(dir,'scan.jpg'),quality:94})
+  await fixture.setContent('<body style="margin:0"><img style="display:block;width:100%" src="data:image/png;base64,'+raster.toString('base64')+'"></body>')
+  await fixture.pdf({path:path.join(dir,'scan.pdf'),width:'1280px',height:'480px'})
+  await fixture.close()
  }
  fs.writeFileSync(path.join(dir,'guide.txt'),'账户口令遗忘后可通过邮箱重新设置。')
  fs.writeFileSync(path.join(dir,'weather.txt'),'明天的天气很好。')

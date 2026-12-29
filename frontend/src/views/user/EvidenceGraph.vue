@@ -19,7 +19,9 @@ let chart, observer
 const term=ref(''),evidence=ref()
 const canonical=name=>name.normalize('NFKC').toLowerCase().trim()
 const split=ref(new Set()), active=ref('')
-const originals=props.pages.map(p=>({...p,entities:[...new Set(p.entities.map(canonical))]}))
+// 兼容仍返回旧索引的服务。
+const genericPrefixes=new Set(['以上为','以下为','以上是','以下是','这是','这个','该项','当前','本次','本套','我们的'])
+const originals=props.pages.map(p=>({...p,entities:[...new Set(p.entities.map(canonical).filter(name=>name&&!genericPrefixes.has(name)))]}))
 const sources=new Map(originals.map(p=>[p.id,p.name]))
 const documents=[...sources.keys()]
 const sharedOnly=ref(documents.length>1)

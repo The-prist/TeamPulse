@@ -29,7 +29,7 @@ public interface KanbanItemMapper extends BaseMapper<KanbanItem> {
      */
     @Select("SELECT ki.item_id AS itemId, ki.kanban_id AS kanbanId, ki.schedule_id AS scheduleId, "
             + "ki.column_id AS columnId, ki.assignee_id AS assigneeId, ki.assign_time AS assignTime, ki.sort_order AS sortOrder, "
-            + "s.title AS scheduleTitle, s.status AS scheduleStatus, s.priority AS schedulePriority, s.end_time AS scheduleEndTime, "
+            + "s.title AS scheduleTitle, s.content AS scheduleContent, s.status AS scheduleStatus, s.priority AS schedulePriority, s.end_time AS scheduleEndTime, "
             + "u.nickname AS assigneeName "
             + "FROM kanban_item ki LEFT JOIN schedule s ON ki.schedule_id = s.schedule_id AND s.deleted = 0 "
             + "LEFT JOIN `user` u ON ki.assignee_id = u.user_id "

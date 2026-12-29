@@ -818,6 +818,7 @@ onMounted(load)
 .update-item { display: flex; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: var(--tp-bg-subtle); transition: all 0.25s ease; }
 
 .update-avatar { margin-right: 12px; flex-shrink: 0; }
+.update-avatar :deep(.el-avatar) { background:var(--tp-tint); color:var(--tp-ink) }
 .update-content{flex:1;min-width:0;overflow-wrap:anywhere}
 .update-header {display:flex;gap:6px;flex-wrap:wrap;margin-bottom:5px}
 .user-name {font-weight:600}

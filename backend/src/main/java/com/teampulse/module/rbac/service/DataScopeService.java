@@ -1,6 +1,8 @@
 package com.teampulse.module.rbac.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.teampulse.module.user.entity.User;
 import com.teampulse.module.user.mapper.UserMapper;
 import com.teampulse.security.LoginUser;
@@ -27,6 +29,18 @@ public class DataScopeService {
     private final UserMapper userMapper;
 
     private final RbacService rbacService;
+
+    /** 先按角色的人员范围过滤，再排序、分页或统计，避免详情与汇总口径不一致。 */
+    public <T> LambdaQueryWrapper<T> query(SFunction<T, Long> owner) {
+        return query(current(), owner);
+    }
+
+    public <T> LambdaQueryWrapper<T> query(DataScope scope, SFunction<T, Long> owner) {
+        LambdaQueryWrapper<T> query = Wrappers.lambdaQuery();
+        if (scope.isUnrestricted()) return query;
+        if (scope.userIds().isEmpty()) return query.apply("1 = 0");
+        return query.in(owner, scope.userIds());
+    }
 
     public DataScope current() {
         LoginUser user = SecurityUtils.currentUserOrNull();

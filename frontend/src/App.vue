@@ -2,13 +2,13 @@
   应用根组件。
   除了渲染路由，这里还挂一个「网络异常提示条」：接口失败时错误提示只闪 3 秒，
   用户点完才发现表格是空的，还会误以为「真的没有数据」。
-  提示条把最近一次失败留在页面上，并提供重试（重放那次请求）。
+  提示条把最近一次失败留在页面上，重试由页面提供，保证请求结果可以回到组件。
 -->
 <script setup>
 import { computed, defineAsyncComponent } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useRoute } from 'vue-router'
-import { clearNetError, netState, retryNetError } from '@/utils/netErrors'
+import { clearNetError, netState } from '@/utils/netErrors'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 
 const route = useRoute()
@@ -29,9 +29,6 @@ const showToggle = computed(() => route.path !== '/login' && route.matched.lengt
     <div v-if="netState.message" class="net-banner" role="alert">
       <span class="net-dot"></span>
       <span class="net-text">{{ netState.message }}</span>
-      <el-button v-if="netState.retry" link type="primary" size="small" class="net-btn" @click="retryNetError">
-        重试
-      </el-button>
       <span v-if="netState.traceId" class="net-trace">编号 {{ netState.traceId }}</span>
       <el-button link size="small" class="net-btn" @click="clearNetError">关闭</el-button>
     </div>
@@ -83,6 +80,26 @@ const showToggle = computed(() => route.path !== '/login' && route.matched.lengt
   font-size: 11.5px;
   color: #a4464a;
   opacity: 0.8;
+}
+
+/* 弹层的底部操作区和手机快捷入口需要始终可以点击。 */
+:global(body:has(.el-drawer__footer) .net-banner) {
+  bottom: calc(84px + env(safe-area-inset-bottom));
+}
+@media (max-width: 700px) {
+  .net-banner {
+    box-sizing: border-box;
+    bottom: calc(78px + env(safe-area-inset-bottom));
+    width: calc(100vw - 24px);
+    max-width: none;
+    max-height: 35dvh;
+    overflow: auto;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .net-text { flex: 1 0 calc(100% - 18px); overflow-wrap: anywhere; }
+  .net-trace { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .net-btn:last-child { margin-left: auto; }
 }
 
 .net-fade-enter-active,

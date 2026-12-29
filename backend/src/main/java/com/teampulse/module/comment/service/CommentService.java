@@ -12,6 +12,7 @@ import com.teampulse.module.comment.mapper.CommentMapper;
 import com.teampulse.module.user.entity.User;
 import com.teampulse.module.user.mapper.UserMapper;
 import com.teampulse.security.LoginUser;
+import com.teampulse.module.rbac.service.DataScopeService;
 import com.teampulse.security.SecurityUtils;
 import com.teampulse.security.Perms;
 import lombok.RequiredArgsConstructor;
@@ -55,6 +56,7 @@ public class CommentService {
     private final CommentMapper commentMapper;
     private final SensitiveWordService sensitiveWordService;
     private final UserMapper userMapper;
+    private final DataScopeService dataScopeService;
 
     // ==================================================================
     // 一、写入
@@ -110,7 +112,7 @@ public class CommentService {
     }
 
     /**
-     * 删除评论（逻辑删除），仅本人或 admin。
+     * 删除评论（逻辑删除），仅作者或有权管理该作者所在范围的人员。
      *
      * <p>同时逻辑删除它的直接子回复：父评论消失后子回复无处挂载，
      * 若留着会在树里被当成顶层评论浮上来，表现为「莫名其妙的孤立发言」。
@@ -119,7 +121,8 @@ public class CommentService {
     public void delete(Long commentId, Long operatorId) {
         Comment comment = getOrThrow(commentId);
         if (!Objects.equals(comment.getCreatorId(), operatorId)
-                && !SecurityUtils.hasPermission(Perms.COMMENT_MANAGE)) {
+                && !(SecurityUtils.hasPermission(Perms.COMMENT_MANAGE)
+                && dataScopeService.current().includes(comment.getCreatorId()))) {
             throw BizException.of(ErrorCode.FORBIDDEN, "只有评论作者或管理员可以删除该评论");
         }
         commentMapper.deleteById(commentId);
@@ -157,7 +160,7 @@ public class CommentService {
     }
 
     /**
-     * 管理端全量评论检索。
+     * 管理端在人员范围内检索评论。
      *
      * <p>与 {@link #page} 的区别：那个必须锁定某个日程/日志（详情页用），
      * 这个可以不限关联对象，跨全部评论按条件筛——管理端要看的是「所有讨论」。
@@ -180,7 +183,7 @@ public class CommentService {
         long safePage = Math.max(1, page);
         long safeSize = Math.min(Math.max(1, size <= 0 ? DEFAULT_PAGE_SIZE : size), MAX_PAGE_SIZE);
 
-        var wrapper = Wrappers.<Comment>lambdaQuery();
+        var wrapper = dataScopeService.query(Comment::getCreatorId);
         if (StringUtils.hasText(relatedType)) {
             wrapper.eq(Comment::getRelatedType, requireRelatedType(relatedType));
         }
@@ -192,7 +195,10 @@ public class CommentService {
         }
         if (StringUtils.hasText(keyword)) {
             String kw = keyword.trim();
-            wrapper.and(w -> w.like(Comment::getContent, kw).or().like(Comment::getOriginalContent, kw));
+            LoginUser viewer = SecurityUtils.currentUser();
+            wrapper.and(w -> w.like(Comment::getContent, kw).or(raw -> raw
+                    .eq(!viewer.isSysAdmin(), Comment::getCreatorId, viewer.getUserId())
+                    .like(Comment::getOriginalContent, kw)));
         }
         if (from != null) {
             wrapper.ge(Comment::getCreatedAt, from.atStartOfDay());
@@ -318,7 +324,7 @@ public class CommentService {
         // 原文只回给作者本人与管理员：对普通浏览者回传未过滤文本，等于把敏感词又从接口泄回前端
         LoginUser viewer = SecurityUtils.currentUserOrNull();
         Long viewerId = viewer == null ? null : viewer.getUserId();
-        boolean viewerIsAdmin = viewer != null && "admin".equalsIgnoreCase(viewer.getRole());
+        boolean viewerIsAdmin = viewer != null && viewer.isSysAdmin();
 
         List<CommentDtos.CommentVO> vos = new ArrayList<>(comments.size());
         for (Comment comment : comments) {

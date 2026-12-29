@@ -1,14 +1,4 @@
-<!--
-  工作日志日历。
-
-  设计诉求（来自实际使用）：
-    · 格子里**只**显示「蓝色圆底 + 白字姓氏」的头像，不放标题正文
-      —— 一眼看出"这天谁交了日志"，而不是一堆看不懂的截断文字；
-    · 想看内容就点开那一天，右侧抽屉里列出当日**所有人**的日志全文。
-
-  数据来源：GET /api/v1/worklog?from&to&size=200（后端已支持日期区间），
-  按 log_date 归集；作者名统一用后端返回的 creatorName（昵称优先，不是登录账号）。
--->
+<!-- 按当前 42 个日期格分批加载日志。 -->
 <template>
   <el-card shadow="never" class="cal-card">
     <template #header>
@@ -28,10 +18,13 @@
           </span>
           <span class="legend-tip">点日期查看当日全部日志</span>
           <span class="compact-guide">数字表示日志篇数，点日期查看提交人和正文。</span>
-          <el-tag v-if="truncated" size="small" type="warning">仅显示前 200 条</el-tag>
+
         </div>
       </div>
     </template>
+    <el-alert v-if="loadError" title="月历数据加载失败" type="error" :closable="false">
+      <el-button link type="primary" @click="load">重新加载</el-button>
+    </el-alert>
 
     <div class="cal-weekdays">
       <div v-for="w in weekdays" :key="w" class="cal-weekday">{{ w }}</div>
@@ -98,6 +91,7 @@
 </template>
 
 <script setup>
+import { collectRecords, calendarRange } from '@/utils/pageRecords'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import { worklogApi } from '@/api'
@@ -105,12 +99,11 @@ import { worklogApi } from '@/api'
 const WEEKDAY_NAMES = ['一', '二', '三', '四', '五', '六', '日']
 const weekdays = WEEKDAY_NAMES.map((n) => '周' + n)
 
-/** 单页上限（后端 MAX_PAGE_SIZE 为 200） */
-const PAGE_SIZE = 200
 
 const loading = ref(false)
 const logs = ref([])
-const truncated = ref(false)
+const loadError = ref(false)
+let sequence = 0
 const cursor = ref(startOfMonth(new Date()))
 const dayDrawer = reactive({ visible: false, title: '', logs: [] })
 
@@ -205,22 +198,19 @@ const cells = computed(() => {
 })
 
 async function load() {
+  const request = ++sequence
   loading.value = true
+  loadError.value = false
   try {
-    const y = cursor.value.getFullYear()
-    const m = cursor.value.getMonth()
-    // 取当前月份的 1 号到月末，多给一周余量（格子会显示相邻月的日期）
-    const from = toDateKey(new Date(y, m, 1 - 7))
-    const to = toDateKey(new Date(y, m + 1, 7))
-    const data = await worklogApi.page({ from, to, page: 1, size: PAGE_SIZE })
-    const records = data?.records || []
-    logs.value = records
-    truncated.value = Number(data?.total || 0) > records.length
+    const range = calendarRange(cursor.value)
+    const rows = await collectRecords(worklogApi.page, range, () => request === sequence)
+    if (request === sequence) logs.value = rows
   } catch {
+    if (request !== sequence) return
     logs.value = []
-    truncated.value = false
+    loadError.value = true
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 

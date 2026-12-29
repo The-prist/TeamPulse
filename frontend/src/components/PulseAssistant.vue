@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowUp, Document, Folder, Calendar, EditPen, RefreshLeft, Clock, Minus, Download, Check, Search, List, ArrowDown, ArrowRight, Edit, Aim } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import http, {tokenStorage} from '@/api/http'
+import { libraryScope } from '@/stores/libraryScope'
 import {command} from './assistantActions'
 
 const auth = useAuthStore(), router = useRouter(), route = useRoute()
@@ -89,6 +90,7 @@ function moveByKey(e){
 const mode = ref(route.path==='/u/library'?'docs':'chat'), model = ref(''), useModel = ref(true)
 const spaces = ref([]), key = ref(''), files = ref([]), focus = ref('')
 const space = computed(()=>spaces.value.find(s=>s.key===key.value))
+const followingPage = ref(true)
 const picked = ref([]), includeSubfolders=ref(true)
 const selected = computed(()=>focus.value==='selection')
 const target = computed(()=>files.value.find(f=>f.id===focus.value))
@@ -134,7 +136,8 @@ const guidance=computed(()=>{
   if(docs.value.length>60)return '一次可分析 1 至 60 份文件。请切换目录，或用「查找文件」缩小范围。'
   return '输入问题，回答会标出原文出处。点开上方文件数量可核对资料。'
 })
-const previewInvalid=computed(()=>preview.value!==null&&(!preview.value.length||preview.value.length>60))
+const mustPreview=ref(false)
+const previewInvalid=computed(()=>mustPreview.value||preview.value!==null&&(!preview.value.length||preview.value.length>60))
 const focusEditor = ()=>nextTick(()=>{
   if(!open.value)return
   const target=planField.value || confirmation.value || field.value || dialog.value
@@ -146,6 +149,10 @@ const valid = ()=>session===tokenStorage.getToken()
 const config = ()=>({silent:true,signal:controller.signal,timeout:140000})
 function scroll(){nextTick(()=>{if(feed.value) feed.value.scrollTop=feed.value.scrollHeight})}
 function push(message){
+  // 引用记录生成时的路径，确保不同目录的同名文件在导出和归档后仍可区分。
+  if(message.sources?.length&&message.space===key.value){
+    message.sources=message.sources.map(s=>({...s,name:pathById.value.get(s.id)||s.name}))
+  }
   messages.value.push(message)
   if(messages.value.length>40)messages.value.shift()
   scroll()
@@ -154,7 +161,12 @@ const plan=ref(null)
 const preview=ref(null)
 const connecting=computed(()=>['正在连接工作空间','正在更新文件列表'].includes(busy.value))
 const locked=computed(()=>!!busy.value||!!plan.value||!!pending.value)
-watch([()=>plan.value?.keyword,()=>plan.value?.related],()=>{preview.value=null;planError.value=''})
+watch(plan,()=>{mustPreview.value=false;preview.value=null;planError.value=''})
+watch([()=>plan.value?.keyword,()=>plan.value?.related],()=>{
+  if(preview.value)mustPreview.value=true
+  preview.value=null
+  planError.value=mustPreview.value?'检索条件已变更，请重新预览命中资料。':''
+})
 watch([plan,pending],()=>{if(!busy.value)focusEditor()})
 const modelLabel=computed(()=>mode.value==='docs'&&!useModel.value?'原文检索':model.value||'未配置模型')
 async function findDocs(term,related=false){
@@ -189,18 +201,24 @@ async function preparePlan(){
   })
 }
 async function planMatches(p){
+  requireCurrentScope()
   await setFilesAfterWrite()
+  requireCurrentScope()
   if(focus.value&&!selected.value&&!target.value)throw Error('目录已改变，请重新选择。')
   if(selected.value&&docs.value.length!==picked.value.length)throw Error('选中的文件有变动，请重新选择。')
-  return findDocs(p.keyword,p.related)
+  const matches=await findDocs(p.keyword,p.related)
+  requireCurrentScope()
+  return matches
 }
 async function previewMatches(){
   const p=plan.value
   if(!p||busy.value)return
   preview.value=null
+  mustPreview.value=true
   planError.value=''
   await run('正在核对命中范围',async()=>{
     const matches=await planMatches(p)
+    mustPreview.value=!matches.length||matches.length>60
     preview.value=matches.map(f=>({id:f.id,revision:f.revision,path:pathById.value.get(f.id),locator:f.hit?.locator}))
   })
 }
@@ -214,6 +232,7 @@ async function executePlan(){
     const found=await planMatches(p)
     if(confirmed&&(confirmed.length!==found.length||found.some(f=>!confirmed.some(s=>s.id===f.id&&s.revision===f.revision&&s.path===pathById.value.get(f.id))))){
       preview.value=null
+      mustPreview.value=true
       throw Error('命中文件或版本已变化，请重新预览后执行。')
     }
     if(!found.length||found.length>60)throw Error('找到 '+found.length+' 份资料，请调整关键词或选择 1 至 60 份文件。')
@@ -264,9 +283,49 @@ async function loadFiles(){
   files.value=await http.get('/library/'+key.value,config())
   focus.value=''
 }
+// 手动选择固定到指定空间/文件。跟随页面时使用同一份可见文件快照，
+// 新搜索完成前不允许把旧范围或没有筛选的整个目录发给模型。
+const scopeBlocked=computed(()=>mode.value==='docs'&&followingPage.value&&libraryScope.value&&
+  (libraryScope.value.pending||libraryScope.value.unavailable||!space.value||space.value.key!==libraryScope.value.key))
+let pageSnapshot=null
+function followScope(){
+  const context=libraryScope.value
+  if(!context||!followingPage.value||mode.value!=='docs')return
+  const changed=pageSnapshot!==context
+  pageSnapshot=context
+  key.value=context.key
+  files.value=context.files
+  includeSubfolders.value=context.deep!==false
+  picked.value=scopeBlocked.value?[]:context.ids
+  focus.value=scopeBlocked.value||context.ids.length||context.restricted?'selection':context.parent
+  if(!changed)return
+  showScope.value=false
+  if(plan.value){
+    mustPreview.value=true
+    preview.value=null
+    planError.value='页面资料已变化，请重新预览命中资料。'
+  }
+}
+function requireCurrentScope(){
+  if(scopeBlocked.value)throw Error('页面资料暂不可用，请等页面加载完成后重试。')
+  if(followingPage.value&&libraryScope.value&&pageSnapshot!==libraryScope.value){
+    throw Error('页面资料已变化，请核对范围后重试。')
+  }
+}
+function changeFocus(){
+  followingPage.value=focus.value==='page'
+  if(followingPage.value)followScope()
+}
+watch([libraryScope,busy,open],()=>{
+  if(open.value&&!busy.value&&pageSnapshot!==libraryScope.value)followScope()
+})
 async function syncScope(){
-  const context={}
-  window.dispatchEvent(new CustomEvent('tp:assistant-context',{detail:context}))
+  const context=libraryScope.value||{}
+  followingPage.value=true
+  if(libraryScope.value&&mode.value==='docs'){
+    followScope()
+    return
+  }
   const desired=context.key||key.value
   const prior=focus.value
   const priorKey=key.value
@@ -275,15 +334,7 @@ async function syncScope(){
   key.value=spaces.value.find(s=>s.key===desired)?.key||spaces.value[0]?.key||''
   if(!key.value)throw Error('未连接文件空间，请收起后重新打开。')
   await loadFiles()
-  if(context.pending || (context.key && context.key!==key.value)){
-    focus.value='selection'
-    throw Error('资料范围暂不可用，请等页面加载完成后重新打开助手。')
-  }
-  if(context.key===key.value){
-    includeSubfolders.value=context.deep!==false
-    picked.value=context.ids
-    focus.value=picked.value.length||context.restricted?'selection':context.parent
-  }else if(priorKey===key.value && prior){
+  if(priorKey===key.value && prior){
     if(prior==='selection'){
       picked.value=priorPicked
       includeSubfolders.value=priorDeep
@@ -373,12 +424,13 @@ function onEnter(e){
 }
 function send(){
   const q=input.value.trim()
-  if(!q||busy.value||pending.value||plan.value)return
+  if(!q||busy.value||pending.value||plan.value||scopeBlocked.value)return
   showScope.value=false
   const history=messages.value.filter(m=>m.chat).slice(-4).map(m=>m.chat).join('\n').slice(-1600)
   input.value=''
   push({me:true,text:q})
   run('正在处理',async()=>{
+    if(mode.value==='docs')requireCurrentScope()
     const targetSpace=mode.value==='docs'?space.value:spaces.value[0]
     if(!targetSpace&&/文件夹/.test(q))throw Error('请重新连接文件空间。')
     const response=await command(q,auth,targetSpace,mode.value==='docs'?folder.value:null,config())
@@ -387,8 +439,9 @@ function send(){
       else push(response)
       return
     }
-    const search=q.match(/^(?:帮我)?(?:语义搜索|语义检索|查找|搜索|找一下|找(?!回))(?:文件)?[：:\s]*(.*)$/)
-    const fileIntent=/^(?:帮我|请)?(?:总结|概括|生成.*报告|分类建议|给出分类|归类|文件摘要)/.test(q)
+    const intent=q.replace(/^(请帮我|帮我|请|给我)/,'').trim()
+    const search=intent.match(/^(?:语义搜索|语义检索|查找|搜索|找一下|找(?!回))(?:文件)?[：:\s]*(.*)$/)
+    const fileIntent=/^(?:总结|概括|生成.*报告|分类建议|给出分类|归类|文件摘要)/.test(intent)
     if(mode.value==='chat'&&fileIntent){
       mode.value='docs'
       input.value=q
@@ -408,6 +461,7 @@ function send(){
       mode.value='docs'
       await syncScope()
     }else await setFilesAfterWrite()
+    requireCurrentScope()
     if(focus.value&&!selected.value&&!target.value){focus.value='selection';picked.value=[];throw Error('所选资料已变更，请重新选择。')}
     const location=space.value.name+' / '+scopeLabel.value
     if(search){
@@ -456,17 +510,18 @@ function send(){
       <small :title="modelLabel">{{modelLabel}}</small>
     </nav>
     <div v-if="mode==='docs'&&!plan&&!connecting" class="scope">
-      <select v-model="key" aria-label="选择空间" :title="space?.name" :disabled="locked" @change="run('正在更新文件列表',loadFiles)">
+      <select v-model="key" aria-label="选择空间" :title="space?.name" :disabled="locked" @change="followingPage=false;run('正在更新文件列表',loadFiles)">
         <option v-for="s in spaces" :key="s.key" :value="s.key">{{s.name}}</option>
       </select>
-      <select v-model="focus" aria-label="选择资料" :disabled="locked" :title="scopeLabel">
+      <select v-model="focus" @change="changeFocus" aria-label="选择资料" :disabled="locked" :title="scopeLabel">
+        <option v-if="libraryScope&&!followingPage" value="page">跟随文件空间</option>
         <option value="">全部文件</option>
-        <option v-if="picked.length||selected" value="selection">{{picked.length?'页面已选文件':'当前范围为空'}}</option>
+        <option v-if="selected" value="selection">{{picked.length?'页面已选文件':'当前范围为空'}}</option>
         <option v-for="f in files" :key="f.id" :value="f.id">{{f.kind==='folder'?'目录 · ':''}}{{pathById.get(f.id)}}</option>
       </select>
       <div class="scope-info">
         <button class="scope-toggle" :aria-expanded="showScope" :disabled="locked" @click="showScope=!showScope">
-          <el-icon><List/></el-icon><span>{{docs.length}} 份文件{{selected&&!includeSubfolders?'，仅本级':target&&target.kind!=='folder'?'':'，含子目录'}}</span><el-icon><ArrowDown/></el-icon>
+          <el-icon><List/></el-icon><span v-if="scopeBlocked">{{libraryScope?.pending?'正在匹配页面资料…':'页面资料暂不可用'}}</span><span v-else>{{docs.length}} 份文件{{selected&&!includeSubfolders?'，仅本级':target&&target.kind!=='folder'?'':'，含子目录'}}</span><el-icon><ArrowDown/></el-icon>
         </button>
         <span class="model-choice">
           <label><input v-model="useModel" type="checkbox" :disabled="!model||locked">使用模型</label>
@@ -475,7 +530,7 @@ function send(){
       </div>
       <div v-if="showScope" class="paths" aria-label="当前范围内的资料">
         <small v-if="!docs.length">当前范围没有可读文件，可换个目录或先上传资料。</small>
-        <button v-for="f in docs" :key="f.id" :disabled="locked" @click="focus=f.id;showScope=false;field?.focus()">
+        <button v-for="f in docs" :key="f.id" :disabled="locked" @click="followingPage=false;focus=f.id;showScope=false;field?.focus()">
           <el-icon><Document/></el-icon>{{pathById.get(f.id)}}
         </button>
       </div>
@@ -498,7 +553,7 @@ function send(){
           <small>{{m.reasons?.[j]}}</small><br>{{s.body}}<br>
           <SourceContext :source="s" :space="m.space"/></p>
         </details>
-        <button v-for="f in m.matches" :key="f.id" class="link" :disabled="locked||key!==m.space" @click="mode='docs';focus=f.id;field.focus()">{{(key===m.space&&pathById.get(f.id))||f.name}} · {{f.hit?.locator||f.category}} · 选用</button>
+        <button v-for="f in m.matches" :key="f.id" class="link" :disabled="locked||key!==m.space" @click="mode='docs';followingPage=false;focus=f.id;field?.focus()">{{(key===m.space&&pathById.get(f.id))||f.name}} · {{f.hit?.locator||f.category}} · 选用</button>
         <div v-if="m.engine||m.route||m.download" class="tools">
           <small>{{m.retrieval}} {{m.engine}}</small>
           <button v-if="m.route" @click="router.push(m.route);close()">前往查看</button>
@@ -506,7 +561,7 @@ function send(){
           <button v-if="m.download" title="下载 Markdown" aria-label="下载回复" @click="download(m)"><el-icon><Download/></el-icon></button>
         </div>
       </article>
-      <p v-if="busy" role="status">{{busy}}…</p>
+      <p v-if="busy && !plan" role="status">{{busy}}…</p>
     </div>
     <div v-if="plan" class="confirm steps">
       <div class="plan-heading"><b>{{plan.modelPlanned?'模型规划':'任务预览'}}</b>
@@ -553,11 +608,11 @@ function send(){
         <textarea v-model="input" ref="field" aria-label="输入消息" :maxlength="mode==='docs'?300:1000" rows="2"
           :placeholder="mode==='docs'?'输入资料问题或指令…':'问问题，或输入「新建日程」…'"
           @keydown.enter.exact="onEnter"></textarea>
-        <button class="primary" :disabled="!input.trim()||!!busy" aria-label="发送消息" @click="send"><el-icon><ArrowUp/></el-icon></button>
+        <button class="primary" :disabled="!input.trim()||!!busy||scopeBlocked" aria-label="发送消息" @click="send"><el-icon><ArrowUp/></el-icon></button>
       </div>
       <div class="composer-hint">
         <span v-if="mode==='docs'" class="plan-action">
-          <button class="plan" :disabled="!!busy" @click="preparePlan"><el-icon><List/></el-icon>规划多步任务</button>
+          <button class="plan" :disabled="!!busy||scopeBlocked" @click="preparePlan"><el-icon><List/></el-icon>规划多步任务</button>
           <HelpTip label="规划多步任务" text="先输入你的目标，再点击此处。你可以调整检索词、预览命中的资料，再选择问答、摘要或报告。"/>
         </span>
         <small>Enter 发送 · Shift + Enter 换行</small>
@@ -638,7 +693,7 @@ p{margin:8px 0 12px;color:var(--tp-text-muted)}
 article{margin:0 0 16px}
 .body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75}
 .me{margin-left:auto;border-radius:14px 14px 3px 14px;background:var(--tint);padding:8px 13px;width:fit-content;max-width:85%}
-.error{color:var(--el-color-danger)}
+.error{color:var(--tp-text-danger-color,var(--el-color-danger))}
 details,.tools,.link{font-size:12px;margin-top:8px}
 details{background:var(--paper);border-left:3px solid var(--action);padding:8px 12px}
 details p{font-size:13px;border-top:1px solid var(--line);padding-top:8px}
@@ -691,10 +746,30 @@ footer small{margin-left:auto;font-size:11px}
   header{padding-block:5px}
   .assistant nav button{padding-block:4px}
   .scope,footer{padding-block:4px}
-  .feed{flex:1 0 90px;min-height:90px}
+  .feed{flex:1 1 auto;min-height:50px;padding:6px 12px}
   .confirm{flex:none;max-height:none}
   .steps{flex:1 0 165px}
   .quick,footer small{display:none}
   textarea{max-height:42px}
+}
+@media(max-height:430px){
+  .assistant{
+    right:calc(6px + env(safe-area-inset-right));bottom:calc(6px + env(safe-area-inset-bottom));
+    width:min(560px,calc(100vw - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    height:calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    border-radius:12px
+  }
+  .assistant header{padding:2px 10px}
+  .assistant header button,.assistant nav button,.assistant .scope-toggle{padding-block:3px}
+  .assistant .scope{row-gap:1px}
+  .scope select{padding:4px}
+  .composer{padding:3px 5px;align-items:center}
+  textarea{height:28px;line-height:22px}
+  .composer-hint{margin:0}
+  .assistant .plan{padding-block:2px}
+  .assistant .feed{min-height:32px}
+  .assistant .steps{flex:1;min-height:0}
+  .assistant .paths{max-height:25dvh}
+  .assistant .confirm:not(.steps){flex:1;min-height:0}
 }
 </style>

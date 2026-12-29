@@ -1,9 +1,8 @@
+import { origin, apiBase as base } from './local-target.mjs'
 // ONLY run against a disposable local database. Creates two ordinary test users per pass.
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {chromium} from 'playwright'
-const base='http://127.0.0.1:18991/api/v1'
-const origin='http://127.0.0.1:18993'
 const stamp=randomUUID().slice(0,8)
 let checked=0
 function check(a,b){assert.deepEqual(a,b);checked++}

@@ -54,6 +54,9 @@
           </div>
         </div>
 
+        <el-alert v-else-if="loadError" title="日志加载失败" type="error" :closable="false">
+          <el-button link type="primary" @click="load">重新加载</el-button>
+        </el-alert>
         <!-- 空状态 -->
         <div v-else-if="list.length === 0" class="empty-state">
           <el-icon class="empty-icon"><Document /></el-icon>
@@ -137,13 +140,15 @@
       <template #footer>
         <div style="text-align:right">
           <el-button @click="drawer.visible=false">取消</el-button>
-          <el-button type="primary" @click="submit">保存</el-button>
+          <el-button type="primary" :loading="submitting" @click="submit">保存</el-button>
         </div>
       </template>
     </el-drawer>
   </div>
 </template>
 <script setup>
+import { useListHistory } from '@/utils/listHistory'
+import { worklogPayload } from '@/utils/worklogForm'
 import { reactive, ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { worklogApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -157,6 +162,8 @@ const loading = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(10)
 const q = reactive({ keyword: '', date: null })
+useListHistory({ q, currentPage, pageSize })
+const loadError = ref(false)
 const drawer = reactive({ visible: false, title: '' })
 const form = reactive({ worklogId: null, title: '', content: '', logDate: '', relatedScheduleId: null, relatedTeamId: null })
 
@@ -193,8 +200,11 @@ function resetSearch() {
   onSearch()
 }
 
+let sequence = 0
 async function load() {
+  const request = ++sequence
   loading.value = true
+  loadError.value = false
   try {
     const uid = auth.user?.userId
     const params = { page: currentPage.value, size: pageSize.value }
@@ -208,12 +218,17 @@ async function load() {
     }
     // /worklog 返回分页对象 { records, total, page, size }
     const page = await worklogApi.page(params)
+    if (request !== sequence) return
     list.value = page?.records || []
     total.value = Number(page?.total || 0)
+    if (!list.value.length && currentPage.value > 1) {
+      currentPage.value = Math.max(1, Math.ceil(total.value / pageSize.value))
+      return load()
+    }
   } catch (e) {
-    ElMessage.error('加载失败：' + (e.message||''))
+    if (request === sequence) loadError.value = true
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 
@@ -230,36 +245,32 @@ function openCreate() {
 }
 
 function openEdit(row) {
-  Object.assign(form, row)
+  Object.assign(form, { relatedTeamId: null, relatedScheduleId: null }, row)
   drawer.title = '编辑日志'
   drawer.visible = true
 }
 
+const submitting = ref(false)
 async function submit() {
+  if (submitting.value) return
   if (!form.title?.trim() || !form.content?.trim() || !form.logDate) return ElMessage.warning('请填写标题、内容和日志日期')
+  const payload = worklogPayload(form)
+  if (!payload) return ElMessage.warning('关联日程和团队请填写有效的正整数编号，或留空解除关联')
+  submitting.value = true
   try {
-    // 记录人由后端从 JWT 取
-    const payload = { ...form }
-
-    // 两处日期选择器都直接提交本地日历日期，避免转换为 UTC 后提前一天。
-    // 去除空值，避免把空字符串/空关联传给后端
-    Object.keys(payload).forEach(k => {
-      if (payload[k] === '' || payload[k] == null) delete payload[k]
-    })
-  if (form.worklogId) {
-      // PUT /worklog/{id}
+    if (form.worklogId) {
       await worklogApi.update(form.worklogId, payload)
       ElMessage.success('更新成功')
     } else {
-      // POST /worklog，返回 { worklogId }
-      const res = await worklogApi.create(payload)
-      if (res && res.worklogId) form.worklogId = res.worklogId
+      await worklogApi.create(payload)
       ElMessage.success('创建成功')
     }
     drawer.visible = false
     await load()
-  } catch (e) {
-    ElMessage.error('保存失败：' + (e.message||''))
+  } catch {
+    // 请求失败保留草稿，错误信息由拦截器统一显示。
+  } finally {
+    submitting.value = false
   }
 }
 

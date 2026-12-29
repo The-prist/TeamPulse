@@ -45,13 +45,15 @@
               style="width: 250px"
               @change="load"
             />
-            <el-button @click="load">刷新</el-button>
+            <el-button :loading="refreshing" @click="refreshAll">刷新</el-button>
           </div>
         </div>
       </template>
 
+      <el-alert v-if="profileError" type="warning" :closable="false" class="no-emp-tip"
+                title="工号暂时无法核实，请刷新后再申请补卡。"/>
       <el-alert
-        v-if="!hasEmployeeNo"
+        v-else-if="!refreshing && !hasEmployeeNo"
         type="warning"
         :closable="false"
         show-icon
@@ -70,7 +72,7 @@
       >
         <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
       </el-alert>
-      <el-table v-loading="loading" :data="rows" size="small" empty-text="暂无考勤记录">
+      <el-table v-loading="loading" :data="rows" size="small" :empty-text="loadError ? '未能获取考勤记录' : '暂无考勤记录'">
         <el-table-column prop="workDate" label="日期" width="120">
           <template #default="{ row }">{{ formatDate(row.workDate) }}</template>
         </el-table-column>
@@ -107,11 +109,15 @@
       <template #header>
         <div class="card-head">
           <span>我的补卡申请<HelpTip label="补卡申请" text="提交实际打卡时间和原因后，等待审批。通过后会生成打卡记录并更新当天汇总。"/></span>
-          <el-button type="primary" size="small" :disabled="!hasEmployeeNo" @click="openMakeup">申请补卡</el-button>
+          <el-button type="primary" size="small" :disabled="!hasEmployeeNo || refreshing || profileError" @click="openMakeup">申请补卡</el-button>
         </div>
       </template>
 
-      <el-table :data="myRequests" size="small" v-loading="makeupLoading" empty-text="还没有提交过补卡申请">
+      <el-alert v-if="makeupError" type="error" :closable="false" show-icon class="load-error"
+                title="补卡申请加载失败，请重新加载查看最新状态。">
+        <el-button type="primary" link :loading="makeupLoading" @click="loadMyRequests">重新加载</el-button>
+      </el-alert>
+      <el-table v-else :data="myRequests" size="small" v-loading="makeupLoading" empty-text="还没有提交过补卡申请">
         <el-table-column label="补卡时间" width="160">
           <template #default="{ row }">{{ formatDateTime(row.punchTime) }}</template>
         </el-table-column>
@@ -127,10 +133,13 @@
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
       </el-table>
+      <el-pagination v-if="!makeupError && requestTotal > requestSize" small
+                     v-model:current-page="requestPage" :page-size="requestSize" :total="requestTotal"
+                     layout="prev, pager, next" :pager-count="5" @current-change="loadMyRequests" />
     </el-card>
 
     <el-dialog v-model="makeupVisible" title="申请补卡" width="460px">
-      <el-form label-width="90px">
+      <el-form :disabled="makeupSubmitting" label-width="90px">
         <el-form-item label="补卡时间">
           <el-date-picker
             v-model="makeupForm.punchTime"
@@ -153,7 +162,7 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="makeupVisible = false">取消</el-button>
+        <el-button :disabled="makeupSubmitting" @click="makeupVisible = false">取消</el-button>
         <el-button type="primary" :loading="makeupSubmitting" @click="submitMakeup">提交申请</el-button>
       </template>
     </el-dialog>
@@ -183,7 +192,9 @@ const summary = reactive({ days: 0, normal: 0, late: 0, lateMinutes: 0 })
 
 const hasEmployeeNo = computed(() => Boolean(auth.user?.employeeNo))
 
+let detailRequest = 0
 async function load() {
+  const request = ++detailRequest
   loading.value = true
   loadError.value = false
   try {
@@ -193,6 +204,7 @@ async function load() {
       params.to = range.value[1]
     }
     const data = await attendanceApi.my(params)
+    if (request !== detailRequest) return
     rows.value = Array.isArray(data) ? data : []
 
     summary.days = rows.value.length
@@ -200,10 +212,10 @@ async function load() {
     summary.late = rows.value.filter((r) => Number(r.lateMinutes || 0) > 0).length
     summary.lateMinutes = rows.value.reduce((sum, r) => sum + Number(r.lateMinutes || 0), 0)
   } catch {
+    if (request !== detailRequest) return
     loadError.value = true
-    rows.value = []
   } finally {
-    loading.value = false
+    if (request === detailRequest) loading.value = false
   }
 }
 
@@ -231,6 +243,7 @@ function openMakeup() {
 }
 
 async function submitMakeup() {
+  if (makeupSubmitting.value || !hasEmployeeNo.value || profileError.value) return
   if (!makeupForm.punchTime) {
     ElMessage.warning('请选择补卡时间')
     return
@@ -248,6 +261,7 @@ async function submitMakeup() {
     })
     ElMessage.success('已提交，等待审批')
     makeupVisible.value = false
+    requestPage.value = 1
     await loadMyRequests()
   } catch {
     /* 错误提示由拦截器统一处理 */
@@ -256,22 +270,45 @@ async function submitMakeup() {
   }
 }
 
+const makeupError = ref(false)
+const requestPage = ref(1)
+const requestTotal = ref(0)
+const requestSize = 20
+let requestSequence = 0
+
 async function loadMyRequests() {
   if (!auth.hasPerm('makeup:submit')) return
+  const sequence = ++requestSequence
   makeupLoading.value = true
   try {
-    const data = await makeupApi.mine({ page: 1, size: 20 })
+    const data = await makeupApi.mine({ page: requestPage.value, size: requestSize })
+    if (sequence !== requestSequence) return
     myRequests.value = data?.records || []
+    requestTotal.value = Number(data?.total || 0)
+    makeupError.value = false
   } catch {
-    myRequests.value = []
+    if (sequence === requestSequence) makeupError.value = true
   } finally {
-    makeupLoading.value = false
+    if (sequence === requestSequence) makeupLoading.value = false
   }
 }
-onMounted(async () => {
-  await load()
-  await loadMyRequests()
-})
+
+const refreshing = ref(false)
+const profileError = ref(false)
+async function refreshAll() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await auth.refreshProfile()
+    profileError.value = false
+  } catch {
+    profileError.value = true
+  } finally {
+    await Promise.all([load(), loadMyRequests()])
+    refreshing.value = false
+  }
+}
+onMounted(refreshAll)
 </script>
 
 <style scoped>
@@ -348,6 +385,9 @@ onMounted(async () => {
   border-radius: 8px;
 }
 .my-attendance { grid-template-columns:minmax(0,1fr) }
+.card-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px }
+.card-head span { display:inline-flex; align-items:center }
+.makeup-card .el-pagination { margin-top:12px; justify-content:flex-end; flex-wrap:wrap }
 .summary-card .label { display:flex; align-items:center; height:24px; font-size:13px }
 .header .actions { min-width:0; max-width:100% }
 .header .actions :deep(.el-range-editor) { min-width:0; flex:1 1 250px }

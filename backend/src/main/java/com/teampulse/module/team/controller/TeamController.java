@@ -51,8 +51,11 @@ public class TeamController {
     @PreAuthorize("hasAuthority('team:view')")
     public ApiResponse<PageResult<TeamDtos.TeamVO>> list(@RequestParam(required = false) String keyword,
                                                         @RequestParam(defaultValue = "1") long page,
-                                                        @RequestParam(defaultValue = "10") long size) {
-        return ApiResponse.ok(teamService.page(keyword, Math.max(1, page), Math.min(Math.max(1, size), 200)));
+                                                        @RequestParam(defaultValue = "10") long size,
+                                                        @RequestParam(defaultValue = "teamId") String sort,
+                                                        @RequestParam(defaultValue = "descending") String order) {
+        return ApiResponse.ok(teamService.page(keyword, Math.max(1, page), Math.min(Math.max(1, size), 200),
+                sort, "ascending".equals(order)));
     }
 
     @Operation(summary = "我参与的团队", description = "只返回当前登录人在 team_member 中状态为 active 的团队")
@@ -110,6 +113,7 @@ public class TeamController {
 
     @Operation(summary = "调整成员角色（负责人或管理员）")
     @PutMapping("/{teamId}/members/{userId}/role")
+    @Audited(module = "team", action = "team.member.role", detail = "调整团队成员角色")
     public ApiResponse<Void> updateMemberRole(@PathVariable Long teamId,
                                               @PathVariable Long userId,
                                               @Valid @RequestBody TeamDtos.MemberRoleUpdateRequest request) {

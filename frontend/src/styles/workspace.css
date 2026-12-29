@@ -3,13 +3,13 @@
   --tp-font:"Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
   --tp-canvas:#f2f6f5; --tp-surface:#fff; --tp-ink:#173334; --tp-muted:#526b68;
   --tp-accent:#087869; --tp-tint:#def3ed; --tp-line:#dce6e3;
-  --tp-bg-subtle:#f3f7f6; --tp-text-faint:#657b78; --tp-border-strong:#9cb5af;
+  --tp-bg-subtle:#f3f7f6; --tp-text-faint:#526a67; --tp-border-strong:#9cb5af;
   --tp-amber:#af6417; --tp-action:#087869; --tp-highlight:#07665b;
   --tp-divider:#e0e9e6; --tp-field-border:#bdcdc9;
   --tp-shadow-card:0 2px 5px #1b403707; --tp-shadow-hover:0 4px 13px #143e3510;
   --el-fill-color:#edf3f1; --el-fill-color-light:#f2f7f5;
   --el-fill-color-lighter:#f7faf9; --el-fill-color-extra-light:#f8fcfa;
-  --el-color-info:#586e6c; --el-text-color-placeholder:#758782;
+  --el-color-info:#586e6c; --el-text-color-placeholder:#5f7370;
 }
 html.dark {
   --tp-canvas:#101c1d; --tp-surface:#18282a; --tp-ink:#e8f4f1; --tp-muted:#acc5c0;
@@ -91,7 +91,10 @@ button,input,select,textarea { font-family:inherit }
 .el-dialog__footer { display:flex; justify-content:flex-end; flex-wrap:wrap; row-gap:8px }
 .el-form-item__label { color:var(--tp-muted) }
 .el-breadcrumb__inner.is-link { color:var(--tp-muted); font-weight:500 }
-.el-breadcrumb__separator { color:var(--tp-border-strong); margin:0 10px }
+.el-breadcrumb__separator { color:var(--tp-text-faint); margin:0 10px }
+html.dark .el-pagination.is-background .el-pager li.is-active {
+  background:var(--tp-accent); color:var(--tp-canvas)
+}
 .tp-shell .el-pagination { flex-wrap:wrap; row-gap:8px; white-space:normal }
 .tp-shell .el-form--inline .el-form-item { margin-right:16px }
 @media(max-width:760px) {
@@ -108,9 +111,46 @@ button,input,select,textarea { font-family:inherit }
   .el-pagination .el-pagination__sizes,.el-pagination .el-pagination__jump { margin-left:5px }
   .el-tabs__nav-scroll { min-width:0 }
   .el-range-editor.el-input__wrapper { min-width:0; max-width:100% }
-  .el-date-range-picker { max-width:calc(100vw - 14px) }
-  .el-date-range-picker .el-picker-panel__body { min-width:0; max-height:72dvh; overflow:auto }
-  .el-date-range-picker .el-date-range-picker__content { width:100%; padding:10px }
+  :is(.el-date-picker,.el-date-range-picker) { max-width:calc(100vw - 24px) }
+  :is(.el-date-picker,.el-date-range-picker) .el-picker-panel__body {
+    min-width:0; max-height:calc(90dvh - 50px); overflow:auto; overscroll-behavior:contain
+  }
+  .el-time-range-picker { max-width:calc(100vw - 24px) }
+  .el-time-range-picker .el-time-range-picker__content { padding:4px }
+  .el-time-range-picker .el-time-range-picker__cell { padding:4px 2px }
+  .el-date-picker .el-picker-panel__content { width:auto; margin:10px }
+  .el-date-range-picker .el-picker-panel__body { display:flex; flex-direction:column }
+  .el-date-range-picker .el-date-range-picker__content { display:block; width:100%; flex:none; padding:10px }
+  .el-date-range-picker .el-date-range-picker__content.is-left { border:0; border-bottom:1px solid var(--tp-line) }
+  .el-date-range-picker .el-date-range-picker__time-header { display:grid; flex:none; gap:6px }
+  .el-date-range-picker .el-date-range-picker__time-header > :not(.el-date-range-picker__editors-wrap) { display:none }
+  .el-date-range-picker .el-date-range-picker__editors-wrap { display:flex; min-width:0 }
+  .el-date-range-picker .el-date-range-picker__time-picker-wrap { width:50%; min-width:0 }
+  .el-date-editor.el-date-editor--datetimerange.el-range-editor {
+    display:grid; grid-template-columns:auto minmax(0,1fr) 18px;
+    grid-template-rows:repeat(2, 30px); width:100%; height:auto; column-gap:6px; padding:4px 8px
+  }
+  .el-date-editor--datetimerange :is(.el-range__icon,.el-range-separator) { display:none }
+  .el-date-editor--datetimerange::before, .el-date-editor--datetimerange::after {
+    grid-column:1; font-size:12px; color:var(--tp-muted)
+  }
+  .el-date-editor--datetimerange::before { content:"开始"; grid-row:1 }
+  .el-date-editor--datetimerange::after { content:"结束"; grid-row:2 }
+  .el-date-editor--datetimerange .el-range-input { grid-column:2; width:100%; font-size:13px }
+  .el-date-editor--datetimerange .el-range__close-icon { grid-column:3; grid-row:1 / 3 }
+
+  :is(.el-date-picker__time-header,.el-date-range-picker__time-header) .el-time-panel { left:auto; right:0 }
+}
+@media(max-height:760px), (max-width:600px) {
+  /* A popper above or below a field in the middle of a short dialog can lose its footer. */
+  .el-popper:has(.el-date-picker,.el-date-range-picker,.el-time-range-picker) {
+    position:fixed !important; inset:50% auto auto 50% !important;
+    transform:translate(-50%,-50%) !important; max-width:calc(100vw - 16px)
+  }
+  .el-popper:has(.el-date-picker,.el-date-range-picker,.el-time-range-picker) > .el-popper__arrow { display:none }
+  :is(.el-date-picker,.el-date-range-picker) .el-picker-panel__body {
+    max-height:calc(100dvh - 82px); overflow:auto; overscroll-behavior:contain
+  }
 }
 @media(max-width:980px) {
   .el-card__body:has(> .el-table--scrollable-x)::before,

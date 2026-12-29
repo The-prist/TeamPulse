@@ -31,6 +31,7 @@ public class LoginUser implements UserDetails {
     private final String username;
     private final String password;
     private final String nickname;
+    private final String employeeNo;
     private final String role;
     /** 角色展示名，如「部门经理」 */
     private final String roleName;

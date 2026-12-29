@@ -52,10 +52,11 @@ public class ScheduleController {
                                                                 @RequestParam(required = false) String timeFrom,
                                                                 @RequestParam(required = false) String timeTo,
                                                                 @RequestParam(defaultValue = "desc") String order,
+                                                                @RequestParam(defaultValue = "false") boolean overlap,
                                                                 @RequestParam(defaultValue = "1") long page,
                                                                 @RequestParam(defaultValue = "10") long size) {
         return ApiResponse.ok(scheduleService.page(teamId, creatorId, status, keyword,
-                from, to, timeFrom, timeTo, order, page, size));
+                from, to, timeFrom, timeTo, order, page, size, overlap));
     }
 
     @Operation(summary = "日程详情")

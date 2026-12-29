@@ -22,6 +22,9 @@
         </el-skeleton>
       </div>
 
+      <el-alert v-else-if="loadError" title="团队列表加载失败" type="error" :closable="false">
+        <el-button link type="primary" @click="load">重新加载</el-button>
+      </el-alert>
       <div v-else-if="managedTeams.length === 0 && joinedTeams.length === 0" class="empty-state">
         <div class="empty-icon">
           <el-icon><UserFilled /></el-icon>
@@ -536,6 +539,7 @@ import { drawPie, drawLines, useOverviewCharts } from '@/utils/useOverviewCharts
 
 const list = ref([])
 const loading = ref(true)
+const loadError = ref(false)
 
 // 创建团队相关
 const createDialogVisible = ref(false)
@@ -649,6 +653,7 @@ function formatDate(dateStr) {
 async function load() {
   try {
     loading.value = true
+    loadError.value = false
     // GET /team/my 返回当前登录人参与的团队数组，并自带 myRole（leader/member），
     // 因此不需要再为每个团队查询一次成员角色
     const teams = await teamApi.my()
@@ -657,8 +662,7 @@ async function load() {
       role: team.myRole === 'leader' ? 'leader' : 'member'
     }))
   } catch (e) {
-    ElMessage.error('加载失败：' + (e.message || ''))
-    console.error('Load teams failed:', e)
+    loadError.value = true
   } finally {
     loading.value = false
   }
@@ -666,6 +670,7 @@ async function load() {
 
 // 打开创建团队对话框
 function openCreateDialog() {
+  createFormRef.value?.clearValidate()
   createDialogVisible.value = true
   // 重置表单
   createForm.value = {
@@ -676,11 +681,11 @@ function openCreateDialog() {
 
 // 提交创建团队
 async function submitCreate() {
-  if (!createFormRef.value) return
-
+  if (!createFormRef.value || createLoading.value) return
+  createLoading.value = true
   try {
-    await createFormRef.value.validate()
-    createLoading.value = true
+    createForm.value.teamName = createForm.value.teamName.trim()
+    if (!await createFormRef.value.validate().catch(() => false)) return
 
     // POST /team，返回 { teamId }；创建人由后端从 JWT 取并自动成为 leader
     await teamApi.create({
@@ -692,13 +697,8 @@ async function submitCreate() {
     createDialogVisible.value = false
     // 重新加载团队列表
     await load()
-  } catch (error) {
-    if (error.errors) {
-      // 表单验证错误
-      return
-    }
-    ElMessage.error('创建失败：' + (error.message || ''))
-    console.error('Create team failed:', error)
+  } catch {
+    // 请求错误已由拦截器提示，保留表单以便修正。
   } finally {
     createLoading.value = false
   }

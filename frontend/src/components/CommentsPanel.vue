@@ -14,7 +14,10 @@
       <span>评论</span>
       <el-tag size="small">{{ totalCommentCount }}</el-tag>
     </div>
-    <el-empty v-if="!loading && list.length===0" description="暂无评论" />
+    <el-alert v-if="loadError" type="error" title="评论加载失败" :closable="false">
+      <el-button link type="primary" @click="load">重新加载</el-button>
+    </el-alert>
+    <el-empty v-else-if="!loading && list.length===0" description="暂无评论" />
     <el-skeleton v-else-if="loading" :rows="3" animated />
     <div v-else class="comments-list">
       <div v-for="comment in list" :key="comment.commentId" class="comment-item">
@@ -24,7 +27,7 @@
               <span class="comment-author">{{ comment.nickname || comment.creatorId }}</span>
               <span class="comment-time">{{ formatTime(comment.createTime) }}</span>
             </div>
-            <div class="comment-actions">
+            <div v-if="!readOnly" class="comment-actions">
               <el-button 
                 type="text" 
                 size="small" 
@@ -34,7 +37,7 @@
                 回复
               </el-button>
               <el-popconfirm 
-                title="确认删除这条评论吗？" 
+                v-if="canDelete(comment)" title="确认删除这条评论吗？"
                 @confirm="deleteComment(comment.commentId)"
               >
                 <template #reference>
@@ -81,7 +84,7 @@
                   <span class="reply-author">{{ reply.nickname || reply.creatorId }}</span>
                   <span class="reply-time">{{ formatTime(reply.createTime) }}</span>
                 </div>
-                <div class="reply-actions">
+                <div v-if="canDelete(reply)" class="reply-actions">
                   <el-popconfirm 
                     title="确认删除这条回复吗？" 
                     @confirm="deleteComment(reply.commentId)"
@@ -107,7 +110,7 @@
     </div>
 
     <!-- 新建评论表单 -->
-    <div class="composer">
+    <div v-if="!readOnly" class="composer">
       <el-input
         v-model="content"
         type="textarea"
@@ -125,6 +128,7 @@
 // 组件脚本：定义属性、状态与方法
 import { ref, watch, onMounted, computed } from 'vue'
 import { filterSensitiveWords } from '@/utils/sensitive'
+import { useAuthStore } from '@/stores/auth'
 import { commentApi } from '@/api'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound } from '@element-plus/icons-vue'
@@ -133,10 +137,14 @@ import { ChatDotRound } from '@element-plus/icons-vue'
 // - mode：评论关联的业务类型
 // - relatedId：关联业务主键
 const props = defineProps({
+  readOnly: Boolean,
   mode: { type: String, default: 'worklog' }, // 'worklog' | 'schedule'
   relatedId: { type: [String, Number], required: true }
 })
 
+const auth = useAuthStore()
+const canDelete = comment => !props.readOnly && (auth.hasPerm('comment:manage') || comment.creatorId === auth.userId)
+const loadError = ref(false)
 const list = ref([])
 const loading = ref(false)
 const content = ref('')
@@ -169,7 +177,10 @@ function normalizeComment(c) {
 }
 
 // 加载评论树
+let sequence = 0
 async function load(){
+  const request = ++sequence
+  loadError.value = false
   loading.value = true
   try {
     // GET /comment/tree?relatedType=&relatedId= 一次返回两级评论
@@ -177,16 +188,18 @@ async function load(){
       relatedType: props.mode,
       relatedId: Number(props.relatedId)
     })
+    if (request !== sequence) return
     list.value = (Array.isArray(data) ? data : []).map(normalizeComment)
   } catch(e) {
-    ElMessage.error('评论加载失败：' + (e.message||''))
+    if (request === sequence) loadError.value = true
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 
 // 发表新评论
 async function submit(){
+  if (posting.value || props.readOnly) return
   if (!content.value.trim()) return ElMessage.warning('请输入内容')
   posting.value = true
   try {
@@ -200,7 +213,7 @@ async function submit(){
     ElMessage.success('已发表')
     await load()
   } catch(e) {
-    ElMessage.error('发表评论失败：' + (e.message||''))
+    // 由拦截器显示原因，留在本页重试。
   } finally {
     posting.value = false
   }
@@ -220,6 +233,7 @@ function cancelReply() {
 
 // 提交回复
 async function submitReply(parentCommentId) {
+  if (posting.value || props.readOnly) return
   if (!replyContent.value.trim()) return ElMessage.warning('请输入回复内容')
   posting.value = true
   try {
@@ -234,7 +248,7 @@ async function submitReply(parentCommentId) {
     ElMessage.success('回复成功')
     await load()
   } catch(e) {
-    ElMessage.error('回复失败：' + (e.message||''))
+    // 由拦截器显示原因，留在本页重试。
   } finally {
     posting.value = false
   }
@@ -242,6 +256,7 @@ async function submitReply(parentCommentId) {
 
 // 删除评论
 async function deleteComment(commentId) {
+  if (deleting.value || props.readOnly) return
   deleting.value = commentId
   try {
     // DELETE /comment/{id}
@@ -249,14 +264,19 @@ async function deleteComment(commentId) {
     ElMessage.success('删除成功')
     await load()
   } catch(e) {
-    ElMessage.error('删除失败：' + (e.message||''))
+    // 由拦截器显示原因，留在本页重试。
   } finally {
     deleting.value = null
   }
 }
 
 // 监听入参变化并初始化加载
-watch(() => [props.mode, props.relatedId], load)
+watch(() => [props.mode, props.relatedId], () => {
+  content.value = ''
+  cancelReply()
+  list.value = []
+  load()
+})
 onMounted(load)
 </script>
 

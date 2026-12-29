@@ -1,51 +1,46 @@
-# 浏览器级冒烟测试（tests/ui）
+# TeamPulse 本机全流程验收
 
-真开浏览器，把每个角色、每个页面都点一遍，抓三类问题：
+`verify-build.mjs` 启动临时端口，加载前端正式构建并代理到本机验证后端。测试使用 Playwright 和系统 Edge，覆盖页面渲染、操作后的回读、权限、业务规则和异常反馈。只需查看接口清单时，在仓库根目录执行 `node tests/ui/verify-build.mjs --list`。
 
-1. **整页白屏 / 「页面出现异常」** —— Vue 渲染期抛错（如 template/computed 里引用了未声明的变量）
-2. **未捕获 JS 异常**（`pageerror`）
-3. **console.error**
+> **只能连接独立、可丢弃的本机数据库和文件存储。** 用例会注册、修改和删除测试账号，创建团队、设备和考勤，生成数百条数据，上传文件并调用模型。部分样本和审计记录会保留。禁止连接生产、共享演示环境或外部付费服务。先核对后端进程所用数据库、上传路径和模型地址。环境变量中的库名无法单独证明目标进程连接了该库。
 
-## 为什么需要它
+## 准备
 
-接口级测试（`scripts/audit/button-e2e.mjs`）用 fetch 直接打 API，**不渲染 Vue 组件**。
-2026-10-27 的日程详情页事故就是典型：接口 200，但组件里 `canDelete` 引用了不存在的
-`detail`/`schedule`，渲染时抛 `ReferenceError` → 整页只剩一句"页面出现异常"。
-接口测试全绿，页面却打不开。这类回归只能靠浏览器级测试拦住。
+1. 安装能运行当前前端的 Node.js、Edge、MySQL 客户端（`mysql.exe` 在 PATH）以及项目的前端和测试依赖。在 `frontend` 与 `tests/ui` 分别执行 `npm install`，然后在 `frontend` 执行 `npm run build`。后端单独使用 JDK 17、Maven 和 Docker，执行 `mvn package` 运行含 MySQL Testcontainers 的测试。
+2. 将有合成演示数据的本机验证库复制到独立的 `tp_qa...` 库，使用独立工作目录启动对应的 `verify` 后端。测试使用本机 MySQL 的 13397 端口、root 测试用户和编号 2 的部门。保留验证环境的本地注册、OCR、语义检索和大模型服务。停用真实设备、MQTT 和外部通知。
+3. 在当前终端预先注入 `TEST_DB_PASS` 以及下表七组账号的 `_USER` 和 `_PASS` 环境变量。例如管理员使用 `ADMIN_USER` 与 `ADMIN_PASS`。请勿将口令写入源码、截图或报告。
 
-## 运行
+| 前缀 | 账号条件 |
+|---|---|
+| ADMIN | 系统管理员，有演示审批和评论记录 |
+| HR | 人事专员 |
+| MANAGER | 部门经理 |
+| LEAD | 团队负责人，至少负责一个有排期的团队 |
+| EMP | 普通员工 |
+| AUDIT | 审计专员 |
+| DEMO | 文件空间演示员工，已绑定工号，有演示资料 |
 
-```bash
-cd tests/ui
-node smoke.mjs                                  # 打生产域名
-BASE=http://81.70.102.116 node smoke.mjs        # 打 IP
-ONLY=employee node smoke.mjs                    # 只测一个角色
+## 三轮运行
+
+在仓库根目录用 PowerShell 执行。将地址与库名换成已核对的本机测试副本。每轮使用新目录，重跑时也要更换目录。运行过程中不要重新构建前端或切换后端。
+
+```powershell
+$env:TEST_DB_NAME = 'tp_qa_example'
+$env:TP_TEST_BACKEND = 'http://127.0.0.1:19191'
+$release = Get-Date -Format 'yyyyMMdd-HHmmss'
+foreach ($n in 1, 2, 3) {
+    $env:ROUND = "$n"
+    node tests/ui/verify-build.mjs frontend/dist "../qa-$release-$n" --full
+    if ($LASTEXITCODE -ne 0) { throw "第 $n 轮未通过，检查 results.json 和控制台" }
+}
 ```
 
-## 依赖
+权限页分别以 1366×820 浅色、390×844 深色和 820×924 浅色运行。各专项有独立尺寸和触摸场景。单独复现时可把 `--full` 换为一个或多个测试路径，例如 `tests/ui/permissions.mjs tests/ui/phone-nav.mjs`。全量运行启用模型和对比度断言。登录背景的自然计时另在新目录运行 `tests/ui/login-weather.mjs`，并先设 `TP_WEATHER_TIMED=1`，结束后移除此变量。
 
-- `playwright-core`（不下载浏览器）
-- 复用系统已装的 **Microsoft Edge**（`channel: 'msedge'`）
+## 如何读结果
 
-安装方式（本机没有 npm 时）：直接解压 registry 的 tarball 到 `node_modules/playwright-core`，
-它无第三方依赖：
-
-```bash
-curl -L https://registry.npmjs.org/playwright-core/-/playwright-core-1.47.2.tgz | tar -xz
-mv package node_modules/playwright-core
-```
-
-## 判定
-
-| 结果 | 含义 |
-|---|---|
-| ok | 页面有内容、无「页面出现异常」、无未捕获异常 |
-| fail | 白屏 / 出现全局错误提示 / 有 pageerror |
-| skip | 账号不可用（如库被清空），不算失败，避免掩盖真正的白屏回归 |
-
-## 期望基线
-
-| 环境 | 期望 |
-|---|---|
-| 有演示数据 | 6 角色 × 各自页面全绿 |
-| 空库（只有 admin） | admin 的 14 个页面 ok；其余 5 角色 skip |
+- `permissions.json` 包含访客和六种角色访问页面的实际去向、按钮状态、受控请求与权限集合。访问受限页面后按设计回到工作台属于通过。正常进入页面后出现未预期的无权响应则判失败。
+- `phone.json`、`business.json`、`weather/weather.json` 分别记录快捷入口、业务断言完成时的累计请求数和天气场景。截图仅供本机复核，分享前另行检查个人信息。
+- `controllers.json` 从当前 Java 控制器提取方法和路径模板。`results.json` 记录每组退出码、耗时和代理观测的 HTTP 状态。`coverage.json` 仅合并通过组的响应。所有组均须通过，每个接口都须有成功响应，唯一例外是滑块验证接口仅检查无效输入。未识别的接口也会阻止通过。
+- HTTP 成功只说明接口被调用。具体业务结果由用例断言。错误恢复用例会主动模拟断网或失败，权限用例也会验证预期拒绝。对比度脚本抽查可测的实色文字，不能代替人工无障碍检查。Edge 模拟触摸和尺寸不能替代真机键盘、设备通信、其他浏览器与人工完成滑块。
+- 旧的 `smoke.mjs` 仅用于历史兼容，未纳入本机全流程命令。

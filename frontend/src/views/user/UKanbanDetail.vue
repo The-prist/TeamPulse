@@ -5,7 +5,7 @@
       <div class="header-content">
         <div class="header-left">
           <div class="breadcrumb">
-            <el-button text @click="$router.push('/u/kanban')" class="breadcrumb-link">
+            <el-button text @click="goBack" class="breadcrumb-link">
               <el-icon><ArrowLeft /></el-icon>
               返回看板列表
             </el-button>
@@ -59,7 +59,7 @@
           </el-radio-group>
         </div>
         <div class="toolbar-actions">
-          <el-button type="primary" @click="openNewForList" :icon="Plus">新建任务</el-button>
+          <el-button v-if="canContribute" :disabled="loading || loadError" type="primary" @click="openNewForList" :icon="Plus">新建任务</el-button>
         </div>
       </div>
     </el-card>
@@ -67,7 +67,9 @@
     <!-- 内容区域 -->
     <el-card class="content-card" shadow="never">
       <el-skeleton v-if="loading" :rows="3" animated />
-      <div v-else-if="error" class="err">{{ error }}</div>
+      <el-alert v-else-if="loadError" title="看板详情加载失败" type="error" :closable="false">
+        <el-button link type="primary" @click="load">重新加载</el-button>
+      </el-alert>
         <!-- 列表模式 -->
         <div v-else-if="viewMode==='list'" class="list-view">
           <!-- 搜索筛选 -->
@@ -106,22 +108,11 @@
           </div>
           <!-- 任务表格 -->
           <div class="task-table">
-            <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
-            <el-alert
-              v-if="loadError"
-              type="error"
-              :closable="false"
-              show-icon
-              class="load-error"
-              title="数据加载失败：网络或后端异常，当前显示的可能不是最新数据"
-            >
-              <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
-            </el-alert>
             <el-table 
               :data="pagedItems" 
               class="modern-table" 
               row-key="itemId"
-              :header-cell-style="{ background: 'var(--tp-bg-subtle)', color: '#374151', fontWeight: '600' }"
+              :header-cell-style="{ background: 'var(--tp-bg-subtle)', color: 'var(--tp-ink)', fontWeight: '600' }"
               :row-style="{ cursor: 'pointer' }"
               @row-click="openSchedule"
             >
@@ -142,16 +133,19 @@
               
               <el-table-column label="所属列" width="160">
                 <template #default="{ row }">
-                  <el-select v-model="row.columnId" size="small" @change="(v)=>moveRow(row, v)" class="column-select">
+                  <span v-if="!canContribute">{{ row.columnName }}</span>
+                  <div v-else @click.stop @keydown.stop>
+                  <el-select :model-value="row.columnId" :aria-label="'移动 '+row.schedule_title+' 到其他列'" :disabled="moving" size="small" @change="(v)=>moveRow(row, v)" class="column-select">
                     <el-option v-for="c in detail.columns" :key="c.columnId" :label="c.columnName" :value="c.columnId" />
                   </el-select>
+                  </div>
                 </template>
               </el-table-column>
               
               <el-table-column label="状态" width="120">
                 <template #default="{ row }">
                   <el-tag :type="statusType(row.schedule_status)" class="status-tag">
-                    {{ row.schedule_status || '-' }}
+                    {{ scheduleStatusText(row.schedule_status) }}
                   </el-tag>
                 </template>
               </el-table-column>
@@ -163,7 +157,7 @@
                     class="priority-tag"
                   >
                     <el-icon v-if="row.schedule_priority === 'high'"><Flag /></el-icon>
-                    {{ row.schedule_priority || '-' }}
+                    {{ priorityText(row.schedule_priority) }}
                   </el-tag>
                 </template>
               </el-table-column>
@@ -178,14 +172,14 @@
                 </template>
               </el-table-column>
               
-              <el-table-column label="操作" width="160" fixed="right">
+              <el-table-column label="操作" :width="canContribute ? 146 : 84" :fixed="narrow ? false : 'right'">
                 <template #default="{ row }">
                   <div class="table-actions" @click.stop>
                     <el-button size="small" text type="primary" @click="openSchedule(row)">
                       <el-icon><View /></el-icon>
                       详情
                     </el-button>
-                    <el-button size="small" text type="primary" @click="prepAssign(row)">
+                    <el-button v-if="canContribute" size="small" text type="primary" @click="prepAssign(row)">
                       <el-icon><UserFilled /></el-icon>
                       分配
                     </el-button>
@@ -216,7 +210,7 @@
                 </div>
               </div>
               <div class="column-actions">
-                <el-button size="small" text @click="openNew(col)" class="add-task-btn">
+                <el-button v-if="canContribute" size="small" text :aria-label="'在'+col.columnName+'新建任务'" @click="openNew(col)" class="add-task-btn">
                   <el-icon><Plus /></el-icon>
                 </el-button>
               </div>
@@ -227,12 +221,12 @@
                 <div 
                   v-for="element in col.items" 
                   :key="element.itemId" 
-                  class="task-card"
-                  @click="openSchedule(element)"
+                  class="task-card" role="link" tabindex="0"
+                  @keydown.enter.self.prevent="openSchedule(element)" @click="openSchedule(element)"
                 >
                   <div class="task-card-header">
                     <div class="task-id">#{{ element.itemId }}</div>
-                    <div class="task-actions">
+                    <div v-if="canContribute" class="task-actions">
                       <el-dropdown @command="(cmd) => onItemCommand(cmd, element)" trigger="click">
                         <el-button size="small" text class="action-btn" @click.stop>
                           <el-icon><MoreFilled /></el-icon>
@@ -266,7 +260,7 @@
                         {{ element.schedule_priority === 'high' ? '高' : element.schedule_priority === 'medium' ? '中' : '低' }}
                       </el-tag>
                       <el-tag v-if="element.schedule_status" :type="statusType(element.schedule_status)" size="small" class="status-tag">
-                        {{ element.schedule_status }}
+                        {{ scheduleStatusText(element.schedule_status) }}
                       </el-tag>
                     </div>
                     <div v-if="displayName(element.assigneeId)" class="assignee-info">
@@ -277,7 +271,7 @@
                 </div>
               </div>
               
-              <div class="add-task-card" @click="openNew(col)">
+              <div v-if="canContribute" class="add-task-card" role="button" tabindex="0" @keydown.enter.prevent="openNew(col)" @click="openNew(col)">
                 <el-icon><Plus /></el-icon>
                 <span>添加新任务</span>
               </div>
@@ -290,11 +284,13 @@
     </el-card>
 
     <!-- 新建日程 -->
-    <el-dialog v-model="newVisible" title="新建日程" width="520px">
-      <el-form :model="form" label-width="88px">
+    <el-dialog v-model="newVisible" title="新建日程" width="min(520px,94vw)" :close-on-click-modal="false"
+               :show-close="!submitting" :close-on-press-escape="!submitting">
+      <el-alert v-if="createdScheduleId" title="日程已保存，卡片尚未确认添加。重试只会补上卡片。" type="warning" :closable="false"/>
+      <el-form :model="form" :disabled="submitting || !!createdScheduleId" :label-position="narrow?'top':'right'" label-width="88px">
         <el-form-item label="标题"><el-input v-model="form.title" /></el-form-item>
         <el-form-item label="时间">
-          <el-date-picker v-model="form.range" type="datetimerange" range-separator="至" start-placeholder="开始" end-placeholder="结束" />
+          <el-date-picker v-model="form.range" type="datetimerange" format="YYYY-MM-DD HH:mm" range-separator="至" start-placeholder="开始" end-placeholder="结束" />
         </el-form-item>
         <el-form-item label="优先级">
           <el-select v-model="form.priority" style="width:160px">
@@ -305,8 +301,8 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="newVisible=false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="createSchedule">创建</el-button>
+        <el-button :disabled="submitting" @click="newVisible=false">{{createdScheduleId?'仅保留日程':'取消'}}</el-button>
+        <el-button type="primary" :loading="submitting" @click="createSchedule">{{createdScheduleId?'重试添加卡片':'创建'}}</el-button>
       </template>
     </el-dialog>
 
@@ -317,7 +313,8 @@
       </el-select>
       <template #footer>
         <el-button @click="assignVisible=false">取消</el-button>
-        <el-button type="primary" :loading="assigning" @click="doAssign">确定</el-button>
+        <el-button v-if="assignTargetItem?.assigneeId" :disabled="assigning" @click="doAssign(true)">取消分配</el-button>
+        <el-button type="primary" :disabled="!assignTargetUser" :loading="assigning" @click="doAssign(false)">确定</el-button>
       </template>
     </el-dialog>
   </div>
@@ -325,7 +322,9 @@
 </template>
 
 <script setup>
-import { reactive, ref, onMounted, computed } from 'vue'
+import { reactive, ref, onMounted, computed, watch, onBeforeUnmount } from 'vue'
+import { useBackToList, useListHistory } from '@/utils/listHistory'
+import { scheduleStatusText, priorityText } from '@/utils/dict'
 import { useRoute, useRouter } from 'vue-router'
 import { kanbanApi, scheduleApi, teamApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -340,10 +339,15 @@ const auth = useAuthStore()
 const loading = ref(false)
 // 加载失败与「没有数据」是两件事，用独立标志驱动告警与重试
 const loadError = ref(false)
-const error = ref('')
+const goBack = useBackToList('/u/kanban')
+const canContribute = computed(() => auth.role !== 'auditor')
+const compact = window.matchMedia('(max-width: 760px)')
+const narrow = ref(compact.matches)
+const resize = e => { narrow.value = e.matches }
+onMounted(() => compact.addEventListener('change', resize))
+onBeforeUnmount(() => compact.removeEventListener('change', resize))
 const detail = reactive({ kanban:null, columns:[], items:[] })
 const members = ref([])
-const myId = Number(auth.user?.userId || 0)
 const viewMode = ref('list')
 const q = reactive({ keyword:'', columnId: null, assigneeId: null, priority: '' })
 
@@ -361,7 +365,7 @@ function normalizeCard(card) {
   return {
     ...card,
     title: card.scheduleTitle,
-    description: '',
+    description: card.scheduleContent || '',
     schedule_title: card.scheduleTitle,
     schedule_status: card.scheduleStatus,
     schedule_priority: card.schedulePriority,
@@ -371,7 +375,7 @@ function normalizeCard(card) {
 }
 
 async function load(){
-  loading.value = true; error.value=''
+  loading.value = true
   loadError.value = false
   try{
     const id = route.params.id
@@ -393,8 +397,8 @@ async function load(){
       members.value = []
     }
   }catch(e){
-    loadError.value = true;
-    error.value=String(e) } finally { loading.value=false }
+    loadError.value = true
+  } finally { loading.value=false }
 }
 onMounted(load)
 
@@ -415,7 +419,7 @@ const filteredItems = computed(()=>{
     if (q.priority && (it.schedule_priority||'') !== q.priority) return false
     if (kw) {
       const title = String(it.schedule_title||'').toLowerCase()
-      const t2 = String(it.title||'').toLowerCase()
+      const t2 = it.description.toLowerCase()
       if (!title.includes(kw) && !t2.includes(kw)) return false
     }
     return true
@@ -423,88 +427,111 @@ const filteredItems = computed(()=>{
 })
 const page = ref(1)
 const size = ref(20)
+useListHistory({ q, viewMode, page, size })
+watch([q, size], () => { page.value = 1 })
+watch(filteredItems, rows => {
+  if (!loading.value || rows.length) page.value = Math.min(page.value, Math.max(1, Math.ceil(rows.length / size.value)))
+})
 const pagedItems = computed(()=> {
   const start = (page.value-1)*size.value
   return filteredItems.value.slice(start, start+size.value)
 })
 
 function openNewForList(){
-  const col = detail.columns?.[0]
+  const col = detail.columns.find(c=>c.columnId===q.columnId) || detail.columns[0]
   if (!col) return ElMessage.warning('暂无可用列')
   openNew(col)
 }
 
-async function moveRow(row, newColumnId){
-  const old = row.columnId
-  try{
-    // PUT /kanban/items/{itemId}/move
-    await kanbanApi.moveItem(Number(row.itemId), { columnId: Number(newColumnId), sortOrder: 1 })
-    // 成功后刷新，确保顺序一致
+const moving = ref(false)
+async function moveRow(row, columnId){
+  if (!canContribute.value || moving.value || row.columnId === columnId) return
+  moving.value = true
+  try {
+    await kanbanApi.moveItem(row.itemId, { columnId, sortOrder: 1 })
     await load()
-  }catch(e){
-    row.columnId = old
-    ElMessage.error('移动失败：' + (e.message||''))
+    ElMessage.success('已移动至「' + columnsMap.value[columnId] + '」')
+  } catch {
+    // 使用服务端的列值，移动失败时选择器自动回到原列。
+  } finally {
+    moving.value = false
   }
 }
 
-function prepAssign(row){ assignTargetItem.value = row; assignVisible.value = true }
-
-// 新建日程
 const newVisible = ref(false)
 const currentColumn = ref(null)
 const submitting = ref(false)
+const createdScheduleId = ref(null)
 const form = reactive({ title:'', range:[], priority:'medium' })
-function openNew(col){ currentColumn.value = col; newVisible.value = true }
-async function createSchedule(){
+
+function openNew(col) {
+  if (!canContribute.value || submitting.value) return
+  Object.assign(form, { title:'', range:[], priority:'medium' })
+  createdScheduleId.value = null
+  currentColumn.value = col
+  newVisible.value = true
+}
+async function createSchedule() {
+  if (!canContribute.value || submitting.value) return
   if (!form.title.trim()) return ElMessage.warning('请输入标题')
-  if (!form.range || form.range.length!==2) return ElMessage.warning('请选择时间范围')
+  if (form.range?.length !== 2) return ElMessage.warning('请选择时间范围')
+  const [start, end] = form.range
+  if (formatDT(start) >= formatDT(end)) return ElMessage.warning('结束时间必须晚于开始时间')
+  const kanbanId = detail.kanban.kanbanId
   submitting.value = true
-  try{
-    const [start,end] = form.range
-    // POST /schedule：创建人取自 JWT，时间用 ISO-8601
-    const res = await scheduleApi.create({
-      title: form.title,
-      content: '',
-      startTime: formatDT(start),
-      endTime: formatDT(end),
-      priority: form.priority,
-      teamId: detail.kanban?.teamId || null
-    })
-    // 再把新建的日程投影到当前列（新接口拆成两步：先建日程，再加卡片）
-    const kanbanId = detail.kanban?.kanbanId
-    const columnId = currentColumn.value?.columnId
-    if (kanbanId && columnId && res?.scheduleId) {
-      await kanbanApi.addItem(kanbanId, { scheduleId: res.scheduleId, columnId })
+  try {
+    let linked = false
+    if (!createdScheduleId.value) {
+      const created = await scheduleApi.create({
+        title: form.title.trim(), content: '', startTime: formatDT(start), endTime: formatDT(end),
+        priority: form.priority, teamId: detail.kanban.teamId,
+      })
+      createdScheduleId.value = created.scheduleId
+    } else {
+      // 上次请求也可能已写入而响应丢失。先回读，再补尚未创建的卡片。
+      const board = await kanbanApi.detail(kanbanId)
+      linked = board.cards.some(card => card.scheduleId === createdScheduleId.value)
     }
-    ElMessage.success('已创建')
+    if (!linked) await kanbanApi.addItem(kanbanId, {
+      scheduleId: createdScheduleId.value, columnId: currentColumn.value.columnId,
+    })
+    ElMessage.success('已创建日程并添加卡片')
     newVisible.value = false
-    form.title=''; form.range=[]; form.priority='medium'
+    createdScheduleId.value = null
     await load()
-  }catch(e){ ElMessage.error('创建失败：' + (e.message||'')) } finally { submitting.value = false }
+  } catch {
+    // 创建日程成功后，重试保留编号和原始输入。
+  } finally {
+    submitting.value = false
+  }
 }
 
-// 分配
 const assignVisible = ref(false)
 const assigning = ref(false)
 const assignTargetItem = ref(null)
 const assignTargetUser = ref()
-function onItemCommand(cmd, element){
-  if (cmd==='assign') { assignTargetItem.value = element; assignVisible.value = true }
+function prepAssign(row) {
+  if (!canContribute.value) return
+  assignTargetItem.value = row
+  assignTargetUser.value = undefined
+  assignVisible.value = true
 }
-async function doAssign(){
-  if (!assignTargetItem.value || !assignTargetUser.value) return
+function onItemCommand(cmd, element){
+  if (cmd === 'assign') prepAssign(element)
+}
+async function doAssign(clear) {
+  if (assigning.value || !canContribute.value || !assignTargetItem.value || (!clear && !assignTargetUser.value)) return
   assigning.value = true
-  try{
-    const itemId = assignTargetItem.value.itemId
-    const uid = assignTargetUser.value
-    // PUT /kanban/items/{itemId}/assign?assigneeId=
-    await kanbanApi.assignItem(itemId, uid)
-    ElMessage.success('已分配')
+  try {
+    await kanbanApi.assignItem(assignTargetItem.value.itemId, clear ? undefined : assignTargetUser.value)
+    ElMessage.success(clear ? '已取消分配' : '已分配')
     assignVisible.value = false
-    assignTargetItem.value = null
-    assignTargetUser.value = undefined
     await load()
-  }catch(e){ ElMessage.error('分配失败：' + (e.message||'')) } finally { assigning.value = false }
+  } catch {
+    // 失败时对话框保留当前选择。
+  } finally {
+    assigning.value = false
+  }
 }
 
 function pad(n){ return String(n).padStart(2,'0') }
@@ -519,107 +546,99 @@ function formatDate(dateStr) {
 
 function getActiveTaskCount() {
   return (detail.items || []).filter(item => 
-    item.schedule_status === 'doing' || item.schedule_status === 'todo'
+    item.schedule_status === 'doing'
   ).length
 }
 </script>
 
 <style scoped>
 .kanban-detail-container {
-  min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  padding: 0;
+  min-width: 0;
+  padding-bottom: 16px;
 }
 
-/* 页面头部 */
 .page-header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  padding: 2rem 2rem 1.5rem;
-  margin-bottom: 1.5rem;
+  color: var(--tp-ink);
+  padding: 20px 24px;
+  border-radius: 14px;
+  background: linear-gradient(112deg, var(--tp-surface) 20%, var(--tp-tint));
+  border: 1px solid var(--tp-line);
+  margin-bottom: 16px;
 }
 
 .header-content {
-  max-width: 1200px;
-  margin: 0 auto;
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 2rem;
+  align-items: center;
+  gap: 24px;
 }
 
 .header-left {
   flex: 1;
-}
-
-.breadcrumb {
-  margin-bottom: 1rem;
+  min-width: 0;
 }
 
 .breadcrumb-link {
-  color: rgba(255, 255, 255, 0.8) !important;
-  border: none !important;
+  color: var(--tp-accent) !important;
   padding: 0 !important;
   font-size: 14px;
-  transition: color 0.2s;
-}
-
-.breadcrumb-link:hover {
-  color: white !important;
 }
 
 .page-title {
-  font-size: 2.5rem;
+  font-size: clamp(22px, 2.1vw, 30px);
+  line-height: 1.35;
   font-weight: 700;
-  margin: 0 0 1rem 0;
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  margin: 6px 0 12px;
+  overflow-wrap: anywhere;
 }
 
 .page-meta {
   display: flex;
-  gap: 2rem;
+  gap: 8px 18px;
   flex-wrap: wrap;
 }
 
 .meta-item {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  color: rgba(255, 255, 255, 0.9);
-  font-size: 14px;
+  gap: 6px;
+  color: var(--tp-muted);
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .header-stats {
-  display: flex;
-  gap: 2rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .stat-item {
   text-align: center;
-  background: rgba(255, 255, 255, 0.1);
-  padding: 1.5rem 1rem;
-  border-radius: 12px;
-  backdrop-filter: blur(10px);
-  min-width: 80px;
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line);
+  padding: 12px 16px;
+  border-radius: 10px;
+  min-width: 72px;
 }
 
 .stat-number {
-  font-size: 2rem;
+  font-size: 24px;
   font-weight: 700;
-  color: white;
-  margin-bottom: 0.5rem;
+  color: var(--tp-accent);
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 4px;
 }
 
 .stat-label {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.8);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  font-size: 13px;
+  color: var(--tp-muted);
 }
 
 /* 工具栏 */
 .toolbar-card {
-  margin: 0 2rem 1.5rem;
+  margin: 0 0 16px;
   border-radius: 12px;
   border: none;
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
@@ -643,7 +662,7 @@ function getActiveTaskCount() {
 
 /* 内容区域 */
 .content-card {
-  margin: 0 2rem 2rem;
+  margin: 0;
   border-radius: 12px;
   border: none;
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
@@ -677,7 +696,7 @@ function getActiveTaskCount() {
 }
 
 .filter-icon {
-  color: #6b7280;
+  color: var(--tp-muted);
   font-size: 16px;
 }
 
@@ -713,7 +732,7 @@ function getActiveTaskCount() {
 
 .task-id {
   font-weight: 600;
-  color: #6366f1;
+  color: var(--tp-accent);
   font-size: 12px;
 }
 
@@ -723,13 +742,13 @@ function getActiveTaskCount() {
 
 .title-text {
   font-weight: 500;
-  color: #1f2937;
+  color: var(--tp-ink);
   margin-bottom: 0.25rem;
 }
 
 .title-desc {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--tp-muted);
   line-height: 1.4;
 }
 
@@ -754,7 +773,7 @@ function getActiveTaskCount() {
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: var(--tp-action);
   color: white;
   display: flex;
   align-items: center;
@@ -765,11 +784,11 @@ function getActiveTaskCount() {
 
 .assignee-name {
   font-size: 13px;
-  color: #374151;
+  color: var(--tp-ink);
 }
 
 .unassigned {
-  color: #9ca3af;
+  color: var(--tp-text-faint);
   font-size: 13px;
 }
 
@@ -788,7 +807,7 @@ function getActiveTaskCount() {
   justify-content: center;
   margin-top: 2rem;
   padding-top: 1rem;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--tp-line);
 }
 
 /* 看板视图样式 */
@@ -820,7 +839,7 @@ function getActiveTaskCount() {
   align-items: center;
   margin-bottom: 1rem;
   padding-bottom: 0.75rem;
-  border-bottom: 2px solid #e5e7eb;
+  border-bottom: 2px solid var(--tp-line);
 }
 
 .column-title {
@@ -833,11 +852,11 @@ function getActiveTaskCount() {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--tp-ink);
 }
 
 .column-count {
-  background: #6366f1;
+  background: var(--tp-action);
   color: white;
   font-size: 12px;
   font-weight: 600;
@@ -848,15 +867,15 @@ function getActiveTaskCount() {
 }
 
 .add-task-btn {
-  color: #6b7280 !important;
+  color: var(--tp-muted) !important;
   padding: 4px !important;
   border-radius: 6px;
   transition: all 0.2s;
 }
 
 .add-task-btn:hover {
-  background: #e5e7eb !important;
-  color: #374151 !important;
+  background: var(--tp-line) !important;
+  color: var(--tp-ink) !important;
 }
 
 .column-body {
@@ -876,14 +895,14 @@ function getActiveTaskCount() {
   background: var(--tp-bg-card);
   border-radius: 8px;
   padding: 1rem;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--tp-line);
   cursor: pointer;
   transition: all 0.2s;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
 
 .task-card:hover {
-  border-color: #6366f1;
+  border-color: var(--tp-accent);
   box-shadow: 0 4px 12px rgba(99, 102, 241, 0.15);
   transform: translateY(-1px);
 }
@@ -897,12 +916,12 @@ function getActiveTaskCount() {
 
 .task-card .task-id {
   font-size: 11px;
-  color: #6b7280;
+  color: var(--tp-muted);
   font-weight: 500;
 }
 
 .action-btn {
-  color: #9ca3af !important;
+  color: var(--tp-text-faint) !important;
   padding: 2px !important;
   border-radius: 4px;
   opacity: 0;
@@ -915,7 +934,7 @@ function getActiveTaskCount() {
 
 .action-btn:hover {
   background: var(--tp-border) !important;
-  color: #374151 !important;
+  color: var(--tp-ink) !important;
 }
 
 .task-card-content {
@@ -924,14 +943,14 @@ function getActiveTaskCount() {
 
 .task-card .task-title {
   font-weight: 500;
-  color: #1f2937;
+  color: var(--tp-ink);
   margin-bottom: 0.5rem;
   line-height: 1.4;
 }
 
 .task-description {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--tp-muted);
   line-height: 1.4;
 }
 
@@ -967,9 +986,9 @@ function getActiveTaskCount() {
   justify-content: center;
   gap: 0.5rem;
   padding: 1rem;
-  border: 2px dashed #d1d5db;
+  border: 2px dashed var(--tp-border-strong);
   border-radius: 8px;
-  color: #6b7280;
+  color: var(--tp-muted);
   cursor: pointer;
   transition: all 0.2s;
   font-size: 14px;
@@ -977,14 +996,14 @@ function getActiveTaskCount() {
 }
 
 .add-task-card:hover {
-  border-color: #6366f1;
-  color: #6366f1;
-  background: rgba(99, 102, 241, 0.05);
+  border-color: var(--tp-accent);
+  color: var(--tp-accent);
+  background: var(--tp-tint);
 }
 
 .empty-state {
   text-align: center;
-  color: #9ca3af;
+  color: var(--tp-text-faint);
   font-size: 14px;
   padding: 2rem 1rem;
   font-style: italic;
@@ -999,29 +1018,14 @@ function getActiveTaskCount() {
 
 /* 响应式设计 */
 @media (max-width: 768px) {
-  .page-header {
-    padding: 1.5rem 1rem 1rem;
-  }
-  
-  .header-content {
-    flex-direction: column;
-    gap: 1.5rem;
-  }
-  
-  .header-stats {
-    gap: 1rem;
-  }
-  
-  .stat-item {
-    padding: 1rem 0.75rem;
-    min-width: 60px;
-  }
-  
-  .toolbar-card, .content-card {
-    margin-left: 1rem;
-    margin-right: 1rem;
-  }
-  
+  .page-header { padding: 12px 16px 16px }
+  .header-content { flex-direction: column; gap: 16px }
+  .header-left, .header-stats { width: 100% }
+  .header-stats { gap: 8px }
+  .stat-item { padding: 8px 4px; min-width: 0 }
+  .stat-number { font-size: 20px }
+  .toolbar-card :deep(.el-card__body), .content-card :deep(.el-card__body) { padding: 12px }
+
   .toolbar-content {
     flex-direction: column;
     gap: 1rem;
@@ -1029,13 +1033,19 @@ function getActiveTaskCount() {
   }
   
   .filter-row {
-    flex-direction: column;
-    gap: 0.75rem;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0,1fr));
+    gap: 10px;
   }
-  
-  .filter-item {
-    min-width: auto;
+  .filter-item { min-width:0; width:100% }
+  .filter-item:first-child { grid-column:1 / -1 }
+  @media (max-width:480px) {
+    .filter-row { grid-template-columns: minmax(0, 1fr) }
   }
+  .filter-icon { display:none }
+  .filter-item :deep(.el-select), .search-input { min-width:0; width:100% }
+  .list-pager :deep(.el-pagination) { flex-wrap:wrap; gap:6px }
+  .task-card { overflow-wrap:anywhere }
   
   .kanban-board {
     flex-direction: column;

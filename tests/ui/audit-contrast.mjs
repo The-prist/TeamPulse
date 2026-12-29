@@ -1,19 +1,18 @@
-// 暗色模式对比度审计：逐页扫描文本节点，算 WCAG 对比度，列出不达标的元素
-import { chromium } from 'playwright-core'
-import fs from 'node:fs'
+// Inspect rendered text on solid backgrounds. Gradients, images and disabled UI need manual review.
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { origin } from './local-target.mjs'
 
-const BASE = process.env.BASE || 'http://www.team-pulse.site'
-const THEME = process.env.THEME || 'dark'
-const ROLES = [
-  { user: 'admin', pass: 'adminpassword', panel: 'admin' },
-  { user: 'lisi', pass: '123456', panel: 'user' },
-]
+const THEME = process.env.UX_THEME || 'dark'
+assert.ok(['light','dark'].includes(THEME))
 
 const ADMIN_PAGES = ['/dashboard', '/overview/company', '/attendance/dashboard', '/attendance/records',
   '/attendance/devices', '/attendance/rule', '/attendance/approvals', '/kanban', '/schedule',
   '/comments', '/worklogs', '/audit', '/users', '/teams']
 const USER_PAGES = ['/u/home', '/u/overview/leader', '/u/schedules', '/u/attendance', '/u/kanban',
-  '/u/worklogs', '/u/teams', '/u/profile']
+  '/u/worklogs', '/u/teams', '/u/profile', '/u/library']
 
 const auditJs = () => {
   const parse = (c) => {
@@ -32,12 +31,11 @@ const auditJs = () => {
   // 注意：a 必须按「叠加」公式算，不能直接置 1。
   // 之前置 1 会让半透明白（如 rgba(255,255,255,.08)）被当成不透明白，
   // 于是把暗底上的标签误判成 1.86:1 —— 是审计工具本身的假阳性。
-  const blend = (fg, bg) => ({
-    r: fg.r * fg.a + bg.r * (1 - fg.a),
-    g: fg.g * fg.a + bg.g * (1 - fg.a),
-    b: fg.b * fg.a + bg.b * (1 - fg.a),
-    a: fg.a + bg.a * (1 - fg.a),
-  })
+  const blend = (fg, bg) => {
+    const a = fg.a + bg.a * (1 - fg.a)
+    const channel = key => a ? (fg[key] * fg.a + bg[key] * bg.a * (1-fg.a)) / a : 0
+    return {r:channel('r'),g:channel('g'),b:channel('b'),a}
+  }
   const bgOf = (el) => {
     let node = el
     let acc = null
@@ -53,7 +51,8 @@ const auditJs = () => {
       }
       node = node.parentElement
     }
-    const bodyBg = parse(getComputedStyle(document.body).backgroundColor) || { r: 13, g: 17, b: 23, a: 1 }
+    const bodyBg = parse(getComputedStyle(document.documentElement).backgroundColor)
+    if (!bodyBg || bodyBg.a < 1) return null
     return acc ? blend(acc, bodyBg) : bodyBg
   }
   const ratio = (a, b) => {
@@ -64,6 +63,8 @@ const auditJs = () => {
 
   const out = []
   for (const el of document.querySelectorAll('body *')) {
+    if (el.closest('.is-disabled, [disabled], [aria-disabled=true], [aria-hidden=true], .prev-month, .next-month')) continue
+    if (!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue
     // 只看直接含文字的元素
     const own = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0)
     if (!own) continue
@@ -86,7 +87,7 @@ const auditJs = () => {
         sel: el.tagName.toLowerCase() + (el.className && typeof el.className === 'string'
           ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.')
           : ''),
-        text: (el.textContent || '').trim().slice(0, 30),
+        parent: el.parentElement?.classList[0]||el.parentElement?.tagName||'',
         color: st.color,
         bg: `rgb(${Math.round(bg.r)}, ${Math.round(bg.g)}, ${Math.round(bg.b)})`,
         ratio: Math.round(r * 100) / 100,
@@ -98,56 +99,37 @@ const auditJs = () => {
   return out
 }
 
-const run = async () => {
-  const browser = await chromium.launch({ channel: 'msedge', headless: true })
-  const all = []
-  for (const r of ROLES) {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
-    const page = await ctx.newPage()
-    // 预置暗色，避免登录页/入口页先渲染亮色
-    await page.addInitScript((t) => localStorage.setItem('tp_theme', t), THEME)
-    await page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' })
-    await page.locator('input').first().fill(r.user)
-    await page.locator('input[type="password"]').first().fill(r.pass)
-    await Promise.all([
-      page.waitForURL((u) => !u.pathname.includes('/login'), { timeout: 15000 }).catch(() => {}),
-      page.keyboard.press('Enter'),
-    ])
-    await page.waitForTimeout(1200)
-    if (page.url().includes('/entry')) {
-      const opt = r.panel === 'admin' ? 'button.option.admin' : 'button.option.user'
-      await page.locator(opt).first().click().catch(() => {})
-      await page.waitForTimeout(1500)
-    }
-    const pages = r.panel === 'admin' ? ADMIN_PAGES : USER_PAGES
-    for (const p of pages) {
-      await page.goto(`${BASE}${p}`, { waitUntil: 'networkidle' })
-      await page.waitForTimeout(700)
-      const dark = await page.evaluate(() => document.documentElement.classList.contains('dark'))
-      const items = await page.evaluate(auditJs)
-      for (const it of items) all.push({ page: p, dark, ...it })
+const browser=await chromium.launch({channel:'msedge',headless:true})
+const diagnostics = []
+try {
+  for(const [role, panel, paths] of [['ADMIN','admin',ADMIN_PAGES],['DEMO','user',USER_PAGES]]) {
+    const username=process.env[role+'_USER'],password=process.env[role+'_PASS']
+    assert.ok(username && password,'Provide local demo '+role+' credentials')
+    const session=await fetch(origin+'/api/v1/auth/login',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})})
+    assert.equal(session.status,200)
+    const user=(await session.json()).data
+    assert.equal(user.role,role==='ADMIN'?'sysadmin':'employee')
+    const ctx=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'})
+    await ctx.addInitScript(([user,panel,theme])=>{
+      localStorage.setItem('tp_token',user.token)
+      localStorage.setItem('tp_user',JSON.stringify(user))
+      localStorage.setItem('preferredPanel',panel)
+      localStorage.setItem('tp_theme_manual','1')
+      localStorage.setItem('tp_theme',theme)
+    },[user,panel,THEME])
+    const p=await ctx.newPage()
+    for(const path of paths) {
+      await p.goto(origin+path,{waitUntil:'networkidle'})
+      assert.equal(new URL(p.url()).pathname,path)
+      assert.equal(await p.evaluate(()=>document.documentElement.classList.contains('dark')),THEME==='dark')
+      const items=await p.evaluate(auditJs)
+      diagnostics.push({path,items})
     }
     await ctx.close()
   }
-  await browser.close()
-
-  // 聚合：同一 selector + 相同颜色合并
-  const agg = new Map()
-  for (const it of all) {
-    const key = `${it.sel}|${it.color}|${it.bg}`
-    if (!agg.has(key)) agg.set(key, { ...it, pages: new Set([it.page]), count: 0 })
-    const e = agg.get(key)
-    e.pages.add(it.page)
-    e.count++
-    if (it.ratio < e.ratio) e.ratio = it.ratio
-  }
-  const list = [...agg.values()].sort((a, b) => a.ratio - b.ratio)
-  console.log(`${THEME === 'dark' ? '暗色' : '亮色'}模式低对比文字：${all.length} 处，去重后 ${list.length} 类\n`)
-  for (const e of list.slice(0, 40)) {
-    console.log(`  ${String(e.ratio).padEnd(5)} (需 ${e.need}) ${e.sel.slice(0, 58).padEnd(58)} ${e.color} on ${e.bg}`)
-    console.log(`        「${e.text}」  页面: ${[...e.pages].slice(0, 3).join(', ')}`)
-  }
-  fs.writeFileSync(`E:\\codestorge\\.run-logs\\contrast-${THEME}.json`, JSON.stringify(list, null, 2))
-  console.log(`\n明细已写入 .run-logs/contrast-${THEME}.json`)
-}
-await run()
+}finally{await browser.close()}
+if (process.env.TP_EVIDENCE) writeFileSync(join(process.env.TP_EVIDENCE,'contrast-'+THEME+'.json'),JSON.stringify(diagnostics,null,2))
+const count=diagnostics.reduce((n,d)=>n+d.items.length,0)
+console.log('INSPECT',THEME,diagnostics.length,'pages,',count,'low contrast candidates on solid backgrounds')
+if (process.env.TP_STRICT_CONTRAST==='1') assert.equal(count,0)

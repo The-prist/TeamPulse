@@ -65,23 +65,32 @@ public class TeamService {
     // 一、查询
     // ==================================================================
 
-    /** 管理端分页：团队名模糊搜索，成员数与负责人由 toVOs 统一补齐 */
-    public PageResult<TeamDtos.TeamVO> page(String keyword, long page, long size) {
-        var wrapper = Wrappers.<Team>lambdaQuery().orderByDesc(Team::getTeamId);
+    /** 只允许按界面上列出的字段排序，同值时用编号稳定分页。 */
+    public PageResult<TeamDtos.TeamVO> page(String keyword, long page, long size, String sort, boolean ascending) {
+        var wrapper = Wrappers.<Team>lambdaQuery();
+        switch (sort) {
+            case "teamName" -> wrapper.orderBy(true, ascending, Team::getTeamName);
+            case "description" -> wrapper.orderBy(true, ascending, Team::getDescription);
+            case "creatorId" -> wrapper.orderBy(true, ascending, Team::getCreatorId);
+            case "createdAt" -> wrapper.orderBy(true, ascending, Team::getCreatedAt);
+            default -> { /* 默认按团队编号降序 */ }
+        }
+        wrapper.orderByDesc(Team::getTeamId);
         // 数据范围：经理看本部门团队，员工只看自己创建或参与的团队
         DataScope scope = dataScopeService.current();
         if (!scope.isUnrestricted()) {
             if (scope.departmentId() != null) {
-                wrapper.eq(Team::getDepartmentId, scope.departmentId());
+                wrapper.and(w -> w.eq(Team::getDepartmentId, scope.departmentId())
+                        .or().eq(Team::getCreatorId, SecurityUtils.currentUserId()));
             } else {
                 Long me = SecurityUtils.currentUserId();
                 wrapper.and(w -> w.eq(Team::getCreatorId, me)
-                        .or().inSql(Team::getTeamId,
-                                "SELECT team_id FROM team_member WHERE deleted = 0 AND user_id = " + me));
+                        .or().apply("team_id IN (SELECT team_id FROM team_member WHERE status = 'active' AND user_id = {0})", me));
             }
         }
         if (StringUtils.hasText(keyword)) {
-            wrapper.like(Team::getTeamName, keyword.trim());
+            wrapper.and(q -> q.like(Team::getTeamName, keyword.trim())
+                    .or().like(Team::getDescription, keyword.trim()));
         }
         IPage<Team> result = teamMapper.selectPage(new Page<>(page, size), wrapper);
         List<TeamDtos.TeamVO> rows = toVOs(result.getRecords(), null);
@@ -182,6 +191,7 @@ public class TeamService {
         team.setTeamName(teamName);
         team.setDescription(req.getDescription());
         team.setCreatorId(creatorId);
+        team.setDepartmentId(SecurityUtils.currentUser().getDepartmentId());
         teamMapper.insert(team);
 
         TeamMember leader = new TeamMember();

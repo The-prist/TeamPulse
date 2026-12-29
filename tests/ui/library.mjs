@@ -1,10 +1,10 @@
+import { join } from 'node:path'
+import { origin, apiBase as base } from './local-target.mjs'
 // ONLY run against a disposable local database. Creates two ordinary test users per pass.
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright'
-const base='http://127.0.0.1:18991/api/v1'
-const origin='http://127.0.0.1:18993'
 const runNo=Number(process.env.ROUND||1)
 const stamp=randomUUID().slice(0,8)
 let checked=0
@@ -160,7 +160,7 @@ if(!process.env.API_ONLY){
   await page.getByRole('button',{name:'知识图谱'}).click()
   await page.locator('canvas').first().waitFor()
   await page.waitForTimeout(900)
-  await page.screenshot({path:'../graph-preview.png'})
+  await page.screenshot({path:join(process.env.TP_EVIDENCE||'..','graph-preview.png')})
   const canvas=page.locator('canvas').first()
   const box=await canvas.boundingBox()
   await canvas.click({position:{x:box.width/2+box.height/2-48,y:box.height/2+30}})
@@ -168,10 +168,20 @@ if(!process.env.API_ONLY){
   await page.keyboard.press('Escape')
   await page.getByRole('button',{name:'专题报告'}).click()
   await page.getByRole('button',{name:'提取原文'}).click()
-  await page.locator('textarea').last().fill('本地编辑测试')
-  const download=page.waitForEvent('download')
-  await page.getByText('导出 Markdown').click()
-  const file=await download
+  // The outline already exists while generation is in flight. Wait for the
+  // named draft, and verify that editing settings cannot export an old draft.
+  const draft=page.getByRole('textbox',{name:'可编辑的分析结果',exact:true})
+  const intro=page.getByRole('textbox',{name:'自定义章节或前言',exact:true})
+  const markdown=page.getByRole('button',{name:'导出 Markdown',exact:true})
+  await draft.fill('本地编辑测试')
+  await intro.fill('新的前言')
+  await page.getByText(/报告设置已变更/).waitFor()
+  for(const name of ['导出 Word','保存到当前目录','导出 Markdown']){
+    check(await page.getByRole('button',{name,exact:true}).isDisabled(),true)
+  }
+  await intro.fill('')
+  check(await draft.inputValue(),'本地编辑测试')
+  const [file]=await Promise.all([page.waitForEvent('download'),markdown.click()])
   check(readFileSync(await file.path(),'utf8').includes('本地编辑测试'),true)
   await page.keyboard.press('Escape')
   await page.getByRole('button',{name:'问答',exact:true}).click()
@@ -189,7 +199,7 @@ if(!process.env.API_ONLY){
   await page.locator('input[placeholder*=查找]').fill('')
   await page.locator('.el-loading-mask').first().waitFor({state:'hidden'})
   await page.waitForTimeout(420)
-  await page.screenshot({path:'../library-preview.png'})
+  await page.screenshot({path:join(process.env.TP_EVIDENCE||'..','library-preview.png')})
   check(errors,[])
   check(await page.locator('.file').count(),7)
   console.log('round',runNo)

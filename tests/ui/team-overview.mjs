@@ -1,7 +1,7 @@
+import { origin } from './local-target.mjs'
 // Read-only checks using a verification account that leads at least one team.
 import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
-const origin='http://127.0.0.1:18993'
 const ctx=await chromium.launchPersistentContext('',{channel:'msedge',headless:true,reducedMotion:'reduce'})
 try{
  const user=(await (await ctx.request.post(origin+'/api/v1/auth/login',{data:{username:process.env.LEAD_USER,password:process.env.LEAD_PASS}})).json()).data

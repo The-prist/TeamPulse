@@ -17,7 +17,7 @@
       <template #header>
         <div class="card-header">
           <span class="card-title">检索条件</span>
-          <el-radio-group v-model="query.order" size="small" @change="load">
+          <el-radio-group v-model="query.order" size="small" @change="reload">
             <el-radio-button label="desc">开始时间倒序（新在上）</el-radio-button>
             <el-radio-button label="asc">开始时间正序（老在上）</el-radio-button>
           </el-radio-group>
@@ -68,7 +68,7 @@
           <el-button type="primary" @click="reload">查询</el-button>
           <el-button @click="resetQuery">重置</el-button>
           <el-button type="success" @click="openCreateDialog" v-if="auth.hasPerm('schedule:manage')">新增日程</el-button>
-          <el-button @click="exportCSV('schedules.csv', ['scheduleId','title','status','priority'])">导出CSV</el-button>
+          <el-button @click="exportSchedules" :disabled="loading || loadError || !total" :loading="exporting">导出CSV</el-button>
         </el-form-item>
       </el-form>
 
@@ -89,7 +89,7 @@
       >
         <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
       </el-alert>
-      <el-table :data="pagedData" v-loading="loading" @sort-change="onSortChange">
+      <el-table :data="data" v-loading="loading">
         <el-table-column prop="scheduleId" label="编号" width="70" />
         <el-table-column prop="title" label="标题" min-width="160" show-overflow-tooltip />
         <el-table-column label="状态" width="96">
@@ -117,7 +117,7 @@
           <template #default="{ row }">
             <div class="table-actions">
               <el-button link type="primary" @click="$router.push(`/schedule/${row.scheduleId}`)">详情</el-button>
-              <el-button link type="warning" @click="editSchedule(row)">修改</el-button>
+              <el-button v-if="canEdit(row)" link type="warning" @click="editSchedule(row)">修改</el-button>
             </div>
           </template>
         </el-table-column>
@@ -137,8 +137,8 @@
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :page-sizes="[10, 20, 50, 100]"
-          @current-change="(v) => (page = v)"
-          @size-change="(v) => (pageSize = v)"
+          @current-change="load"
+          @size-change="reload"
         />
       </div>
     </el-card>
@@ -264,6 +264,8 @@
 </template>
 
 <script setup>
+import { collectRecords, IncompletePageError } from '@/utils/pageRecords'
+import { useListHistory } from '@/utils/listHistory'
 import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -277,7 +279,7 @@ import ScheduleCalendar from './ScheduleCalendar.vue'
 const viewMode = ref('calendar')
 const calendar = ref(null)
 
-const { data, setData, loading, total, page, pageSize, pagedData, onSortChange, isColVisible, exportCSV } = useTable({ pageSize: 10, defaultVisible: ['title','status','priority'] })
+const { data, setData, loading, total, page, pageSize, exportCSV } = useTable({ pageSize: 10, defaultVisible: ['title','status','priority'] })
 // 加载失败与「没有数据」是两件事，用独立标志驱动告警与重试
 const loadError = ref(false)
 
@@ -294,6 +296,8 @@ const query = reactive({
   order: 'desc',
 })
 
+useListHistory({ query, viewMode, page, pageSize })
+const canEdit = row => auth.role !== 'auditor' && (auth.hasPerm('schedule:manage') || row.creatorId === auth.userId)
 const users = ref([])
 
 const hasFilter = computed(
@@ -377,33 +381,56 @@ function toIsoLocal(date) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`
 }
 
+const exporting = ref(false)
+const appliedFilters = ref({})
+let sequence = 0
+function filters() {
+  const params = { order: query.order }
+  if (query.keyword.trim()) params.keyword = query.keyword.trim()
+  if (query.dateRange?.length === 2) [params.from, params.to] = query.dateRange
+  if (query.timeRange?.length === 2) [params.timeFrom, params.timeTo] = query.timeRange
+  if (query.creatorId) params.creatorId = query.creatorId
+  if (query.status) params.status = query.status
+  return params
+}
+
 async function load() {
+  const request = ++sequence
   loading.value = true
   loadError.value = false
   try {
-    // /schedule：筛选交给后端，单页取满 200 条后在前端分页/排序
-    const params = { page: 1, size: 200, order: query.order }
-    if (query.keyword.trim()) params.keyword = query.keyword.trim()
-    if (query.dateRange?.length === 2) {
-      params.from = query.dateRange[0]
-      params.to = query.dateRange[1]
+    const params = filters()
+    const resp = await scheduleApi.page({ ...params, page: page.value, size: pageSize.value })
+    if (request !== sequence) return
+    appliedFilters.value = params
+    setData(resp?.records || [], resp?.total || 0)
+    if (!data.value.length && page.value > 1) {
+      page.value = Math.max(1, Math.ceil(total.value / pageSize.value))
+      return load()
     }
-    if (query.timeRange?.length === 2) {
-      params.timeFrom = query.timeRange[0]
-      params.timeTo = query.timeRange[1]
-    }
-    if (query.creatorId) params.creatorId = query.creatorId
-    if (query.status) params.status = query.status
-
-    const resp = await scheduleApi.page(params)
-    setData(resp?.records || [])
-    page.value = 1
   } catch {
-    loadError.value = true
+    if (request === sequence) loadError.value = true
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
+
+async function exportSchedules() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const request = sequence
+    const rows = await collectRecords(scheduleApi.page, appliedFilters.value, () => sequence === request)
+    if (request !== sequence || rows.length !== total.value) throw new IncompletePageError()
+    exportCSV('schedules.csv', ['scheduleId', 'title', 'status', 'priority'], rows)
+  } catch (error) {
+    // 网络失败由统一提示条处理。数据总数改变时不下载残缺的文件。
+    if (error instanceof IncompletePageError) ElMessage.warning(error.message)
+  } finally {
+    exporting.value = false
+  }
+}
+
 /** 改筛选条件回到第 1 页 */
 function reload() {
   page.value = 1
@@ -439,11 +466,13 @@ function editSchedule(row) {
 
 // 保存日程函数
 async function saveSchedule() {
-  if (!editForm.value.title) {
+  if (saving.value || !canEdit(editForm.value)) return
+  if (!editForm.value.title.trim()) {
     ElMessage.error('请输入日程标题')
     return
   }
   
+  if (!validRange(editForm.value)) return
   saving.value = true
   try {
     const updateData = {
@@ -465,7 +494,7 @@ async function saveSchedule() {
     await load() // 重新加载数据
   } catch (error) {
     console.error('保存日程失败:', error)
-    ElMessage.error('保存失败，请重试')
+    // 保留输入，交由拦截器显示原因。
   } finally {
     saving.value = false
   }
@@ -489,7 +518,16 @@ function openCreateDialog(dateStr) {
 }
 
 // 创建日程函数
+function validRange(form) {
+  const from = toIsoLocal(form.startTime)
+  const to = toIsoLocal(form.endTime)
+  if (from && to && from < to) return true
+  ElMessage.warning('请填写完整时间，结束时间必须晚于开始时间')
+  return false
+}
+
 async function createSchedule() {
+  if (creating.value || !auth.hasPerm('schedule:manage')) return
   if (!createForm.value.title) {
     ElMessage.error('请输入日程标题')
     return
@@ -505,6 +543,7 @@ async function createSchedule() {
     return
   }
   
+  if (!validRange(createForm.value)) return
   creating.value = true
   try {
     const scheduleData = {
@@ -524,7 +563,7 @@ async function createSchedule() {
     await Promise.all([load(), calendar.value?.refresh()])
   } catch (error) {
     console.error('创建日程失败:', error)
-    ElMessage.error('创建失败，请重试')
+    // 保留输入，交由拦截器显示原因。
   } finally {
     creating.value = false
   }

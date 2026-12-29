@@ -12,7 +12,9 @@
         </div>
       </template>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="120px" class="rule-form">
+      <el-alert v-if="loadError" type="warning" show-icon :closable="false" title="考勤规则加载失败，重新加载成功后才可编辑。"/>
+      <el-form ref="formRef" v-loading="loading" :model="form" :rules="rules" label-width="120px" class="rule-form">
+        <fieldset :disabled="!loaded || saving" style="min-width:0;border:0;padding:0;margin:0" :inert="!loaded || saving">
         <el-form-item label="上班时间" prop="workStart">
           <el-time-picker
             v-model="form.workStart"
@@ -51,9 +53,10 @@
           </el-checkbox-group>
         </el-form-item>
 
+        </fieldset>
         <el-form-item>
-          <el-button type="primary" :loading="saving" @click="handleSave" v-if="auth.hasPerm('attendance:rule')">保存规则</el-button>
-          <el-button @click="load">重新加载</el-button>
+          <el-button type="primary" :disabled="!loaded || loading" :loading="saving" @click="handleSave" v-if="auth.hasPerm('attendance:rule')">保存规则</el-button>
+          <el-button :disabled="saving || loading" @click="load">重新加载</el-button>
         </el-form-item>
       </el-form>
 
@@ -113,10 +116,17 @@ const rules = {
   workEnd: [{ required: true, message: '请选择下班时间', trigger: 'change' }],
 }
 
+const loading = ref(false)
+const loaded = ref(false)
+const loadError = ref(false)
 async function load() {
+  if (loading.value) return
+  loading.value = true
+  loaded.value = false
+  loadError.value = false
   try {
     const data = await attendanceApi.getRule()
-    if (!data) return
+    if (!data) throw new Error()
     form.workStart = normalizeTime(data.workStart, '09:00:00')
     form.workEnd = normalizeTime(data.workEnd, '18:00:00')
     form.lateGraceMinutes = Number(data.lateGraceMinutes ?? 0)
@@ -125,8 +135,11 @@ async function load() {
       .split(',')
       .map((d) => Number(d.trim()))
       .filter((d) => d >= 1 && d <= 7)
+    loaded.value = true
   } catch {
-    /* 提示已统一处理 */
+    loadError.value = true
+  } finally {
+    loading.value = false
   }
 }
 
@@ -140,6 +153,7 @@ function normalizeTime(value, fallback) {
 }
 
 async function handleSave() {
+  if (loading.value || saving.value || !loaded.value) return
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) return
   if (selectedDays.value.length === 0) {
@@ -161,7 +175,7 @@ async function handleSave() {
       workDays: [...selectedDays.value].sort((a, b) => a - b).join(','),
     })
     ElMessage.success('规则已保存')
-    load()
+    await load()
   } catch {
     /* 提示已统一处理 */
   } finally {

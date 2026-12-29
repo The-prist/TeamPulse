@@ -1,15 +1,29 @@
+import { origin, apiBase, verificationDatabase } from './local-target.mjs'
 // Disposable local verification database only. Never point this at a shared installation.
 import {chromium} from 'playwright'
 import {execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
 
-const origin='http://127.0.0.1:18993'
-const roles=['employee','hr','leader','manager','auditor','sysadmin']
-const db=sql=>execFileSync('mysql.exe',['--no-defaults','-h127.0.0.1','-P13397','-uroot','-Dtp_verify','-BN'],
+import { roles, permissions, verifySession } from './role-contract.mjs'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const round = Number(process.env.ROUND || 1)
+const viewport = [{width:1366,height:820},{width:390,height:844},{width:820,height:924}][round-1]
+assert(viewport,'ROUND must be 1, 2 or 3')
+const theme=round===2?'dark':'light'
+const checks={viewport,theme,visits:[],actions:[],permissions:[]}
+const normalize=path=>path.replace(/\/\d+(?=\/|$)/g,'/:id')
+function saveVisit(role,path,actual,errors=[]){
+ checks.visits.push({role,path:normalize(path),actual:normalize(actual),passed:!errors.length})
+}
+const contextOptions={viewport,reducedMotion:'reduce',locale:'zh-CN',hasTouch:round!==1}
+
+const db=sql=>execFileSync('mysql.exe',['--no-defaults','-h127.0.0.1','-P13397','-uroot','-D'+verificationDatabase(),'-BN'],
  {input:sql,encoding:'utf8',env:{...process.env,MYSQL_PWD:process.env.TEST_DB_PASS}}).trim()
 async function post(path,body,token){
- const res=await fetch('http://127.0.0.1:18991/api/v1/'+path,{method:'POST',
+ const res=await fetch(apiBase+'/'+path,{method:'POST',
  headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)})
  const result=await res.json()
  assert.equal(result.code,0,path+' '+result.message)
@@ -23,7 +37,7 @@ async function run(role){
  const {userId}=await post('auth/register',{...credentials,email:username+'@example.invalid'})
  assert.ok(Number.isSafeInteger(userId))
  const where=" WHERE user_id="+userId+" AND username='"+username+"'"
- const ctx=await browser.newContext()
+ const ctx=await browser.newContext(contextOptions)
  try{
   if(role!=='employee')db("UPDATE user SET role='"+role+"',department_id=2,employee_no='"+username+"'"+where)
   const login=await post('auth/login',credentials)
@@ -39,36 +53,61 @@ async function run(role){
    'attendance/approvals':'attendance:approve',kanban:'kanban:view',['kanban/'+kanbanId]:'kanban:view',
    schedule:'schedule:view',['schedule/'+scheduleId]:'schedule:view',comments:'comment:view',worklogs:'worklog:view',
    ['worklogs/'+worklogId]:'worklog:view',audit:'audit:view',users:'user:view',teams:'team:view'}
-  const has=p=>!p||login.permissions.includes(p)
+  const has=verifySession(role,login)
+  for(const permission of permissions)checks.permissions.push({role,permission,enabled:has(permission),passed:true})
   const paths={'/entry':role==='employee'?'/u/home':'/entry','/u':'/u/home','/':role==='employee'?'/u/home':'/dashboard'}
   for(const name of ['attendance','home','overview/leader','profile','teams','teams/'+teamId,'schedules','schedules/'+scheduleId,'kanban','kanban/'+kanbanId,'library','worklogs','worklogs/'+worklogId]){
    paths['/u/'+name]=name.startsWith('kanban')&&!has('kanban:view')?'/u/home':'/u/'+name
   }
   for(const [name,p] of Object.entries(admin))paths['/'+name]=role==='employee'?'/u/home':has(p)?'/'+name:'/dashboard'
   if(role==='employee'){
-   const guest=await browser.newPage()
+   const guest=await browser.newPage(contextOptions)
    for(const path of [...Object.keys(paths),'/login','/missing-page']){
     await guest.goto(origin+path)
     const expected=path==='/missing-page'?path:'/login'
     await guest.waitForURL(url=>url.pathname===expected,{timeout:10000})
     await guest.locator(expected==='/login'?'.submit-btn':'h2').waitFor()
-    console.log('PASS guest',path,expected)
+    const actual = new URL(guest.url()).pathname
+    assert.equal(actual,expected)
+    saveVisit('guest',path,actual)
+    console.log('PASS guest',path,actual)
    }
    await guest.close()
   }
-  for(const [path,perm] of [['user/list','user:view'],['attendance/rule','attendance:rule'],['makeup/mine','makeup:submit'],['kanban/'+kanbanId+'/detail','kanban:view']]){
-   const res=await fetch('http://127.0.0.1:18991/api/v1/'+path,{headers:{Authorization:'Bearer '+login.token}})
+  paths['/login']='/login'
+  paths['/missing-page']='/missing-page'
+  for(const [path,perm] of [
+   ['user/list','user:view'], ['team/list','team:view'], ['attendance/rule','attendance:rule'],
+   ['attendance/calendar','attendance:view'], ['makeup/mine','makeup:submit'],
+   ['makeup/pending','attendance:approve'], ['kanban/'+kanbanId+'/detail','kanban:view'],
+   ['comment/admin/page','comment:view'], ['sensitive-word','sensitive:manage'],
+   ['worklog','worklog:view'], ['audit/options','audit:view'], ['devices','device:view'],
+   ['dashboard/admin','dashboard:company'],
+  ]){
+   const res=await fetch(apiBase+'/'+path,{headers:{Authorization:'Bearer '+login.token}})
    assert.equal(res.status,has(perm)?200:403,role+' '+path)
+   if(res.status===200)assert.equal((await res.json()).code,0,role+' '+path)
+   checks.actions.push({role,action:'GET /'+normalize(path),permission:perm,status:res.status,passed:true})
    console.log('API',role,path,res.status)
   }
-  await ctx.addInitScript(login=>{
+  await ctx.addInitScript(([login,theme])=>{
+   localStorage.setItem('tp_theme_manual','1')
+   localStorage.setItem('tp_theme',theme)
    localStorage.setItem('tp_token',login.token)
    localStorage.setItem('tp_user',JSON.stringify(login))
    localStorage.setItem('preferredPanel','admin')
-  },login)
+  },[login,theme])
   const page=await ctx.newPage()
   let errors=[],requests=[]
   page.on('pageerror',err=>errors.push(err.message))
+  page.on('console',msg=>{
+   if(msg.type()==='error'&&msg.text().includes('vue errorHandler')) errors.push('Vue render error')
+  })
+  const action = async (label, expected, locator) => {
+   const visible = await locator.first().isVisible()
+   checks.actions.push({role,action:label,visible,expected,passed:visible===expected})
+   if(visible!==expected) errors.push('unexpected visibility: '+label)
+  }
   page.on('response',res=>{
    if(!res.url().includes('/api/'))return
    requests.push((async()=>{
@@ -89,6 +128,27 @@ async function run(role){
    await page.waitForFunction(()=>Boolean(document.querySelector('#app')?.innerText.trim()),null,{timeout:10000})
     .catch(()=>errors.push('app did not render within 10s'))
    if(path===expected){
+    const controls={
+      '/teams':['新增团队','team:manage'], '/users':['新增用户','user:manage'],
+      '/attendance/devices':['注册设备','device:manage'], '/attendance/rule':['保存规则','attendance:rule'],
+      '/kanban':['新增看板','kanban:manage'], '/u/attendance':['申请补卡','makeup:submit'],
+    }
+    if(controls[path]){
+     const [name,perm]=controls[path]
+     await action(name,has(perm),page.getByRole('button',{name,exact:true}))
+    }
+    if(path==='/comments')await action('敏感词管理',has('sensitive:manage'),page.getByRole('tab',{name:'敏感词管理'}))
+    if(path==='/u/profile'){
+     await page.locator('.user-role').waitFor()
+     if((await page.locator('.user-role').innerText()).trim()!==login.roleName)errors.push('profile role')
+    }
+    if(path==='/u/kanban')await action('创建看板',role!=='auditor',page.getByRole('button',{name:'创建看板',exact:true}))
+    if(path==='/schedule'||path==='/worklogs'){
+     await page.getByText('列表',{exact:true}).first().click()
+     await page.waitForLoadState('networkidle')
+     const label=path==='/schedule'?'新增日程':'新增日志'
+     await action(label,path==='/schedule'?has('schedule:manage'):role!=='auditor',page.getByRole('button',{name:label,exact:true}))
+    }
     if(path==='/u/attendance'){
      const btn=page.getByRole('button',{name:'申请补卡'})
      if(has('makeup:submit')&&await btn.isDisabled({timeout:3000})!==!login.employeeNo)errors.push('employee number gate')
@@ -100,20 +160,30 @@ async function run(role){
     }
     if(path==='/attendance/approvals')await page.getByRole('tab',{name:'已处理'}).click({timeout:3000})
     if(path==='/dashboard'||path==='/u/home'){
+     if(viewport.width<=980){
+      await page.getByRole('button',{name:'打开导航'}).click()
+      await page.locator('.el-menu-item').first().waitFor()
+     }
      const items=(await page.locator('.el-menu-item').allTextContents()).map(s=>s.trim())
      const names='仪表盘 公司概览 考勤看板 打卡记录 打卡设备 考勤规则 补卡审批 看板管理 日程管理 评论管理 日志管理 审计日志 用户管理 团队管理'.split(' ')
      const wanted=path==='/dashboard'?Object.keys(admin).filter(k=>!(/\d/.test(k))).map((k,i)=>has(admin[k])?names[i]:null).filter(Boolean):
       '首页 我的概览 我的日程 我的看板 文件空间 我的日志 我的考勤 我的团队 个人信息'.split(' ').filter(k=>k!=='我的看板'||has('kanban:view'))
      if(items.sort().join()!==wanted.sort().join())errors.push('menu '+items.join()+' expected '+wanted.join())
+     if(viewport.width<=980)await page.getByRole('button',{name:'关闭导航'}).click()
     }
     if(['/u/attendance','/attendance/records','/attendance/approvals'].includes(path))await page.waitForLoadState('networkidle')
    }
    await Promise.all(requests)
    const actual=new URL(page.url()).pathname
    if(actual!==expected)errors.push('expected '+expected+' got '+actual)
-   if(!(await page.locator('#app').innerText()).trim())errors.push('blank')
-   errors.push(...await page.locator('.el-message--error,.el-notification--error,.el-alert--error:visible').allTextContents())
+   const text=(await page.locator('#app').innerText()).trim()
+   if(!text)errors.push('blank')
+   if(text.includes('页面出现异常'))errors.push('unhandled error')
+   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)
+   if(overflow>2)errors.push('horizontal overflow '+overflow)
+   errors.push(...await page.locator('.el-message--error,.el-notification--error,.el-alert--error:visible,.net-banner:visible').allTextContents())
    if(path==='/u/attendance'&&await page.getByText('申请补卡',{exact:true}).isVisible()!==has('makeup:submit'))errors.push('makeup button')
+   saveVisit(role,path,actual,errors)
    if(errors.length)failures++
    console.log(errors.length?'FAIL':'PASS',role,path,actual,...errors)
   }
@@ -127,8 +197,14 @@ async function run(role){
 }
 try{
  assert.deepEqual(db('SELECT role_key FROM role ORDER BY role_key').split(/\s+/),[...roles].sort())
- const results=await Promise.allSettled(roles.map(run))
- for(const result of results)if(result.status==='rejected'){failures++;console.error(result.reason)}
-}finally{await browser.close()}
+ for(let i=0;i<roles.length;i+=3){
+  const results=await Promise.allSettled(roles.slice(i,i+3).map(run))
+  for(const result of results)if(result.status==='rejected'){failures++;console.error(result.reason)}
+ }
+ if(checks.visits.length!==245) {failures++; console.error('Incomplete route matrix',checks.visits.length)}
+}finally{
+ await browser.close()
+ if(process.env.TP_EVIDENCE)writeFileSync(join(process.env.TP_EVIDENCE,'permissions.json'),JSON.stringify(checks,null,2))
+}
 console.log('Failures:',failures)
 process.exitCode=failures?1:0

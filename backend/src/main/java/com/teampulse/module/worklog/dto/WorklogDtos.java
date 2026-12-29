@@ -54,6 +54,10 @@ public final class WorklogDtos {
         private Long relatedScheduleId;
 
         private Long relatedTeamId;
+
+        /** 仅显式请求解除时置空。未提交字段继续保持原值。 */
+        private boolean clearRelatedTeam;
+        private boolean clearRelatedSchedule;
     }
 
     /**

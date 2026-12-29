@@ -6,14 +6,13 @@
     · 敏感词管理：词库增删改查
 
   检索维度：关键词 / 日期区间 / 时间段（每天的这个时段）/ 评论人 / 关联类型 / 关联编号。
-  默认按时间正序、单页取满 200 条，进页面就能看到全部讨论，
-  不需要先选某个日程才能查评论（旧版必须带 relatedId，导致页面初次打开是空的）。
+  先显示最近的 20 条讨论，分页切换后把列表滚回顶部。
 -->
 <template>
   <div class="comment-page">
     <div class="page-head">
       <h2 class="page-title">评论管理</h2>
-      <p class="page-subtitle">查找日程和工作日志下的评论。</p>
+      <p class="page-subtitle">查找权限范围内的日程和工作日志评论。</p>
     </div>
 
     <el-tabs v-model="activeTab" class="comment-tabs">
@@ -34,7 +33,7 @@
               <el-form-item label="关键词">
                 <el-input
                   v-model="query.keyword"
-                  placeholder="正文或原文包含"
+                  :placeholder="auth.role === 'sysadmin' ? '正文或原文包含' : '搜索评论正文或自己的原文'"
                   clearable
                 />
               </el-form-item>
@@ -105,7 +104,7 @@
           <div class="result-bar">
             <span>共 <b>{{ total }}</b> 条评论</span>
             <span class="result-range" v-if="rangeText">{{ rangeText }}</span>
-            <span v-if="truncated" class="warn-text">单页最多 200 条，请缩小日期范围或翻页查看</span>
+            <span v-if="rows.length && !loading">当前第 {{ firstRecord }}–{{ firstRecord + rows.length - 1 }} 条</span>
           </div>
           </div>
 
@@ -121,7 +120,7 @@
           >
             <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
           </el-alert>
-          <el-table :data="rows" v-loading="loading" size="small">
+          <el-table ref="results" :data="rows" v-loading="loading" max-height="min(58vh, 680px)" size="small">
             <template #empty>
               <div class="empty-box">
                 <el-empty :description="emptyText" :image-size="70" />
@@ -181,10 +180,10 @@
               v-model:current-page="query.page"
               v-model:page-size="query.size"
               :total="total"
-              :page-sizes="[50, 100, 200]"
+              :page-sizes="[10, 20, 50, 100, 200]"
               layout="total, sizes, prev, pager, next, jumper"
               background
-              @size-change="load"
+              @size-change="reload"
               @current-change="load"
             />
           </div>
@@ -193,7 +192,7 @@
 
       <!-- 敏感词管理需要 sensitive:manage；没有该权限的角色（如人事）看不到这个页签，
            避免打开就弹「无权限」 -->
-      <el-tab-pane v-if="auth.hasPerm('sensitive:manage')" label="敏感词管理" name="sensitive">
+      <el-tab-pane lazy v-if="auth.hasPerm('sensitive:manage')" label="敏感词管理" name="sensitive">
         <SensitiveWordPanel />
       </el-tab-pane>
     </el-tabs>
@@ -226,14 +225,14 @@ const query = reactive({
   creatorId: null,
   relatedType: '',
   relatedId: '',
-  order: 'asc',
+  order: 'desc',
   page: 1,
-  /** 默认一次取满 200 条（后端单页上限），实现「进页面就看到全部」 */
-  size: 200,
+  size: 20,
 })
 
-/** 命中条数被单页上限截断时提示用户缩小范围 */
-const truncated = computed(() => total.value > rows.value.length && rows.value.length >= query.size)
+const results = ref(null)
+const firstRecord = computed(() => (query.page - 1) * query.size + 1)
+let loadSequence = 0
 
 /** 是否有任一筛选条件生效：空结果时用来决定提示语和是否给「清空条件」按钮 */
 const hasFilter = computed(
@@ -278,6 +277,7 @@ function isMasked(row) {
 }
 
 async function load() {
+  const sequence = ++loadSequence
   loading.value = true
   loadError.value = false
   try {
@@ -300,14 +300,17 @@ async function load() {
     if (String(query.relatedId).trim()) params.relatedId = String(query.relatedId).trim()
 
     const data = await commentApi.adminPage(params)
+    if (sequence !== loadSequence) return
+    results.value?.setScrollTop(0)
     rows.value = data?.records || []
     total.value = Number(data?.total || 0)
   } catch {
+    if (sequence !== loadSequence) return
     loadError.value = true
     rows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 
@@ -324,14 +327,15 @@ function resetQuery() {
   query.creatorId = null
   query.relatedType = ''
   query.relatedId = ''
-  query.order = 'asc'
+  query.order = 'desc'
   query.page = 1
-  query.size = 200
+  query.size = 20
   load()
 }
 
 /** 与后端一致：本人可删自己的，comment:manage 可删任意 */
 function canDelete(row) {
+  if (auth.role === 'auditor') return false
   if (auth.hasPerm('comment:manage')) return true
   const me = auth.user?.userId
   return row && row.creatorId != null && me != null && row.creatorId === me
@@ -428,9 +432,6 @@ onMounted(async () => {
 }
 .result-bar b {
   color: var(--tp-text);
-}
-.warn-text {
-  color: var(--tp-amber);
 }
 .empty-box {
   display: flex;

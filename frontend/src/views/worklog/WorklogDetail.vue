@@ -18,8 +18,10 @@
       </div>
     </template>
     <div v-if="loading">加载中...</div>
-    <div v-else-if="!detail">未找到</div>
-    <div v-else>
+    <el-alert v-else-if="!detail" type="error" :closable="false" title="日志详情加载失败">
+      <el-button link type="primary" @click="load">重新加载</el-button>
+    </el-alert>
+    <div v-else style="overflow-wrap:anywhere">
       <h2 style="margin: 0 0 8px;">{{ detail.title }}</h2>
       <div class="meta">
         <span>日期 {{ detail.logDate }}</span>
@@ -32,7 +34,7 @@
         <span>所属团队 {{ detail.relatedTeamId || '无' }}</span>
       </div>
       <div style="margin-top:16px">
-        <CommentsPanel mode="worklog" :related-id="detail.worklogId" />
+        <CommentsPanel :read-only="auth.role === 'auditor'" mode="worklog" :related-id="detail.worklogId" />
       </div>
     </div>
   </el-card>
@@ -44,21 +46,20 @@ const auth = useAuthStore()
 // 组合式 API 脚本区域
 import { onMounted, ref } from 'vue'
 import { filterSensitiveWords } from '@/utils/sensitive'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
+import { useBackToList } from '@/utils/listHistory'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import { userApi, worklogApi } from '@/api'
 import CommentsPanel from '@/components/CommentsPanel.vue'
 import { ElMessage } from 'element-plus'
 
 const route = useRoute()
-const router = useRouter()
+const goBack = useBackToList('/worklogs')
 const loading = ref(false)     // 页面加载状态
 const detail = ref(null)       // 日志详情数据
 const userMap = ref(new Map()) // userId -> 用户名 映射缓存
 
-function goBack() {
-  router.back()
-}
+
 
 // 获取用户信息（按需，避免重复请求）：
 // - 从 /user/list（分页）批量获取后在前端筛选需要的用户

@@ -92,7 +92,7 @@
           <el-form-item class="filter-actions">
             <el-button type="primary" @click="reload">查询</el-button>
             <el-button @click="resetQuery">重置</el-button>
-            <el-button type="success" @click="openCreate">新增日志</el-button>
+            <el-button v-if="auth.role !== 'auditor'" type="success" @click="openCreate">新增日志</el-button>
           </el-form-item>
         </el-form>
 
@@ -148,7 +148,7 @@
           <el-table-column label="提交时间" width="150">
             <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="152" fixed="right" v-if="hasAnyAction">
+          <el-table-column label="操作" :width="hasAnyAction ? 152 : 76" fixed="right">
             <template #default="{ row }">
               <div class="table-actions">
                 <el-button link type="primary" @click="openEdit(row)" v-if="canEditRow(row)">编辑</el-button>
@@ -192,7 +192,7 @@
       <template #footer>
         <div style="text-align: right">
           <el-button @click="drawer.visible = false">取消</el-button>
-          <el-button type="primary" @click="submit">保存</el-button>
+          <el-button type="primary" :loading="submitting" @click="submit">保存</el-button>
         </div>
       </template>
     </el-drawer>
@@ -200,6 +200,8 @@
 </template>
 
 <script setup>
+import { useListHistory } from '@/utils/listHistory'
+import { worklogPayload } from '@/utils/worklogForm'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { userApi, worklogApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -233,6 +235,7 @@ const query = reactive({
   size: 200,
 })
 
+useListHistory({ query, viewMode })
 const drawer = reactive({ visible: false, title: '' })
 const form = reactive({
   worklogId: null,
@@ -311,7 +314,9 @@ async function loadUsers() {
   }
 }
 
+let sequence = 0
 async function load() {
+  const request = ++sequence
   loading.value = true
   loadError.value = false
   try {
@@ -336,16 +341,21 @@ async function load() {
     }
 
     const page = await worklogApi.page(params)
+    if (request !== sequence) return
     list.value = page?.records || []
     total.value = Number(page?.total || 0)
+    if (!list.value.length && query.page > 1) {
+      query.page = Math.max(1, Math.ceil(total.value / query.size))
+      return load()
+    }
     await ensureUserMap()
   } catch (e) {
+    if (request !== sequence) return
     loadError.value = true
-    ElMessage.error('加载失败：' + (e.message || ''))
     list.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 
@@ -403,20 +413,14 @@ function openEdit(row) {
   drawer.visible = true
 }
 
+const submitting = ref(false)
 async function submit() {
+  if (submitting.value) return
   if (!form.title?.trim() || !form.content?.trim() || !form.logDate) return ElMessage.warning('请填写标题、内容和日志日期')
+  const payload = worklogPayload(form)
+  if (!payload) return ElMessage.warning('关联日程和团队请填写有效的正整数编号，或留空解除关联')
+  submitting.value = true
   try {
-    // 记录人由后端从 JWT 取，请求体不带 creatorId
-    const payload = { ...form }
-    if (payload.logDate) payload.logDate = String(payload.logDate).slice(0, 10)
-
-    // 过滤空值，避免后端外键/非空校验报错
-    Object.keys(payload).forEach((key) => {
-      if (payload[key] === null || payload[key] === undefined || payload[key] === '') {
-        delete payload[key]
-      }
-    })
-
     if (form.worklogId) {
       await worklogApi.update(form.worklogId, payload)
       ElMessage.success('更新成功')
@@ -426,20 +430,23 @@ async function submit() {
     }
     drawer.visible = false
     await load()
-  } catch (e) {
-    ElMessage.error('保存失败：' + (e.message || ''))
+  } catch {
+    // 请求失败保留草稿，错误信息由拦截器统一显示。
+  } finally {
+    submitting.value = false
   }
 }
 
 /** 与后端一致：日志作者本人 或 拥有 worklog:manage 才能编辑/删除 */
 function canEditRow(row) {
+  if (auth.role === 'auditor') return false
   if (auth.hasPerm('worklog:manage')) return true
   const me = auth.user?.userId
   return !!row && row.creatorId != null && me != null && row.creatorId === me
 }
 
-/** 本页当前用户至少对某行有操作权时才显示操作列，避免空列 */
-const hasAnyAction = computed(() => auth.hasPerm('worklog:manage') || rows.value.some((r) => canEditRow(r)))
+/** 只读用户也可查看详情，按当前页面操作数量调整列宽。 */
+const hasAnyAction = computed(() => auth.hasPerm('worklog:manage') || list.value.some(canEditRow))
 
 async function remove(row) {
   try {

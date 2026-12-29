@@ -1,11 +1,11 @@
-// Local admin layout regression. Set DEMO_USER and DEMO_PASS before running.
+import { origin } from './local-target.mjs'
+// Local admin layout regression. Set ADMIN_USER and ADMIN_PASS before running.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 
-const origin = 'http://127.0.0.1:18993'
 const response = await fetch(origin + '/api/v1/auth/login', {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({username: process.env.DEMO_USER, password: process.env.DEMO_PASS})
+  body: JSON.stringify({username: process.env.ADMIN_USER || process.env.DEMO_USER, password: process.env.ADMIN_PASS || process.env.DEMO_PASS})
 })
 assert.equal(response.status, 200)
 const login = (await response.json()).data
@@ -49,6 +49,7 @@ try {
             assert.deepEqual(sample, measurements[0], path + ' unstable layout at ' + width)
             assert.equal(sample[2], 0, path + ' viewport overflow at ' + width)
             assert.ok(sample[0] > 0 && sample[1] > 0)
+            assert.ok(sample[1] < page.viewportSize().height * 2, path+' long panel '+sample[1])
           }
           assert.deepEqual(errors, [])
           console.log('PASS', round, path, width, i, measurements[0].join('/'))

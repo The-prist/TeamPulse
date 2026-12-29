@@ -12,13 +12,16 @@
           </div>
           <div class="avatar-info">
             <h2 class="username">{{ form.nickname || form.username }}</h2>
-            <p class="user-role">普通用户</p>
+            <p class="user-role">{{ auth.roleName || '已登录用户' }}</p>
           </div>
         </div>
       </div>
     </div>
 
-    <div class="profile-content">
+    <el-alert v-if="notice" :title="notice" type="warning" :closable="false" show-icon>
+      <el-button v-if="!loaded" text @click="load">重新加载</el-button>
+    </el-alert>
+    <div class="profile-content" v-loading="loading">
       <!-- Personal Information -->
       <el-card class="info-card">
         <template #header>
@@ -27,7 +30,7 @@
             <span class="header-title">个人信息</span>
           </div>
         </template>
-        <el-form :model="form" :rules="rules" ref="formRef" label-width="100px" class="profile-form">
+        <el-form :disabled="saving || !loaded" :model="form" :rules="rules" ref="formRef" label-width="100px" class="profile-form">
           <div class="form-grid">
             <el-form-item label="用户名" class="form-item">
               <el-input v-model="form.username" disabled class="disabled-input">
@@ -37,7 +40,7 @@
               </el-input>
             </el-form-item>
             <el-form-item label="昵称" prop="nickname" class="form-item">
-              <el-input v-model="form.nickname" placeholder="请输入昵称">
+              <el-input maxlength="50" v-model="form.nickname" placeholder="请输入昵称">
                 <template #prefix>
                   <el-icon><Edit /></el-icon>
                 </template>
@@ -74,26 +77,27 @@
           <div class="card-header">
             <el-icon class="header-icon"><Lock /></el-icon>
             <span class="header-title">修改密码</span>
+            <HelpTip label="修改密码" text="仅修改个人信息时，密码可以留空。修改密码时请填写旧密码，并两次输入 6 至 64 位的新密码。" />
           </div>
         </template>
-        <el-form :model="passwords" label-width="100px" class="password-form">
+        <el-form :disabled="saving || !loaded" :model="passwords" label-width="100px" class="password-form">
           <div class="form-grid">
             <el-form-item label="旧密码" class="form-item">
-              <el-input v-model="passwords.oldPwd" type="password" show-password placeholder="修改密码时必填">
+              <el-input autocomplete="current-password" v-model="passwords.oldPwd" type="password" show-password placeholder="修改密码时必填">
                 <template #prefix>
                   <el-icon><Lock /></el-icon>
                 </template>
               </el-input>
             </el-form-item>
             <el-form-item label="新密码" class="form-item">
-              <el-input v-model="passwords.newPwd" type="password" show-password placeholder="留空则不修改">
+              <el-input autocomplete="new-password" maxlength="64" v-model="passwords.newPwd" type="password" show-password placeholder="留空则不修改">
                 <template #prefix>
                   <el-icon><Lock /></el-icon>
                 </template>
               </el-input>
             </el-form-item>
             <el-form-item label="确认密码" class="form-item">
-              <el-input v-model="passwords.confirm" type="password" show-password placeholder="再次输入新密码">
+              <el-input autocomplete="new-password" maxlength="64" v-model="passwords.confirm" type="password" show-password placeholder="再次输入新密码">
                 <template #prefix>
                   <el-icon><Lock /></el-icon>
                 </template>
@@ -105,8 +109,8 @@
 
       <!-- Action Buttons -->
       <div class="action-buttons">
-        <el-button size="large" @click="onReset">重置</el-button>
-        <el-button type="primary" size="large" @click="onSave" :loading="saving">
+        <el-button size="large" :disabled="saving || loading" @click="onReset">重置</el-button>
+        <el-button type="primary" size="large" :disabled="!loaded" @click="onSave" :loading="saving">
           <el-icon><Check /></el-icon>
           保存更改
         </el-button>
@@ -118,7 +122,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { User, Edit, Message, Phone, Picture, Lock, Check } from '@element-plus/icons-vue'
 import { userApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -131,62 +135,83 @@ const passwords = reactive({ oldPwd: '', newPwd: '', confirm: '' })
 const saving = ref(false)
 
 const rules = {
-  nickname: [{ required: true, message: '请输入昵称', trigger: 'blur' }],
+  nickname: [{ required: true, whitespace: true, message: '请输入昵称', trigger: 'blur' }],
   email: [{ type: 'email', message: '邮箱格式不正确', trigger: ['blur','change'] }],
 }
 
+const loaded = ref(false)
+const loading = ref(false)
+const notice = ref('')
+const original = ref({})
+const editable = ['nickname', 'email', 'phone', 'avatar']
+
 async function load() {
-  const uid = auth.user?.userId
-  if (!uid) {
-    ElMessage.error('未登录')
-    router.push('/login')
-    return
-  }
+  if (loading.value || saving.value) return
+  if (!auth.userId) return router.push('/login')
+  loading.value = true
+  loaded.value = false
+  notice.value = ''
   try {
-    // GET /user/self 直接返回当前登录人资料（身份取自 JWT）
     const user = await userApi.self()
-    if (!user || typeof user !== 'object') throw new Error('返回异常')
+    if (!user?.userId) throw new Error('缺少用户资料')
     Object.assign(form, user)
-  } catch (e) {
-    ElMessage.error('加载失败：' + (e.message||''))
+    original.value = { ...user }
+    loaded.value = true
+    formRef.value?.clearValidate()
+  } catch {
+    notice.value = '未能读取个人信息，请重新加载后再编辑。'
+  } finally {
+    loading.value = false
   }
 }
 
+function clearPasswords() {
+  Object.assign(passwords, { oldPwd: '', newPwd: '', confirm: '' })
+}
+
 async function onSave() {
-  // 校验基本表单
-  try { await formRef.value?.validate() } catch { return }
-  // 校验密码一致
-  if (passwords.newPwd || passwords.confirm) {
-    if (passwords.newPwd !== passwords.confirm) {
-      ElMessage.error('两次输入的密码不一致')
-      return
-    }
-    if (!passwords.oldPwd) {
-      ElMessage.error('请填写旧密码')
-      return
-    }
-  }
+  if (saving.value || !loaded.value) return
   saving.value = true
+  notice.value = ''
+  let savedInfo = false
   try {
-    const base = { nickname: form.nickname, email: form.email, phone: form.phone, avatar: form.avatar }
-    // PUT /user/self
-    await userApi.updateSelf(base)
-    if (passwords.newPwd) {
-      // PUT /user/self/password
-      try { await userApi.changePassword({ oldPassword: passwords.oldPwd, newPassword: passwords.newPwd }) } catch {}
+    if (!await formRef.value.validate().catch(() => false)) return
+    const { oldPwd, newPwd, confirm } = passwords
+    const changingPassword = Boolean(oldPwd || newPwd || confirm)
+    if (changingPassword) {
+      if (!oldPwd.trim()) return ElMessage.warning('请填写旧密码')
+      if (!newPwd.trim() || newPwd.length < 6 || newPwd.length > 64) {
+        return ElMessage.warning('新密码长度需在 6 至 64 位之间')
+      }
+      if (newPwd !== confirm) return ElMessage.warning('两次输入的密码不一致')
     }
-    ElMessage.success('保存成功')
-  } catch (e) {
-    ElMessage.error('保存失败：' + (e.message||''))
+    if (original.value.email && !form.email?.trim()) return ElMessage.warning('请填写邮箱')
+    const changed = editable.filter(k => (form[k] ?? '') !== (original.value[k] ?? ''))
+    if (changed.length) {
+      await userApi.updateSelf(Object.fromEntries(changed.map(k => [k, form[k]])))
+      savedInfo = true
+      original.value = { ...form }
+    }
+    if (changingPassword) {
+      await userApi.changePassword({ oldPassword: oldPwd, newPassword: newPwd })
+      clearPasswords()
+    }
+    if (savedInfo || changingPassword) ElMessage.success('保存成功')
+    else ElMessage.info('个人信息没有变化')
+  } catch {
+    // 接口错误由 HTTP 拦截器提示，页面保留分步写入的实际结果。
+    if (savedInfo) notice.value = '个人信息已保存，密码修改未完成。请核对密码后再试。'
   } finally {
+    if (savedInfo) {
+      try { await auth.refreshProfile() }
+      catch { notice.value += '个人信息已保存，页头信息暂未同步。' }
+    }
     saving.value = false
   }
 }
 
 function onReset() {
-  passwords.oldPwd = ''
-  passwords.newPwd = ''
-  passwords.confirm = ''
+  clearPasswords()
   load()
 }
 
@@ -201,7 +226,7 @@ onMounted(load)
 }
 
 .profile-header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(115deg, #10483f, #087869);
   border-radius: 12px;
   padding: 30px;
   margin-bottom: 24px;
@@ -216,10 +241,14 @@ onMounted(load)
 .avatar-section {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 20px;
 }
 
+.avatar-info { min-width: 0; max-width: 100%; }
+
 .avatar-preview {
+  flex-shrink: 0;
   width: 80px;
   height: 80px;
   border-radius: 50%;
@@ -243,6 +272,7 @@ onMounted(load)
 }
 
 .username {
+  overflow-wrap: anywhere;
   margin: 0 0 8px 0;
   font-size: 24px;
   font-weight: 600;
@@ -291,7 +321,7 @@ onMounted(load)
 }
 
 .form-item {
-  margin-bottom: 0;
+  margin-bottom: 6px;
 }
 
 .avatar-input {
@@ -338,5 +368,7 @@ onMounted(load)
     flex-direction: column;
     align-items: center;
   }
+  .action-buttons .el-button { margin: 0; width: 100%; }
+  .u-profile { padding: 0; }
 }
 </style>

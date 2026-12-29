@@ -1,13 +1,4 @@
-<!--
-  日程日历视图。
-
-  为什么做日历：日程是有「时间分布」属性的数据，用列表看只能看到一行行文字，
-  看不出「这周是不是挤爆了」「哪天有空」。月视图一眼就能看出来，这是列表替代不了的。
-
-  数据来源与限制：后端 /api/v1/schedule 目前不支持按日期区间过滤，
-  因此这里一次取最新的 200 条（接口单页上限），再在前端按月份归集。
-  数据量超过 200 条时会给出提示——真要支撑大数据量，应该给列表接口加 from/to 参数。
--->
+<!-- 按当前 42 个日期格分批加载日程。 -->
 <template>
   <el-card shadow="never" class="cal-card">
     <template #header>
@@ -24,13 +15,14 @@
         <div class="cal-legend">
           <span class="legend-item"><i class="legend-rainbow"></i>同一日程跨天保持同色</span>
           <span class="legend-item">划线表示已完成或已取消</span>
-          <span class="compact-guide">数字表示日程数，点日期查看或新增日程。</span>
-          <el-tag v-if="truncated" size="small" type="warning">
-            仅显示最近 200 条日程
-          </el-tag>
+          <span class="compact-guide">数字表示日程数，点日期查看当天安排。</span>
+
         </div>
       </div>
     </template>
+    <el-alert v-if="loadError" title="月历数据加载失败" type="error" :closable="false">
+      <el-button link type="primary" @click="load">重新加载</el-button>
+    </el-alert>
 
     <!-- 星期表头 -->
     <div class="cal-weekdays">
@@ -70,7 +62,7 @@
             <em v-if="cell.items.length > 6" class="cell-dot-more">+{{ cell.items.length - 6 }}</em>
           </span>
           <el-button
-            v-if="cell.inMonth"
+            v-if="cell.inMonth && auth.hasPerm('schedule:manage')"
             class="cell-add"
             link
             type="primary"
@@ -105,7 +97,7 @@
 
     <!-- 某一天的完整清单 -->
     <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.title" size="min(420px, 96vw)" append-to-body>
-      <el-button type="primary" class="drawer-add" :icon="Plus" @click="dayDrawer.visible=false;onCreate(dayDrawer.date)">在这一天新增日程</el-button>
+      <el-button v-if="auth.hasPerm('schedule:manage')" type="primary" class="drawer-add" :icon="Plus" @click="dayDrawer.visible=false;onCreate(dayDrawer.date)">在这一天新增日程</el-button>
       <el-empty v-if="!dayDrawer.items.length" description="这一天没有日程" :image-size="70" />
       <div
         v-for="item in dayDrawer.items"
@@ -134,12 +126,15 @@
 </template>
 
 <script setup>
+import { collectRecords, calendarRange } from '@/utils/pageRecords'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, ArrowRight, Plus } from '@element-plus/icons-vue'
 import { scheduleApi } from '@/api'
 import { scheduleStatusText, scheduleStatusTagType } from '@/utils/dict'
 
+import { useAuthStore } from '@/stores/auth'
+const auth = useAuthStore()
 const emit = defineEmits(['create'])
 const router = useRouter()
 
@@ -173,12 +168,11 @@ const legend = [
   { value: 'canceled', label: '已取消', color: '#ef4444' },
 ]
 
-/** 单页最多取多少条（与后端分页上限一致） */
-const PAGE_SIZE = 200
 
 const loading = ref(false)
 const schedules = ref([])
-const truncated = ref(false)
+const loadError = ref(false)
+let sequence = 0
 
 /** 当前展示的月份（取该月 1 号） */
 const cursor = ref(startOfMonth(new Date()))
@@ -316,26 +310,30 @@ const cells = computed(() => {
 })
 
 async function load() {
+  const request = ++sequence
   loading.value = true
+  loadError.value = false
   try {
-    const data = await scheduleApi.page({ page: 1, size: PAGE_SIZE })
-    const records = data?.records || []
-    schedules.value = records
-    truncated.value = Number(data?.total || 0) > records.length
+    const range = calendarRange(cursor.value)
+    const rows = await collectRecords(scheduleApi.page, { ...range, overlap: true }, () => request === sequence)
+    if (request === sequence) schedules.value = rows
   } catch {
+    if (request !== sequence) return
     schedules.value = []
-    truncated.value = false
+    loadError.value = true
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 
 function shiftMonth(delta) {
   cursor.value = new Date(cursor.value.getFullYear(), cursor.value.getMonth() + delta, 1)
+  load()
 }
 
 function goToday() {
   cursor.value = startOfMonth(new Date())
+  load()
 }
 
 function openDetail(item) {
@@ -357,7 +355,7 @@ function openDay(cell) {
 
 /** 双击格子或在格子里点 + ：交给父组件打开「新增日程」并预填日期 */
 function onCreate(dateKey) {
-  emit('create', dateKey)
+  if (auth.hasPerm('schedule:manage')) emit('create', dateKey)
 }
 
 defineExpose({refresh:load})
@@ -493,7 +491,7 @@ onMounted(load)
   font-size: 10px;
   font-style: normal;
   line-height: 1;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 .cell-date {
   font-size: 13px;
@@ -542,7 +540,7 @@ button.cell-date {
   filter: brightness(0.96);
 }
 .cal-item .item-time {
-  color: var(--tp-muted);
+  color: var(--tp-ink);
   font-variant-numeric: tabular-nums;
   flex: none;
 }
@@ -563,7 +561,7 @@ button.cell-date {
 }
 .cal-item.st-done .item-title {
   text-decoration: line-through;
-  color: #94a3b8;
+  color: var(--tp-muted);
 }
 .cal-item.st-canceled {
   border-left-color: #ef4444;
@@ -571,7 +569,7 @@ button.cell-date {
 }
 .cal-item.st-canceled .item-title {
   text-decoration: line-through;
-  color: #94a3b8;
+  color: var(--tp-muted);
 }
 .cell-more {
   border: none;
@@ -602,7 +600,7 @@ button.cell-date {
 }
 .drawer-item-time {
   font-size: 12px;
-  color: #64748b;
+  color: var(--tp-muted);
 }
 .drawer-item-title {
   margin-top: 6px;
@@ -613,11 +611,11 @@ button.cell-date {
 .drawer-item-meta {
   margin-top: 4px;
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--tp-muted);
 }
 .drawer-item-cont {
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--tp-muted);
   padding: 0 6px;
   border-radius: 4px;
   background: var(--tp-bg-subtle);

@@ -18,8 +18,8 @@ export const userApi = {
   /** 下拉选项：只返回 id/用户名/昵称/工号 */
   options: () => http.get('/user/options'),
   detail: (id) => http.get(`/user/${id}`),
-  create: (payload) => http.post('/user', payload),
-  update: (id, payload) => http.put(`/user/${id}`, payload),
+  create: (payload, config) => http.post('/user', payload, config),
+  update: (id, payload, config) => http.put(`/user/${id}`, payload, config),
   remove: (id) => http.delete(`/user/${id}`),
   resetPassword: (id, newPassword) => http.put(`/user/${id}/password`, { newPassword }),
   self: () => http.get('/user/self'),
@@ -35,7 +35,7 @@ export const teamApi = {
   create: (payload) => http.post('/team', payload),
   update: (teamId, payload) => http.put(`/team/${teamId}`, payload),
   remove: (teamId) => http.delete(`/team/${teamId}`),
-  addMember: (teamId, payload) => http.post(`/team/${teamId}/members`, payload),
+  addMember: (teamId, payload) => http.post(`/team/${teamId}/members`, { ...payload, teamId }),
   updateMemberRole: (teamId, userId, teamRole) =>
     http.put(`/team/${teamId}/members/${userId}/role`, { teamRole }),
   removeMember: (teamId, userId) => http.delete(`/team/${teamId}/members/${userId}`),

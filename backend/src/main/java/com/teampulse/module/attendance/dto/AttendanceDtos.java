@@ -139,7 +139,7 @@ public final class AttendanceDtos {
     public static class CalendarDay {
         private Long userId;
         private String employeeNo;
-        /** 姓名（昵称优先，没有则用户名）；用户被删时为「未知员工」 */
+        /** 姓名（昵称优先，没有则用户名）；保留历史记录的已删除账号显示「已删除员工」 */
         private String userName;
         private LocalDate workDate;
         private LocalDateTime firstCheckIn;
@@ -159,6 +159,7 @@ public final class AttendanceDtos {
      */
     @Data
     public static class EmployeeAttendance {
+        private boolean archived;
         private Long userId;
         private String employeeNo;
         private String userName;

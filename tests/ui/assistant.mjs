@@ -1,7 +1,8 @@
+import { origin } from './local-target.mjs'
 import {chromium} from 'playwright'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
-const origin='http://127.0.0.1:18993'
+import {join} from 'node:path'
 const base=origin+'/api/v1/'
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const post=async (path,body,token)=>{
@@ -41,11 +42,11 @@ async function setup(user,path,width=1440){
 }
 async function read(){
  const {page,panel,click,ask,idle,open,login}=await setup({username:process.env.DEMO_USER,password:process.env.DEMO_PASS},'/u/library')
- await page.screenshot({path:'../ai-start.png'})
+ await page.screenshot({path:join(process.env.TP_EVIDENCE||'..','ai-start.png')})
  await panel.getByLabel('选择资料').selectOption({label:'目录 · 青岚 · 文档归档'})
  await ask('青岚项目的归档标准是什么？')
  assert.ok(await panel.locator('details').count())
- await page.screenshot({path:'../ai-answer.png'})
+ await page.screenshot({path:join(process.env.TP_EVIDENCE||'..','ai-answer.png')})
  await panel.getByRole('checkbox').uncheck()
  await ask('生成青岚阶段报告')
  await click('存到文件空间')
@@ -83,7 +84,7 @@ async function writes(){
  await idle()
  await page.locator('button.file').filter({hasText:'验收资料'}).waitFor()
  await ask('帮我明天下午三点半安排一个需求评审')
- assert.match(await panel.locator('.confirm').innerText(),/15:30:00/)
+ assert.match(await panel.locator('.confirm').innerText(),/15:30\s*–\s*16:30\s+需求评审/)
  await click('取消')
  await ask('新建日程 明天 14:00 项目复盘')
  await click('确认创建日程')
@@ -99,12 +100,40 @@ async function writes(){
  form.append('file',new Blob(['青岚项目验收标准。项目负责人核对归档清单，随后按项目编号确认合同版本。']),'验收要点.txt')
  const uploaded=await fetch(base+lib+'/upload',{method:'POST',headers:{Authorization:'Bearer '+login.token},body:form})
  assert.equal(uploaded.status,200)
+ const fileId=(await uploaded.json()).data
+ const schedule=(await get('schedule?creatorId='+login.userId)).records[0]
+ assert.equal(schedule.title,'项目复盘')
+ assert.match(schedule.startTime,/T14:00/)
+ const worklog=(await get('worklog?creatorId='+login.userId)).records[0]
+ for(const [kind,target] of [['schedule',schedule.scheduleId],['worklog',worklog.worklogId]]){
+  await post(lib+'/'+fileId+'/link?kind='+kind+'&target='+target,{},login.token)
+ }
  await page.reload({waitUntil:'networkidle'})
  const row=page.locator('.el-table__row').filter({hasText:'验收要点.txt'})
  await row.locator('.el-checkbox').click()
  await page.getByRole('button',{name:'打开 AI 助手'}).click()
  await idle()
  assert.equal(await panel.getByLabel('选择资料').inputValue(),'selection')
+ const linked=await post(lib+'/activity',[fileId],login.token)
+ assert.equal(linked.length,2)
+ assert.ok(linked.some(s=>s.includes('项目复盘')) && linked.some(s=>s.includes('今天完成了文件归档')))
+ assert.equal(await panel.getByRole('checkbox',{name:'使用模型',exact:true}).isChecked(),true)
+ await panel.getByRole('textbox').fill('请就「青岚」生成项目报告，附上关联日程和日志')
+ await click('规划多步任务')
+ await idle()
+ const preview=panel.locator('.steps')
+ assert.equal(await preview.locator('select').inputValue(),'report')
+ assert.equal(await preview.getByPlaceholder('留空使用全部所选资料').inputValue(),'青岚')
+ assert.equal(await preview.getByLabel('附上本人关联日程与日志').isChecked(),true)
+ await click('预览命中')
+ await idle()
+ assert.match(await preview.locator('.paths').innerText(),/命中 1 份文件[\s\S]*验收要点/)
+ await click('执行计划')
+ await idle()
+ const answer=await panel.locator('article').last().innerText()
+ for(const text of ['本人关联的日程与日志','项目复盘','今天完成了文件归档'])assert.ok(answer.includes(text),text)
+ assert.equal((await get(lib)).filter(f=>f.kind==='md').length,0,'report must wait for save confirmation')
+ await page.screenshot({path:join(process.env.TP_EVIDENCE||'..','assistant-activity.png')})
  await panel.getByRole('checkbox').uncheck()
  await ask('总结这些文件')
  await click('存到文件空间')

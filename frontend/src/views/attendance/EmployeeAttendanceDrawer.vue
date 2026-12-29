@@ -18,21 +18,33 @@
     destroy-on-close
     @update:model-value="(v) => emit('update:modelValue', v)"
   >
+    <template #header="{ titleId, titleClass }">
+      <div :id="titleId" :class="[titleClass, 'employee-heading']">
+        <span>{{ employeeName }} · 考勤详情</span>
+        <small v-if="data?.employeeNo">工号 {{ data.employeeNo }}</small>
+      </div>
+    </template>
     <div v-loading="loading" class="emp-detail">
-      <el-empty v-if="!loading && !data" description="没有查到该员工的考勤数据" :image-size="80" />
+      <el-alert v-if="loadError" type="error" :closable="false" show-icon class="load-error"
+                title="员工考勤详情加载失败，请重新加载。">
+        <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
+      </el-alert>
+      <el-empty v-else-if="!loading && !data" description="没有查到该员工的考勤数据" :image-size="80" />
 
       <template v-else-if="data">
+        <el-alert v-if="data.archived" type="info" :closable="false" show-icon
+                  title="该账号已删除。这里仅展示原账号的历史考勤。" />
         <div class="range-line">
           <el-icon><Calendar /></el-icon>
-          <span>统计区间：{{ data.from }} ~ {{ data.to }}</span>
-          <span class="range-tip">（未指定区间时默认取最近 30 天）</span>
+          <span>{{ data.from }} 至 {{ data.to }}</span>
+          <span v-if="!from && !to" class="range-tip">最近 30 天</span>
         </div>
 
         <!-- 汇总 -->
         <div class="stat-grid">
           <div class="stat-item">
             <div class="stat-num">{{ data.summary.workDays }}</div>
-            <div class="stat-label">应出勤（天）</div>
+            <div class="stat-label">应出勤天数</div>
           </div>
           <div class="stat-item ok">
             <div class="stat-num">{{ data.summary.normalCount }}</div>
@@ -95,17 +107,6 @@
           打卡流水
           <span class="section-sub">共 {{ data.records.length }} 条</span>
         </div>
-        <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
-        <el-alert
-          v-if="loadError"
-          type="error"
-          :closable="false"
-          show-icon
-          class="load-error"
-          title="数据加载失败：网络或后端异常，当前显示的可能不是最新数据"
-        >
-          <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
-        </el-alert>
         <el-table :data="data.records" size="small" empty-text="该区间没有打卡流水" max-height="260">
           <el-table-column label="打卡时间" width="160">
             <template #default="{ row }">{{ formatDateTime(row.punchTime) }}</template>
@@ -157,8 +158,9 @@ const loading = ref(false)
 const loadError = ref(false)
 const data = ref(null)
 
+const employeeName = computed(() => data.value?.userName || props.userName || '员工')
 const drawerTitle = computed(() => {
-  const name = data.value?.userName || props.userName || '员工'
+  const name = employeeName.value
   const no = data.value?.employeeNo ? `（${data.value.employeeNo}）` : ''
   return `${name}${no} 的考勤详情`
 })
@@ -197,7 +199,9 @@ function minutesText(m) {
   return h > 0 ? `${h}h${r}m` : `${r}m`
 }
 
+let requestId = 0
 async function load() {
+  const id = ++requestId
   if (!props.userId) return
   loading.value = true
   loadError.value = false
@@ -206,12 +210,12 @@ async function load() {
     const params = {}
     if (props.from) params.from = props.from
     if (props.to) params.to = props.to
-    data.value = await attendanceApi.employeeDetail(props.userId, params)
+    const result = await attendanceApi.employeeDetail(props.userId, params)
+    if (id === requestId) data.value = result
   } catch {
-    loadError.value = true
-    data.value = null
+    if (id === requestId) loadError.value = true
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
@@ -220,16 +224,22 @@ watch(
   () => [props.modelValue, props.userId, props.from, props.to],
   ([visible]) => {
     if (visible) load()
+    else requestId++
   },
 )
 </script>
 
 <style scoped>
-.emp-detail {
-  min-height: 200px;
+.employee-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 14px; min-width:0; overflow-wrap:anywhere }
+.employee-heading small { color:var(--tp-muted); font-size:13px; font-weight:400 }
+.emp-detail { min-height:200px }
+.emp-detail .el-alert { margin-bottom:14px }
+.emp-detail :deep(.el-table--scrollable-x)::before {
+  content:"左右滑动查看更多列"; display:block; text-align:right; padding:0 0 7px; color:var(--tp-muted)
 }
 .range-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
@@ -264,13 +274,13 @@ watch(
   color: var(--tp-text-muted);
 }
 .stat-item.ok .stat-num {
-  color: #059669;
+  color: var(--tp-accent);
 }
 .stat-item.warn .stat-num {
-  color: var(--tp-amber);
+  color: var(--tp-text-warning-color,var(--el-color-warning));
 }
 .stat-item.danger .stat-num {
-  color: #dc2626;
+  color: var(--tp-text-danger-color,var(--el-color-danger));
 }
 .section-title {
   display: flex;
@@ -287,7 +297,7 @@ watch(
   color: var(--tp-text-faint);
 }
 .warn-text {
-  color: var(--tp-amber);
+  color: var(--tp-text-warning-color,var(--el-color-warning));
   font-size: 12.5px;
 }
 .muted {
@@ -297,5 +307,13 @@ watch(
 .load-error {
   margin-bottom: 10px;
   border-radius: 8px;
+}
+@media (max-width:680px) {
+  .employee-heading { display:grid; font-size:16px }
+  .stat-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+  .stat-item { padding:9px 3px }
+  .stat-num { font-size:clamp(15px,4.3vw,18px); overflow-wrap:anywhere }
+  .stat-label { line-height:1.4 }
+  .range-line { gap:6px 8px }
 }
 </style>

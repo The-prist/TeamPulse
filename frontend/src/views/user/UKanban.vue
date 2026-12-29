@@ -5,7 +5,7 @@
       <div class="header-content">
         <div class="header-left">
           <h1 class="page-title">我的看板</h1>
-          <p class="page-subtitle">全局掌握任务状态</p>
+          <p class="page-subtitle">按团队查看任务，点击看板进入列表或分栏视图。</p>
         </div>
         <div class="header-stats">
           <div class="stat-item">
@@ -14,135 +14,148 @@
           </div>
           <div class="stat-item">
             <div class="stat-number">{{ activeKanbanCount }}</div>
-            <div class="stat-label">活跃看板</div>
+            <div class="stat-label">有任务的看板</div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 看板分类标签页 -->
     <el-card class="kanban-list-card" shadow="never">
-      <el-tabs v-model="activeTab">
-        <el-tab-pane label="管理团队" name="managed">
-          <div v-loading="loading" class="list-content">
-            <!-- 管理团队看板内容 -->
-            <div v-if="loading" class="loading-skeleton">
-              <div v-for="i in 6" :key="i" class="skeleton-item">
-                <el-skeleton animated>
-                  <template #template>
-                    <el-skeleton-item variant="rect" style="width: 100%; height: 200px" />
-                  </template>
-                </el-skeleton>
+      <div class="board-controls">
+        <el-radio-group v-model="activeTab" aria-label="看板分类">
+          <el-radio-button value="managed">我创建的 {{ managedList.length }}</el-radio-button>
+          <el-radio-button value="joined">我参与的 {{ joinedList.length }}</el-radio-button>
+        </el-radio-group>
+        <el-button v-if="canCreate" type="primary" :icon="Plus" @click="openCreate">创建看板</el-button>
+      </div>
+      <div class="list-content">
+        <el-skeleton v-if="loading" :rows="4" animated />
+        <el-alert v-else-if="loadError" type="error" title="看板列表加载失败" :closable="false">
+          <el-button link type="primary" @click="load">重新加载</el-button>
+        </el-alert>
+        <el-empty v-else-if="!visibleBoards.length"
+          :description="activeTab === 'managed' ? '还没有自己创建的看板' : '还没有参与其他成员创建的看板'">
+          <p v-if="canCreate">选择已加入的团队即可创建看板。团队成员可以一起推进任务。</p>
+          <el-button link type="primary" @click="router.push('/u/teams')">查看我的团队</el-button>
+        </el-empty>
+        <div v-else class="kanban-grid">
+          <div v-for="kanban in visibleBoards" :key="kanban.kanbanId" class="kanban-card" role="link" tabindex="0"
+               @click="goToDetail(kanban.kanbanId)" @keydown.enter.prevent="goToDetail(kanban.kanbanId)" @keydown.space.prevent="goToDetail(kanban.kanbanId)">
+            <div class="kanban-header">
+              <h3 class="kanban-title">{{ kanban.kanbanName }}</h3>
+              <el-tag size="small" :type="activeTab === 'managed' ? 'success' : 'info'">
+                {{ activeTab === 'managed' ? '创建人' : '成员' }}
+              </el-tag>
+            </div>
+            <p class="kanban-description">{{ kanban.description || '暂无描述' }}</p>
+            <div class="kanban-meta">
+              <div class="meta-item"><el-icon><Calendar /></el-icon>{{ formatDate(kanban.createdAt) }}</div>
+              <div class="meta-item"><el-icon><User /></el-icon>
+                <span>{{ teamNames.get(kanban.teamId) || '团队 #' + kanban.teamId }}</span>
               </div>
             </div>
-            
-            <!-- 管理团队空状态 -->
-            <div v-else-if="managedList.length === 0" class="empty-state">
-              <el-empty description="暂无管理的团队看板">
-                <el-button type="primary" @click="showCreateDialog = true">
-                  <el-icon><Plus /></el-icon>
-                  创建看板
-                </el-button>
-              </el-empty>
-            </div>
-            
-            <!-- 管理团队看板网格 -->
-            <div v-else class="kanban-grid">
-              <div v-for="kanban in managedList" :key="kanban.kanbanId" class="kanban-card" @click="goToDetail(kanban.kanbanId)">
-                <div class="kanban-header">
-                  <h3 class="kanban-title">{{ kanban.kanbanName }}</h3>
-                  <el-tag size="small" type="success">管理</el-tag>
-                </div>
-                <p class="kanban-description">{{ kanban.description || '暂无描述' }}</p>
-                <div class="kanban-meta">
-                  <div class="meta-item">
-                    <el-icon><Calendar /></el-icon>
-                    <span>{{ formatDate(kanban.createdAt) }}</span>
-                  </div>
-                  <div class="meta-item">
-                    <el-icon><User /></el-icon>
-                    <span>团队ID: {{ kanban.teamId }}</span>
-                  </div>
-                </div>
-                <div class="kanban-stats">
-                  <div class="stat">
-                    <span class="stat-number">{{ kanban.taskCount }}</span>
-                    <span class="stat-label">任务</span>
-                  </div>
-                </div>
+            <div class="kanban-stats">
+              <div class="stat">
+                <span class="stat-number">{{ kanban.taskCount ?? 0 }}</span>
+                <span class="stat-label">任务</span>
               </div>
             </div>
           </div>
-        </el-tab-pane>
-        
-        <el-tab-pane label="参加团队" name="joined">
-          <div v-loading="loading" class="list-content">
-            <!-- 参加团队看板内容 -->
-            <div v-if="loading" class="loading-skeleton">
-              <div v-for="i in 6" :key="i" class="skeleton-item">
-                <el-skeleton animated>
-                  <template #template>
-                    <el-skeleton-item variant="rect" style="width: 100%; height: 200px" />
-                  </template>
-                </el-skeleton>
-              </div>
-            </div>
-            
-            <!-- 参加团队空状态 -->
-            <div v-else-if="joinedList.length === 0" class="empty-state">
-              <el-empty description="暂无参加的团队看板" />
-            </div>
-            
-            <!-- 参加团队看板网格 -->
-            <div v-else class="kanban-grid">
-              <div v-for="kanban in joinedList" :key="kanban.kanbanId" class="kanban-card" @click="goToDetail(kanban.kanbanId)">
-                <div class="kanban-header">
-                  <h3 class="kanban-title">{{ kanban.kanbanName }}</h3>
-                  <el-tag size="small" type="info">成员</el-tag>
-                </div>
-                <p class="kanban-description">{{ kanban.description || '暂无描述' }}</p>
-                <div class="kanban-meta">
-                  <div class="meta-item">
-                    <el-icon><Calendar /></el-icon>
-                    <span>{{ formatDate(kanban.createdAt) }}</span>
-                  </div>
-                  <div class="meta-item">
-                    <el-icon><User /></el-icon>
-                    <span>团队ID: {{ kanban.teamId }}</span>
-                  </div>
-                </div>
-                <div class="kanban-stats">
-                  <div class="stat">
-                    <span class="stat-number">{{ kanban.taskCount }}</span>
-                    <span class="stat-label">任务</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </el-tab-pane>
-      </el-tabs>
+        </div>
+      </div>
     </el-card>
+    <el-dialog v-model="showCreateDialog" title="创建看板" width="min(460px,94vw)" :close-on-click-modal="false">
+      <el-alert v-if="teamError" type="error" title="团队列表加载失败" :closable="false">
+        <el-button link @click="loadTeams">重新加载</el-button>
+      </el-alert>
+      <el-empty v-else-if="!teams.length && !teamsLoading" description="先创建或加入一个团队，再创建看板。">
+        <el-button type="primary" @click="router.push('/u/teams')">前往我的团队</el-button>
+      </el-empty>
+      <el-form v-else label-position="top" :disabled="creating" v-loading="teamsLoading" @submit.prevent="createBoard">
+        <el-form-item label="看板名称" required>
+          <el-input v-model.trim="form.kanbanName" placeholder="请输入看板名称" maxlength="100" />
+        </el-form-item>
+        <el-form-item label="所属团队" required>
+          <el-select v-model="form.teamId" filterable placeholder="请选择所属团队">
+            <el-option v-for="t in teams" :key="t.teamId" :value="t.teamId" :label="t.teamName" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="描述">
+          <el-input v-model="form.description" type="textarea" :rows="3" maxlength="2000" placeholder="说明团队如何使用这个看板（可选）" />
+        </el-form-item>
+        <small>创建后会自动添加待办、进行中和已完成三列。</small>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="creating" @click="showCreateDialog=false">取消</el-button>
+        <el-button v-if="!teamError && teams.length" type="primary" :loading="creating" @click="createBoard">确定</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { kanbanApi } from '@/api'
+import { ElMessage } from 'element-plus'
+import { kanbanApi, teamApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
-import { Grid, Calendar, UserFilled, ArrowRight, Plus, User } from '@element-plus/icons-vue'
+import { useListHistory } from '@/utils/listHistory'
+import { Calendar, Plus, User } from '@element-plus/icons-vue'
 
 const auth = useAuthStore()
 const router = useRouter()
-
+const canCreate = computed(() => auth.role !== 'auditor' && auth.hasPerm('kanban:view'))
 const activeTab = ref('managed')
-const managedList = ref([])
-const joinedList = ref([])
-const loading = ref(false)
-const showCreateDialog = ref(false)
-
-const list = computed(() => [...managedList.value, ...joinedList.value])
+useListHistory({ activeTab })
+const list = ref([])
+const managedList = computed(() => list.value.filter(b => b.creatorId === auth.userId))
+const joinedList = computed(() => list.value.filter(b => b.creatorId !== auth.userId))
+const visibleBoards = computed(() => activeTab.value === 'managed' ? managedList.value : joinedList.value)
 const activeKanbanCount = computed(() => list.value.filter(board => board.taskCount > 0).length)
+const loading = ref(false)
+const loadError = ref(false)
+const teams = ref([])
+const teamNames = computed(() => new Map(teams.value.map(t => [t.teamId, t.teamName])))
+const teamsLoading = ref(false)
+const teamError = ref(false)
+const showCreateDialog = ref(false)
+const creating = ref(false)
+const form = reactive({ kanbanName: '', teamId: null, description: '' })
+
+async function loadTeams() {
+  teamsLoading.value = true
+  teamError.value = false
+  try {
+    teams.value = await teamApi.my()
+  } catch {
+    teamError.value = true
+  } finally {
+    teamsLoading.value = false
+  }
+}
+
+function openCreate() {
+  Object.assign(form, { kanbanName: '', teamId: null, description: '' })
+  showCreateDialog.value = true
+  if (teamError.value || !teams.value.length) loadTeams()
+}
+
+async function createBoard() {
+  if (creating.value || !canCreate.value || teamsLoading.value) return
+  if (!form.kanbanName.trim()) return ElMessage.warning('请输入看板名称')
+  if (!form.teamId) return ElMessage.warning('请选择所属团队')
+  creating.value = true
+  try {
+    const { kanbanId } = await kanbanApi.create({ ...form })
+    showCreateDialog.value = false
+    activeTab.value = 'managed'
+    ElMessage.success('已创建看板')
+    goToDetail(kanbanId)
+  } catch {
+    // 保留表单以便修改或重试。
+  } finally {
+    creating.value = false
+  }
+}
 
 // 跳转到看板详情
 function goToDetail(kanbanId) {
@@ -167,362 +180,71 @@ function formatDate(dateStr) {
 
 async function load() {
   loading.value = true
+  loadError.value = false
   try {
-    const boards = await kanbanApi.my()
-    const uid = auth.user.userId
-    managedList.value = boards.filter(board => board.creatorId === uid)
-    joinedList.value = boards.filter(board => board.creatorId !== uid)
+    list.value = await kanbanApi.my()
     if (!managedList.value.length && joinedList.value.length) activeTab.value = 'joined'
   } catch {
-    // HTTP 拦截器负责提示请求失败
+    loadError.value = true
   } finally {
     loading.value = false
   }
 }
-
-onMounted(load)
+onMounted(() => { load(); loadTeams() })
 </script>
 <style scoped>
-.kanban-container {
-  min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  padding: 0;
+.board-controls { display:flex; flex-wrap:wrap; gap:12px; justify-content:space-between; align-items:center; margin-bottom:18px }
+.board-controls .el-radio-group { display:flex; flex-wrap:nowrap }
+.kanban-card:focus-visible { outline:3px solid var(--tp-accent); outline-offset:3px }
+.kanban-title, .meta-item { overflow-wrap:anywhere }
+@media (max-width:550px) {
+  .board-controls :deep(.el-radio-button__inner) { padding:8px 9px; font-size:13px }
+  .board-controls > .el-button { width:100% }
 }
-
-/* 页面头部 */
+.kanban-container { min-width:0; padding-bottom:24px }
 .page-header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  color: white;
-  padding: 2rem 1.5rem;
-  margin-bottom: 1.5rem;
+  padding:20px 24px; margin-bottom:16px; border:1px solid var(--tp-line);
+  border-radius:14px; background:linear-gradient(112deg,var(--tp-surface) 20%,var(--tp-tint));
 }
-
-.header-content {
-  max-width: 1200px;
-  margin: 0 auto;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.header-left {
-  flex: 1;
-}
-
-.page-title {
-  font-size: 2rem;
-  font-weight: 700;
-  margin: 0 0 0.5rem 0;
-  color: white;
-}
-
-.page-subtitle {
-  font-size: 1rem;
-  opacity: 0.9;
-  margin: 0;
-}
-
-.header-stats {
-  display: flex;
-  gap: 2rem;
-}
-
+.header-content, .kanban-header, .kanban-meta, .meta-item, .stat { display:flex; align-items:center }
+.header-content, .kanban-header { justify-content:space-between; gap:16px }
+.header-left { min-width:0 }
+.page-title { font-size:clamp(22px,2.1vw,30px); margin:0 0 8px; color:var(--tp-ink) }
+.page-subtitle { text-wrap:pretty; font-size:14px; line-height:1.6; color:var(--tp-muted); margin:0 }
+.header-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
 .stat-item {
-  text-align: center;
-  background: rgba(255, 255, 255, 0.1);
-  padding: 1rem 1.5rem;
-  border-radius: 12px;
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background:var(--tp-surface); border:1px solid var(--tp-line); padding:12px 16px;
+  text-align:center; border-radius:10px
 }
-
-.stat-number {
-  font-size: 1.8rem;
-  font-weight: 700;
-  color: white;
-  margin-bottom: 0.25rem;
-}
-
-.stat-label {
-  font-size: 0.875rem;
-  opacity: 0.9;
-  color: white;
-}
-
-/* 看板列表卡片 */
-.kanban-list-card {
-  max-width: 1200px;
-  margin: 0 auto 2rem auto;
-  border-radius: 16px;
-  border: none;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
-}
-
-.list-content {
-  min-height: 400px;
-}
-
-/* 加载状态 */
-.loading-skeleton {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
-  gap: 1.5rem;
-  padding: 1rem;
-}
-
-.skeleton-kanban {
-  padding: 1.5rem;
-  border: 1px solid #f0f0f0;
-  border-radius: 12px;
-}
-
-/* 空状态 */
-.empty-state {
-  text-align: center;
-  padding: 4rem 2rem;
-  color: #666;
-}
-
-.empty-icon {
-  font-size: 4rem;
-  color: #ddd;
-  margin-bottom: 1rem;
-}
-
-.empty-state h3 {
-  font-size: 1.25rem;
-  margin: 1rem 0 0.5rem 0;
-  color: #333;
-}
-
-.empty-state p {
-  margin: 0 0 2rem 0;
-  color: #666;
-}
-
-/* 看板网格 */
-.kanban-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
-  gap: 1.5rem;
-  padding: 1.5rem;
-}
-
+.stat-number { font-variant-numeric:tabular-nums; font-size:24px; font-weight:700; color:var(--tp-accent) }
+.stat-label { font-size:13px; color:var(--tp-muted) }
+.stat-item .stat-label { margin-top:4px }
+.kanban-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr)); gap:14px }
 .kanban-card {
-  background: var(--tp-bg-card);
-  border: 1px solid #f0f0f0;
-  border-radius: 12px;
-  padding: 1.5rem;
-  cursor: pointer;
-  transition: all 0.3s ease;
-  position: relative;
-  overflow: hidden;
+  min-width:0; display:flex; flex-direction:column; gap:14px; padding:18px;
+  background:var(--tp-surface); border:1px solid var(--tp-line);
+  border-radius:12px; cursor:pointer; transition:border-color .15s, box-shadow .15s;
 }
-
-.kanban-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.15);
-  border-color: #667eea;
+.kanban-card:hover, .kanban-card:focus-visible {
+  border-color:var(--tp-accent); box-shadow:var(--tp-shadow-hover)
 }
-
-.kanban-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 4px;
-  background: linear-gradient(90deg, #667eea, #764ba2);
-  transform: scaleX(0);
-  transition: transform 0.3s ease;
+.kanban-title { text-wrap:balance; margin:0; font-size:17px; line-height:1.4; color:var(--tp-ink) }
+.kanban-header { align-items:flex-start; gap:8px }
+.kanban-header .el-tag { flex-shrink:0 }
+.kanban-description {
+  color:var(--tp-muted); font-size:14px; line-height:1.6; margin:0;
+  overflow-wrap:anywhere; white-space:pre-line;
 }
-
-.kanban-card:hover::before {
-  transform: scaleX(1);
-}
-
-.kanban-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-
-.kanban-avatar {
-  width: 48px;
-  height: 48px;
-  background: linear-gradient(135deg, #667eea, #764ba2);
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.avatar-icon {
-  font-size: 1.5rem;
-  color: white;
-}
-
-.kanban-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.kanban-name {
-  font-size: 1.125rem;
-  font-weight: 600;
-  margin: 0 0 0.5rem 0;
-  color: #333;
-  line-height: 1.4;
-}
-
-.kanban-desc {
-  font-size: 0.875rem;
-  color: #666;
-  margin: 0;
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.kanban-arrow {
-  color: #ccc;
-  transition: all 0.3s ease;
-  flex-shrink: 0;
-}
-
-.kanban-card:hover .kanban-arrow {
-  color: #667eea;
-  transform: translateX(4px);
-}
-
-.kanban-meta {
-  display: flex;
-  gap: 1rem;
-  margin-bottom: 1rem;
-  flex-wrap: wrap;
-}
-
-.meta-item {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.875rem;
-  color: #666;
-}
-
-.meta-item .el-icon {
-  font-size: 1rem;
-  color: #999;
-}
-
-.kanban-stats {
-  display: flex;
-  gap: 0.75rem;
-}
-
-.stat-badge {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.375rem 0.75rem;
-  background: #f8f9fa;
-  border-radius: 20px;
-  font-size: 0.75rem;
-  border: 1px solid #e9ecef;
-}
-
-.stat-badge.active {
-  background: #e3f2fd;
-  border-color: #bbdefb;
-  color: #1976d2;
-}
-
-.stat-value {
-  font-weight: 600;
-}
-
-.stat-text {
-  color: #666;
-}
-
-.stat-badge.active .stat-text {
-  color: #1976d2;
-}
-
-/* 响应式设计 */
-@media (max-width: 768px) {
-  .page-header {
-    padding: 1.5rem 1rem;
-  }
-  
-  .header-content {
-    flex-direction: column;
-    gap: 1.5rem;
-    text-align: center;
-  }
-  
-  .header-stats {
-    gap: 1rem;
-  }
-  
-  .stat-item {
-    padding: 0.75rem 1rem;
-  }
-  
-  .kanban-grid {
-    grid-template-columns: 1fr;
-    padding: 1rem;
-    gap: 1rem;
-  }
-  
-  .kanban-card {
-    padding: 1rem;
-  }
-  
-  .kanban-header {
-    gap: 0.75rem;
-  }
-  
-  .kanban-avatar {
-    width: 40px;
-    height: 40px;
-  }
-  
-  .avatar-icon {
-    font-size: 1.25rem;
-  }
-  
-  .kanban-name {
-    font-size: 1rem;
-  }
-  
-  .kanban-meta {
-    gap: 0.75rem;
-  }
-}
-
-@media (max-width: 480px) {
-  .header-stats {
-    flex-direction: column;
-    gap: 0.75rem;
-    width: 100%;
-  }
-  
-  .stat-item {
-    padding: 0.5rem 1rem;
-  }
-  
-  .kanban-meta {
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  
-  .kanban-stats {
-    gap: 0.5rem;
-  }
+.kanban-meta { margin-top:auto; flex-wrap:wrap; gap:8px 14px; color:var(--tp-muted); font-size:13px }
+.meta-item { min-width:0; gap:6px; line-height:1.4 }
+.meta-item .el-icon { flex-shrink:0 }
+.kanban-stats { padding-top:10px; border-top:1px solid var(--tp-line) }
+.stat { gap:6px }
+.stat .stat-number { font-size:18px }
+@media (max-width:760px) {
+  .page-header,.kanban-card { padding:14px }
+  .header-content { flex-direction:column; align-items:stretch; gap:12px }
+  .stat-item { padding:8px }
+  .header-stats .stat-number { font-size:20px }
 }
 </style>

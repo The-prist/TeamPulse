@@ -71,6 +71,7 @@ public class UserDetailsServiceImpl implements UserDetailsService, UserDetailsPa
                 .username(user.getUsername())
                 .password(user.getPassword())
                 .nickname(user.getNickname())
+                .employeeNo(user.getEmployeeNo())
                 .role(role)
                 .roleName(rbacService.roleNameOf(role))
                 .status(user.getStatus())

@@ -1,3 +1,4 @@
+import { origin } from './local-target.mjs'
 import { chromium } from 'playwright'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -5,7 +6,6 @@ import path from 'node:path'
 import os from 'node:os'
 import assert from 'node:assert/strict'
 
-const origin='http://127.0.0.1:18993'
 const api=origin+'/api/v1/'
 const browser=await chromium.launch({channel:'msedge',headless:true})
 const tag=randomUUID().slice(0,8)

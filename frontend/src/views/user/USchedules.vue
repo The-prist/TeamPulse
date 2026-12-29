@@ -12,12 +12,12 @@
         </div>
         <div class="header-stats">
           <div class="stat-item">
-            <div class="stat-number">{{ list.length }}</div>
+            <div class="stat-number">{{ total }}</div>
             <div class="stat-label">当前结果</div>
           </div>
           <div class="stat-item">
             <div class="stat-number">{{ pendingCount }}</div>
-            <div class="stat-label">待完成</div>
+            <div class="stat-label">{{ total > pageSize ? '本页待完成' : '待完成' }}</div>
           </div>
         </div>
       </div>
@@ -81,6 +81,9 @@
         </el-skeleton>
       </div>
 
+      <el-alert v-else-if="loadError" type="error" title="日程加载失败" :closable="false">
+        <el-button link type="primary" @click="load">重新加载</el-button>
+      </el-alert>
       <div v-else-if="list.length === 0" class="empty-state">
         <div class="empty-icon">
           <el-icon><Calendar /></el-icon>
@@ -118,10 +121,12 @@
           </div>
         </div>
       </div>
+      <el-pagination v-if="total > pageSize && !loadError" v-model:current-page="pageNumber" small
+        :page-size="pageSize" :total="total" :pager-count="5" layout="prev, pager, next" @current-change="load" />
     </el-card>
 
     <!-- 创建日程对话框 -->
-    <el-dialog v-model="showCreateDialog" title="创建日程" width="500px">
+    <el-dialog v-model="showCreateDialog" @closed="resetForm" title="创建日程" width="500px">
       <el-form :model="createForm" label-position="top">
         <el-form-item label="标题" required>
           <el-input v-model="createForm.title" placeholder="请输入日程标题" />
@@ -166,6 +171,7 @@
   </div>
 </template>
 <script setup>
+import { useListHistory } from '@/utils/listHistory'
 import { reactive, ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { scheduleApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -176,23 +182,30 @@ const auth = useAuthStore()
 const list = ref([])
 const loading = ref(false)
 const q = reactive({ keyword: '', date: null, status: '' })
+const loadError = ref(false)
+const total = ref(0)
+const pageSize = 30
+const pageNumber = ref(1)
+useListHistory({ q, pageNumber })
 const filtered = computed(() => Boolean(q.keyword || q.date || q.status))
 function resetSearch() {
   Object.assign(q, { keyword: '', date: null, status: '' })
-  load()
+  onSearch()
 }
 
 // 创建日程相关
 const showCreateDialog = ref(false)
 const createLoading = ref(false)
-const createForm = reactive({
+const initialForm = {
   title: '',
   content: '',
   startTime: null,
   endTime: null,
   location: '',
   priority: 'medium'
-})
+}
+const createForm = reactive({ ...initialForm })
+function resetForm() { Object.assign(createForm, initialForm) }
 
 // 计算待完成数量（todo / doing）
 const pendingCount = computed(() => {
@@ -230,31 +243,42 @@ function formatDate(dateStr) {
   return date.toLocaleDateString('zh-CN')
 }
 
+let sequence = 0
 async function load() {
+  const request = ++sequence
+  loadError.value = false
   loading.value = true
   try {
     const uid = auth.user?.userId
     // /schedule 返回分页对象 { records, total, page, size }；本页一次性取足够展示的条数
-    const params = { page: 1, size: 200 }
+    const params = { page: pageNumber.value, size: pageSize }
     if (uid) params.creatorId = uid
     if (q.keyword) params.keyword = q.keyword
     if (q.status) params.status = q.status
     if (q.date) params.from = params.to = q.date
     const page = await scheduleApi.page(params)
+    if (request !== sequence) return
     list.value = page?.records || []
-  } catch (e) {
-    ElMessage.error('加载失败：' + (e.message||''))
+    total.value = Number(page?.total || 0)
+    if (!list.value.length && pageNumber.value > 1) {
+      pageNumber.value = Math.max(1, Math.ceil(total.value / pageSize))
+      return load()
+    }
+  } catch {
+    if (request === sequence) loadError.value = true
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 
 function onSearch() {
+  pageNumber.value = 1
   load()
 }
 
 // 创建日程
 async function createSchedule() {
+  if (createLoading.value) return
   if (!createForm.title.trim()) {
     ElMessage.warning('请输入日程标题')
     return
@@ -282,7 +306,7 @@ async function createSchedule() {
     }
 
     const scheduleData = {
-      title: createForm.title,
+      title: createForm.title.trim(),
       content: createForm.content,
       startTime: toIsoLocal(createForm.startTime),
       endTime: toIsoLocal(createForm.endTime),
@@ -294,20 +318,10 @@ async function createSchedule() {
     await scheduleApi.create(scheduleData)
     ElMessage.success('日程创建成功')
 
-    // 重置表单
-    Object.assign(createForm, {
-      title: '',
-      content: '',
-      startTime: null,
-      endTime: null,
-      location: '',
-      priority: 'medium'
-    })
-
     showCreateDialog.value = false
     load() // 重新加载列表
   } catch (e) {
-    ElMessage.error('创建失败：' + (e.message || ''))
+    // 失败时保留当前填写的日程。
   } finally {
     createLoading.value = false
   }

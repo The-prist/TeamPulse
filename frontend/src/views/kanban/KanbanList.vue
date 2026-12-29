@@ -2,7 +2,7 @@
   <div class="admin-page">
     <div class="page-header">
       <h1 class="page-title">看板管理</h1>
-      <p class="page-subtitle">管理系统中的所有看板</p>
+      <p class="page-subtitle">所有看板按可见范围展示。我的看板只包含本人创建或所在团队的看板。</p>
     </div>
     
     <el-card class="content-card" shadow="never">
@@ -33,9 +33,9 @@
     </el-alert>
     <el-table :data="pagedList" v-loading="loading">
       <el-table-column prop="kanbanId" label="编号" width="80" />
-      <el-table-column prop="kanbanName" label="名称" />
+      <el-table-column prop="kanbanName" label="名称" min-width="170" />
       <el-table-column prop="teamId" label="团队" width="120" />
-      <el-table-column prop="description" label="描述" />
+      <el-table-column prop="description" label="描述" min-width="170" show-overflow-tooltip />
       <el-table-column prop="creatorId" label="创建者" width="100">
         <template #default="{ row }">
           {{ getUserName(row.creatorId) }}
@@ -46,7 +46,7 @@
           {{ formatDateTime(row.createdAt) }}
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="140">
+      <el-table-column label="操作" width="80" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="$router.push(`/kanban/${row.kanbanId}`)">详情</el-button>
         </template>
@@ -56,7 +56,9 @@
       <el-pagination
         background
         layout="total, sizes, prev, pager, next, jumper"
-        :total="list.length"
+        :total="boardTotal"
+        @current-change="changePage"
+        @size-change="changeSize"
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
         :page-sizes="[10,20,50,100]"
@@ -70,7 +72,7 @@
           <el-input v-model="kanbanForm.kanbanName" placeholder="请输入看板名称"></el-input>
         </el-form-item>
         <el-form-item label="团队" prop="teamId">
-          <el-select v-model="kanbanForm.teamId" placeholder="请选择团队" style="width: 100%" :loading="teamsLoading">
+          <el-select filterable v-model="kanbanForm.teamId" placeholder="请选择团队" style="width: 100%" :loading="teamsLoading">
             <el-option
               v-for="team in availableTeams"
               :key="team.teamId"
@@ -78,7 +80,7 @@
               :value="team.teamId"
             />
             <template #empty>
-              <div style="padding: 12px; text-align: center; color: #909399;">
+              <div style="padding: 12px; text-align: center; color: var(--tp-muted);">
                 <p style="margin: 0 0 8px 0;">暂无可用团队</p>
                 <p style="margin: 0; font-size: 12px;">请先创建或加入团队</p>
               </div>
@@ -116,6 +118,7 @@
 </template>
 
 <script setup>
+import { useListHistory } from '@/utils/listHistory'
 import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 import { onMounted, ref, watch, computed } from 'vue'
@@ -132,11 +135,21 @@ const loading = ref(false)
 const loadError = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(10)
+const boardTotal = ref(0)
 const pagedList = computed(() => {
+  if (viewMode.value === 'all') return list.value
   const start = (currentPage.value - 1) * pageSize.value
   return list.value.slice(start, start + pageSize.value)
 })
 const viewMode = ref('all')
+useListHistory({ viewMode, currentPage, pageSize })
+function changePage() {
+  if (viewMode.value === 'all') loadKanbans()
+}
+function changeSize() {
+  currentPage.value = 1
+  changePage()
+}
 const showAddDialog = ref(false)
 const submitting = ref(false)
 const formRef = ref(null)
@@ -179,9 +192,7 @@ async function loadUserInfo(userIds) {
     const newUserIds = userIds.filter(id => !userMap.value.has(id))
     if (newUserIds.length === 0) return
     
-    // 批量获取用户信息（/user/list 分页返回）
-    const userPage = await userApi.page({ page: 1, size: 200 })
-    const allUsers = userPage?.records || []
+    const allUsers = await userApi.options()
     // 过滤出需要的用户
     const userList = allUsers.filter(user => newUserIds.includes(user.userId))
     
@@ -231,32 +242,39 @@ const loadAvailableTeams = async () => {
   }
 }
 
-// 加载看板数据
-const loadKanbans = async () => {
+let sequence = 0
+async function loadKanbans() {
+  const request = ++sequence
   loading.value = true
   loadError.value = false
   try {
-    // /kanban/my 返回「本人创建的 + 所在团队」的看板数组，两种视图共用同一数据源
-    const kanbans = await kanbanApi.my()
-    list.value = Array.isArray(kanbans) ? kanbans : []
-
-    // 获取所有创建者的用户信息
-    const creatorIds = [...new Set(list.value.map(kanban => kanban.creatorId).filter(Boolean))]
-    if (creatorIds.length > 0) {
-      await loadUserInfo(creatorIds)
+    const mine = viewMode.value === 'user'
+    const result = mine
+      ? await kanbanApi.my()
+      : await kanbanApi.page({ page: currentPage.value, size: pageSize.value })
+    if (request !== sequence) return
+    list.value = mine ? result : result.records
+    boardTotal.value = mine ? result.length : Number(result.total)
+    const last = Math.max(1, Math.ceil(boardTotal.value / pageSize.value))
+    if (currentPage.value > last) {
+      currentPage.value = last
+      if (!mine) return loadKanbans()
     }
-
-    currentPage.value = 1
-  } catch (error) {
-    console.error('加载看板失败:', error)
-    loadError.value = true
+    await loadUserInfo([...new Set(list.value.map(kanban => kanban.creatorId).filter(Boolean))])
+  } catch {
+    if (request === sequence) {
+      list.value = []
+      boardTotal.value = 0
+      loadError.value = true
+    }
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 
 // 打开创建对话框
 const openCreateDialog = () => {
+  formRef.value?.clearValidate()
   showAddDialog.value = true
   // 重置表单
   kanbanForm.value = {
@@ -270,35 +288,21 @@ const openCreateDialog = () => {
 
 // 提交表单
 const submitForm = async () => {
-  if (!formRef.value) return
-  
-  await formRef.value.validate(async (valid) => {
-    if (valid) {
-      submitting.value = true
-      try {
-        // 创建人由后端从 JWT 取，请求体只需 kanbanName/teamId/description
-        await kanbanApi.create({
-          kanbanName: kanbanForm.value.kanbanName,
-          teamId: Number(kanbanForm.value.teamId),
-          description: kanbanForm.value.description
-        })
-        ElMessage.success('看板创建成功')
-        showAddDialog.value = false
-        // 重置表单
-        kanbanForm.value = {
-          kanbanName: '',
-          teamId: '',
-          description: ''
-        }
-        // 重新加载看板列表
-        loadKanbans()
-      } catch (error) {
-        ElMessage.error(`创建失败: ${error.message || '未知错误'}`)
-      } finally {
-        submitting.value = false
-      }
-    }
-  })
+  if (submitting.value || !formRef.value) return
+  submitting.value = true
+  try {
+    kanbanForm.value.kanbanName = kanbanForm.value.kanbanName.trim()
+    if (!await formRef.value.validate().catch(() => false)) return
+    await kanbanApi.create({ ...kanbanForm.value, teamId: Number(kanbanForm.value.teamId) })
+    ElMessage.success('看板创建成功')
+    showAddDialog.value = false
+    currentPage.value = 1
+    await loadKanbans()
+  } catch {
+    // 同一表单保留输入，错误信息由拦截器显示。
+  } finally {
+    submitting.value = false
+  }
 }
 
 // 跳转到团队管理页面
@@ -332,13 +336,13 @@ onMounted(() => {
 .page-title {
   font-size: 24px;
   font-weight: 600;
-  color: #1f2937;
+  color: var(--tp-ink);
   margin: 0 0 8px 0;
 }
 
 .page-subtitle {
   font-size: 14px;
-  color: #6b7280;
+  color: var(--tp-muted);
   margin: 0;
 }
 
@@ -356,7 +360,7 @@ onMounted(() => {
 .card-title {
   font-size: 16px;
   font-weight: 600;
-  color: #374151;
+  color: var(--tp-ink);
 }
 
 .header-actions {
@@ -381,7 +385,7 @@ onMounted(() => {
 
 :deep(.el-table th) {
   background: var(--tp-bg-subtle);
-  color: #374151;
+  color: var(--tp-ink);
   font-weight: 600;
 }
 

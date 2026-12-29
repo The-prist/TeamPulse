@@ -1,10 +1,10 @@
+import { join } from 'node:path'
+import { origin, apiBase as base } from './local-target.mjs'
 import {readFileSync} from 'node:fs'
 // ONLY run against a disposable local database. Creates two ordinary test users per pass.
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {chromium} from 'playwright'
-const base='http://127.0.0.1:18991/api/v1'
-const origin='http://127.0.0.1:18993'
 const stamp=randomUUID().slice(0,8)
 let checked=0
 function check(a,b){assert.deepEqual(a,b);checked++}
@@ -65,7 +65,7 @@ try{
  await btn('重置视图').click()
  await page.locator('.entities button').filter({hasText:'知识图谱'}).click()
  await page.waitForTimeout(800)
- await page.screenshot({path:'../show-graph.png'})
+ await page.screenshot({path:join(process.env.TP_EVIDENCE||'..','show-graph.png')})
  await btn('按证据生成报告').click()
  await page.getByText(/图谱限定范围/).waitFor()
  await page.locator('.el-dialog .el-select').click()

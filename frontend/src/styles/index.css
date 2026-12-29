@@ -1,28 +1,28 @@
 html,body,#app { height:100% }
 body { margin:0 }
 :root {
-  --el-color-success: #2e7d32;
+  --el-color-success: #236e31;
   --el-color-success-light-3: #4f9253;
   --el-color-success-light-5: #74a877;
   --el-color-success-light-7: #a3c6a5;
   --el-color-success-light-8: #c1d7c2;
   --el-color-success-light-9: #e6efe6;
   --el-color-success-dark-2: #256428;
-  --el-color-danger: #c0392b;
+  --el-color-danger: #af3227;
   --el-color-danger-light-3: #d0645a;
   --el-color-danger-light-5: #dd8a82;
   --el-color-danger-light-7: #e9b3ad;
   --el-color-danger-light-8: #efc7c3;
   --el-color-danger-light-9: #f7e4e2;
   --el-color-danger-dark-2: #9a2e22;
-  --el-color-error: #c0392b;
+  --el-color-error: #af3227;
   --el-color-error-light-3: #d0645a;
   --el-color-error-light-5: #dd8a82;
   --el-color-error-light-7: #e9b3ad;
   --el-color-error-light-8: #efc7c3;
   --el-color-error-light-9: #f7e4e2;
   --el-color-error-dark-2: #9a2e22;
-  --el-color-warning: #a86b00;
+  --el-color-warning: #8c5400;
   --el-color-warning-light-3: #c08a2a;
   --el-color-warning-light-5: #d0a659;
   --el-color-warning-light-7: #dfc48f;

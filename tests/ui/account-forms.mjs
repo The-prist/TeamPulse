@@ -1,8 +1,8 @@
+import { origin as base } from './local-target.mjs'
 // Disposable verification installation only. A fresh account is created and retired per pass.
 import {chromium} from 'playwright'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
-const base='http://127.0.0.1:18993'
 const ctx=await chromium.launchPersistentContext('',{channel:'msedge',headless:true,reducedMotion:'reduce'})
 const api=base+'/api/v1'
 const button=(p,name)=>p.getByRole('button',{name,exact:true})
@@ -45,16 +45,26 @@ try{
       await input('工号').fill(username)
       await drawer.locator('.el-select').first().click()
       await p.locator('.el-select-dropdown__item:visible').first().click()
-      if(width===390){
+      if(width!==1366){
         await p.route(/\/api\/v1\/user\/\d+$/,async route=>{
           if(route.request().method()==='PUT')await route.fulfill({status:503,json:{code:503,message:'模拟部门暂不可用'}})
           else await route.continue()
-        },{times:1})
+        },{times:2})
       }
       await button(drawer,'保存').click()
-      if(width===390){
-        await p.getByText(/账号已创建，部门未保存/).waitFor()
-        await button(drawer,'保存').click()
+      if(width!==1366){
+        const feedback=drawer.getByRole('alert').filter({hasText:'账号已创建，部门未保存'})
+        await feedback.waitFor()
+        for(let retry=0;retry<2;retry++){
+          assert.equal(posts,1)
+          assert.equal(await p.locator('.net-banner:visible').count(),0)
+          assert.equal(await input('工号').inputValue(),username)
+          assert.equal(await drawer.locator('input[type=password]').count(),0)
+          assert.ok(await drawer.locator('.el-select').first().innerText())
+          const response=p.waitForResponse(r=>r.request().method()==='PUT'&&r.url()===api+'/user/'+createdId)
+          await button(drawer,'保存').click({timeout:3500})
+          assert.equal((await response).status(),retry===0?503:200)
+        }
       }
       await drawer.waitFor({state:'hidden'})
       assert.equal(posts,1)
@@ -82,7 +92,7 @@ try{
       await prompt.locator('.el-select').first().click()
       await p.locator('.el-select-dropdown__item:visible').filter({hasText:username}).first().waitFor()
       assert.deepEqual(errors,[])
-      console.log('PASS',width,'required fields, department, employee number, edit and team member lookup',width===390?'including retry after interrupted department update':'')
+      console.log('PASS',width,'required fields, department, employee number, edit and team member lookup',width!==1366?'including retry after interrupted department update':'')
     }finally{
       await p.close()
       if(Number.isSafeInteger(createdId)){

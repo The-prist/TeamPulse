@@ -200,15 +200,22 @@ async function verifyControls(page) {
   await page.setViewportSize({ width: 1365, height: 768 })
   await sky(page, 'auto', 0, 10)
   await settle(page)
-  await shot(page, 'day')
+  // The form follows local time until a manual choice. Setting the preview
+  // clock and emulating an OS theme do not force the form to be light.
   const hour = await page.evaluate(() => window.__tpLoginSky.hour)
-  await page.locator('.theme-btn').click()
+  if (await page.locator('html.dark').count()) await btn('切换到浅色模式').click()
+  assert.equal(await page.locator('html.dark').count(), 0)
+  assert.equal(await page.evaluate(() => window.__tpLoginSky.hour), hour)
+  await shot(page, 'day')
+  await btn('切换到深色模式').click()
   assert.equal(await page.evaluate(() => window.__tpLoginSky.hour), hour)
   assert(await page.locator('html.dark').count())
   await sky(page, 'snow', 1, 23)
   await settle(page)
   await shot(page, 'night-snow')
-  await page.locator('.theme-btn').click()
+  await btn('切换到浅色模式').click()
+  assert.equal(await page.locator('html.dark').count(), 0)
+  assert.equal(await page.evaluate(() => window.__tpLoginSky.hour), 23)
 
   // User form feedback changes the card's height without a viewport resize.
   const initial = await measure(page)

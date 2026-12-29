@@ -1,8 +1,8 @@
+import { origin } from './local-target.mjs'
 // Exercise the disagreement guard with fixed model responses and real local file writes.
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {chromium} from 'playwright'
-const origin='http://127.0.0.1:18993'
 const username='classrev'+randomUUID().slice(0,8),password='Test!'+randomUUID()
 const auth=async action=>(await (await fetch(origin+'/api/v1/auth/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password,email:username+'@example.invalid'})})).json()).data
 await auth('register')

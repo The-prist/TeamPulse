@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
-import { clearNetError, reportNetError } from '@/utils/netErrors'
+import { clearRecovered, reportNetError } from '@/utils/netErrors'
 
 /**
  * 统一 HTTP 层。
@@ -54,11 +54,6 @@ function isLoginRequest(config) {
   return url.includes('/auth/login')
 }
 
-/** 生成「重放这次请求」的函数；没有 config 时返回 null，全局提示条不显示重试按钮 */
-function retryOf(config) {
-  if (!config) return null
-  return () => http.request(config)
-}
 const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE || '/api/v1',
   timeout: 20000,
@@ -99,13 +94,13 @@ http.interceptors.response.use(
       return body
     }
     if (body.code === 0) {
-      clearNetError()
+      clearRecovered(response.config)
       return body.data
     }
     const message = body.message || '请求失败'
     if (!response.config?.silent) {
-      ElMessage.error(message)
-      reportNetError(message, retryOf(response.config), traceOf(response))
+      if (body.code >= 50000) reportNetError(message, traceOf(response), response.config)
+      else ElMessage.error(message)
     }
     return Promise.reject(new BizError(message, body.code))
   },
@@ -119,8 +114,7 @@ http.interceptors.response.use(
       const seconds = Math.round((error?.config?.timeout || 20000) / 1000)
       const hint = `请求超时（${seconds} 秒），后端可能繁忙，请稍后重试`
       if (!error.config?.silent) {
-        ElMessage.error(hint)
-        reportNetError(hint, retryOf(error.config), traceOf(error.response))
+        reportNetError(hint, traceOf(error.response), error.config)
       }
       return Promise.reject(new BizError(hint, 40800))
     }
@@ -132,10 +126,9 @@ http.interceptors.response.use(
       (status >= 500 && (payload == null || typeof payload !== 'object' || payload.code == null))
 
     if (looksLikeProxyFailure) {
-      const hint = '无法连接后端服务（默认 127.0.0.1:8080）。请确认后端已启动，可在项目根目录执行 .\\scripts\\run-local.ps1'
+      const hint = '暂时无法连接服务，请检查网络。若刚提交过更改，请先核对保存结果。'
       if (!error.config?.silent) {
-        ElMessage.error(hint)
-        reportNetError(hint, retryOf(error.config), traceOf(error.response))
+        reportNetError(hint, traceOf(error.response), error.config)
       }
       return Promise.reject(new BizError(hint, status || 0))
     }
@@ -167,8 +160,8 @@ http.interceptors.response.use(
     // 登录页自己会给出针对性提示，这里不再弹 toast、也不弹「网络错误」横幅
     const isExpectedGuard = (status === 423 || status === 429) && isLoginRequest(error.config)
     if (!error.config?.silent && !isExpectedGuard) {
-      ElMessage.error(message)
-      reportNetError(message, retryOf(error.config), traceOf(error.response))
+      if (status >= 500) reportNetError(message, traceOf(error.response), error.config)
+      else ElMessage.error(message)
     }
     return Promise.reject(new BizError(message, status || 0))
   },

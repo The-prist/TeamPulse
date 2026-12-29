@@ -110,6 +110,8 @@
         <p v-if="form.userId" class="account-note">用户可在自己的工作台打开「个人信息」修改密码。</p>
       </el-form>
       <template #footer>
+        <el-alert v-if="saveError" class="save-error" :closable="false" show-icon
+          :type="departmentPending ? 'warning' : 'error'" :title="saveError" />
         <div style="flex: 1; text-align: right">
           <el-button :disabled="saving" @click="drawer.visible=false">取消</el-button>
           <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
@@ -136,6 +138,12 @@ const form = reactive({ userId: null, username: '', password: '', employeeNo: ''
 
 const accountForm = ref()
 const saving = ref(false)
+const departmentPending = ref(false)
+const saveError = ref('')
+function resetSaveState() {
+  saveError.value = ''
+  departmentPending.value = false
+}
 const original = reactive({employeeNo:'', departmentId:null})
 const validation = {
   username: [{required:true, min:3, max:50, message:'用户名需为 3 至 50 个字符', trigger:'blur'}],
@@ -222,6 +230,7 @@ function onSizeChange(val) {
 }
 
 function openCreate() {
+  resetSaveState()
   Object.assign(original, {employeeNo:'', departmentId:null})
   Object.assign(form, { userId: null, username: '', password: '', employeeNo: '', nickname: '', email: '', phone: '', role: 'employee', departmentId: null, status: 'active' })
   drawer.title = '新增用户'
@@ -231,6 +240,7 @@ function openCreate() {
 async function openEdit(row) {
   try {
     const userDetail = await userApi.detail(row.userId)
+    resetSaveState()
     Object.assign(original, {employeeNo:userDetail.employeeNo, departmentId:userDetail.departmentId})
     Object.assign(form, userDetail, { password: '', employeeNo: userDetail.employeeNo || '' })
     drawer.title = '编辑用户'
@@ -241,35 +251,40 @@ async function openEdit(row) {
 }
 
 async function submit() {
-  if (saving.value || !await accountForm.value?.validate().catch(()=>false)) return
+  if (saving.value) return
   saving.value = true
   try {
+    if (!await accountForm.value?.validate().catch(()=>false)) return
     const { nickname, email, phone, employeeNo, role, departmentId, status } = form
     const details = { nickname, email, phone, employeeNo, role, status }
     if (form.userId) {
-      await userApi.update(form.userId, { ...details, departmentId })
+      await userApi.update(form.userId, { ...details, departmentId }, { silent: true })
       ElMessage.success('更新成功')
     } else {
-      const created = await userApi.create({ ...details, username:form.username, password:form.password })
+      const created = await userApi.create({ ...details, username:form.username, password:form.password }, { silent: true })
       form.userId = created.userId
       form.password = ''
       original.employeeNo = employeeNo
       // Department assignment belongs to the update endpoint. On partial success
       // stay in edit mode so retrying cannot create another account.
       if (departmentId != null) {
-        try {
-          await userApi.update(created.userId, { departmentId })
-        } catch {
-          drawer.title = '编辑用户'
-          ElMessage.warning('账号已创建，部门未保存。请确认部门后再点保存。')
-          await load()
-          return
-        }
+        departmentPending.value = true
+        drawer.title = '编辑用户'
+        await userApi.update(created.userId, { departmentId }, { silent: true })
       }
       ElMessage.success('创建成功')
     }
+    resetSaveState()
     drawer.visible = false
     await load()
+  } catch (err) {
+    if (departmentPending.value) {
+      saveError.value = '账号已创建，部门未保存。请确认部门后再点保存，无需重新创建账号。'
+      // 关闭抽屉后仍能查看已创建的账号，刷新失败不影响继续编辑。
+      void load()
+    } else {
+      saveError.value = err?.message || '无法确认保存结果，请检查网络后核对用户列表。'
+    }
   } finally {
     saving.value = false
   }
@@ -318,5 +333,6 @@ onMounted(async () => {
   .page-title { font-size: 19px; }
   .page-subtitle { font-size: 13px; }
 }
+.save-error { margin-bottom: 10px; text-align: left; max-height: 24dvh; overflow: auto; }
 .account-note { line-height: 1.65; color: var(--tp-muted); font-size: 13px; }
 </style>

@@ -1,16 +1,19 @@
 <template>
   <el-card>
-    <template #header>日程详情</template>
+    <template #header><div class="heading">日程详情<el-button link @click="goBack">返回我的日程</el-button></div></template>
     <div v-if="loading">加载中...</div>
-    <div v-else-if="!detail">未找到</div>
+    <el-alert v-else-if="!detail" type="error" title="日程详情加载失败" :closable="false">
+      <el-button type="primary" link @click="load">重新加载</el-button>
+    </el-alert>
     <div v-else>
-      <el-descriptions :column="2" border>
+      <el-descriptions :column="narrow ? 1 : 2" border>
         <el-descriptions-item label="标题">{{ detail.title }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ scheduleStatusText(detail.status) }}</el-descriptions-item>
         <el-descriptions-item label="优先级">{{ priorityText(detail.priority) }}</el-descriptions-item>
-        <el-descriptions-item label="开始时间">{{ detail.startTime }}</el-descriptions-item>
-        <el-descriptions-item label="结束时间">{{ detail.endTime }}</el-descriptions-item>
-        <el-descriptions-item label="地点">{{ detail.location }}</el-descriptions-item>
+        <el-descriptions-item label="开始时间">{{ formatDateTime(detail.startTime) }}</el-descriptions-item>
+        <el-descriptions-item label="结束时间">{{ formatDateTime(detail.endTime) }}</el-descriptions-item>
+        <el-descriptions-item label="地点">{{ detail.location || '未设置' }}</el-descriptions-item>
+        <el-descriptions-item label="日程内容" :span="2"><div class="body">{{ detail.content || '未填写' }}</div></el-descriptions-item>
       </el-descriptions>
       <div class="actions">
         <span class="actions-label">操作：</span>
@@ -18,7 +21,7 @@
         <el-button size="small" :loading="updating" @click="setStatus('doing')" :type="detail.status==='doing' ? 'primary' : 'default'">进行中</el-button>
         <el-button size="small" :loading="updating" @click="setStatus('done')" :type="detail.status==='done' ? 'success' : 'default'">已完成</el-button>
         <el-button size="small" :loading="updating" @click="setStatus('canceled')" :type="detail.status==='canceled' ? 'warning' : 'default'">作废</el-button>
-        <el-popconfirm title="确认删除该日程吗？" @confirm="deleteSchedule">
+        <el-popconfirm v-if="canDelete" title="确认删除该日程吗？" @confirm="deleteSchedule">
           <template #reference>
             <el-button size="small" type="danger" :loading="deleting">删除</el-button>
           </template>
@@ -32,12 +35,23 @@
   </el-card>
 </template>
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
+import { useBackToList } from '@/utils/listHistory'
+import { useAuthStore } from '@/stores/auth'
+import { formatDateTime } from '@/utils/attendance'
 import { useRoute } from 'vue-router'
 import { scheduleApi } from '@/api'
 import { scheduleStatusText, priorityText } from '@/utils/dict'
 import CommentsPanel from '@/components/CommentsPanel.vue'
 const route = useRoute()
+const auth = useAuthStore()
+const goBack = useBackToList('/u/schedules')
+const canDelete = computed(() => auth.hasPerm('schedule:manage') || detail.value?.creatorId === auth.userId)
+const screen = window.matchMedia('(max-width:760px)')
+const narrow = ref(screen.matches)
+function resize(event) { narrow.value = event.matches }
+onMounted(() => screen.addEventListener('change', resize))
+onBeforeUnmount(() => screen.removeEventListener('change', resize))
 const loading = ref(false)
 const detail = ref(null)
 const updating = ref(false)
@@ -48,11 +62,11 @@ async function load(){
     const { id } = route.params
     // 详情直接返回 ScheduleVO
     detail.value = await scheduleApi.detail(id)
-  } finally { loading.value = false }
+  } catch { detail.value = null } finally { loading.value = false }
 }
 async function setStatus(status){
   if (!detail.value) return
-  if (detail.value.status === status) return
+  if (updating.value || deleting.value || detail.value.status === status) return
   updating.value = true
   try{
     const id = detail.value.scheduleId
@@ -65,12 +79,13 @@ async function setStatus(status){
 }
 async function deleteSchedule(){
   if (!detail.value) return
+  if (!canDelete.value || updating.value || deleting.value) return
   deleting.value = true
   try{
     const id = detail.value.scheduleId
     // DELETE /schedule/{id}
     await scheduleApi.remove(id)
-    history.length > 1 ? window.history.back() : window.location.assign('/u/schedules')
+    goBack()
   } catch(err){
     console.error('删除失败', err)
   } finally { deleting.value = false }
@@ -78,6 +93,18 @@ async function deleteSchedule(){
 onMounted(load)
 </script>
 <style scoped>
-.actions { margin-top: 16px; display: flex; align-items: center; gap: 8px; }
-.actions-label { color: #909399; }
+.heading { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.body { white-space:pre-wrap; line-height:1.7 }
+:deep(.el-descriptions__table) { table-layout:fixed }
+:deep(.el-descriptions__label) { width:88px }
+:deep(.el-descriptions__content) { overflow-wrap:anywhere }
+.actions { margin-top:16px; display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.actions :deep(.el-button) { margin:0 }
+.actions-label { color:var(--tp-muted) }
+@media(max-width:480px) {
+  .actions { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .actions-label { grid-column:1/-1 }
+  .actions :deep(.el-button) { padding:0 5px; min-height:34px }
+  :deep(.el-descriptions__label) { width:76px; padding-inline:6px!important }
+}
 </style>

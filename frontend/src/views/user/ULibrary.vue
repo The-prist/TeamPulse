@@ -5,6 +5,7 @@ import { ref, shallowRef, computed, onMounted, onBeforeUnmount, nextTick, watch 
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '@/api/http'
+import { publishLibraryScope } from '@/stores/libraryScope'
 import EvidenceGraph from './EvidenceGraph.vue'
 
 const libraryRoot=ref(), fileTable=ref(), availableWidth=ref(window.innerWidth), showHelp=ref(false), progress=ref('')
@@ -25,7 +26,7 @@ const analysisTools=[
 ]
 const route=useRoute(), router=useRouter()
 const spaces=ref([]), key=ref(''), files=ref([]), selected=ref([]), parent=ref(''), search=ref(''), category=ref('')
-const model=ref(''), useModel=ref(false), busy=ref(false), picker=ref(), replacement=ref()
+const model=ref(''), modelPreference=ref(false), busy=ref(false), picker=ref(), replacement=ref()
 const targets=ref([]), linked=ref([]), focus=ref(), pages=ref([]), panel=ref(''), destination=ref('')
 const query=ref(''), result=ref(), graph=ref(true), operation=ref('ask'), scope=ref([]), graphReady=ref(false)
 const url=computed(()=>'/library/'+key.value)
@@ -65,13 +66,18 @@ function invalidLabel(row){
  return !label || label.length>60 || /^\.+$/.test(label) || /[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]/.test(label)
 }
 const invalidRows=computed(()=>checkedRows.value.filter(invalidLabel))
-const reportSettings=computed(()=>({
+const useModel=computed({
+ get:()=>Boolean(model.value)&&(operation.value==='classify'||modelPreference.value),
+ set:value=>{if(operation.value!=='classify')modelPreference.value=value}
+})
+const generationSettings=computed(()=>({
+ mode:operation.value,graph:operation.value==='ask'&&graph.value,
  layout:layout.value,query:query.value.trim(),intro:reportOutline.value.trim(),
  activity:withActivity.value,model:useModel.value
 }))
 const generatedSettings=ref('')
-const staleReport=computed(()=>operation.value==='report'&&result.value&&
- generatedSettings.value!==JSON.stringify(reportSettings.value))
+const staleResult=computed(()=>result.value&&
+ generatedSettings.value!==JSON.stringify(generationSettings.value))
 const term=computed(()=>search.value.trim().toLowerCase())
 const fullPath=f=>treePath(f.parent).map(p=>p.name).join(' / ')
 const inScope=f=>f.parent===parent.value||
@@ -218,6 +224,8 @@ async function refresh(){
  files.value=await http.get(url.value)
  await loadRelated()
 }
+let cancelToolWait
+onBeforeUnmount(()=>cancelToolWait?.())
 async function start(){
  const data=await http.get('/library')
  spaces.value=data.spaces;model.value=data.model||''
@@ -228,10 +236,18 @@ async function start(){
   const doc=files.value.find(f=>f.id===route.query.preview)
   if(doc){navigate(doc.parent);await action('preview',doc)}
  }
+ if(route.query.folder&&folders.value.some(f=>f.id===route.query.folder))navigate(route.query.folder)
  if(route.query.category)category.value=String(route.query.category)
  if(route.query.q)search.value=String(route.query.q).slice(0,120)
- if(route.query.folder&&folders.value.some(f=>f.id===route.query.folder))navigate(route.query.folder)
  if(['graph','batch','report','ask','related'].includes(route.query.tool)){
+  // 复合入口需等正文索引返回，避免用刚渲染的文件名匹配子集打开工具。
+  await nextTick()
+  if(searching.value)await new Promise(resolve=>{
+   const stop=watch(searching,active=>{if(!active){stop();resolve()}})
+   cancelToolWait=()=>{stop();resolve()}
+  })
+  cancelToolWait=null
+  if(route.path!=='/u/library'||searchError.value||relatedError.value)return
   if(route.query.tool==='batch')await prepareBatch()
   else await openTool(route.query.tool)
  }
@@ -242,8 +258,10 @@ async function changeSpace(){
 }
 onMounted(()=>run(start))
 watch(()=>route.fullPath,()=>{if(route.path==='/u/library')run(start)})
-async function promptName(title,initial=''){
- const answer=await ElMessageBox.prompt('',title,{inputValue:initial,inputPattern:/\S/,inputErrorMessage:'请填写内容',confirmButtonText:'保存',cancelButtonText:'取消'})
+async function promptName(title,initial='',isCategory=false){
+ const answer=await ElMessageBox.prompt('',title,{inputValue:initial,
+  inputValidator:isCategory ? label=>!invalidLabel({label:label||''})||'分类请用 1 至 60 个字符，不能只用点或包含斜杠等文件名禁用字符' : undefined,
+  inputPattern:/\S/,inputErrorMessage:'请填写内容',confirmButtonText:'保存',cancelButtonText:'取消'})
  return answer.value.trim()
 }
 async function create(){
@@ -355,7 +373,7 @@ async function action(op,f){
   await http.delete(base)
  }else if(op==='rename'||op==='category'){
   const prop=op==='rename'?'name':'category'
-  await http.put(base,{[prop]:await promptName(prop==='name'?'重命名':'校正分类',f[prop])})
+  await http.put(base,{[prop]:await promptName(prop==='name'?'重命名':'校正分类',f[prop],prop==='category')})
  }else{
   if(op==='link'){
    targets.value=await http.get(url.value+'/targets');linked.value=await http.get(base+'/links')
@@ -423,7 +441,7 @@ async function generate(){
  if(operation.value==='ask'&&query.value.trim().length<2)return ElMessage.warning('请输入至少两个字的问题')
  const report=operation.value==='report'
  if(!report)result.value=null
- const settings=reportSettings.value
+ const settings=generationSettings.value
  const heading=settings.query||settings.layout
  progress.value=report?'正在整理报告与引用…':'正在分析所选资料…'
  const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,layout:report?settings.layout:undefined,anchors:report?anchors.value:undefined,query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:settings.model},{timeout:140000})
@@ -440,27 +458,26 @@ async function generate(){
    const lines=await http.post(url.value+'/activity',scope.value)
    r.text+='\n\n## 关联日程与工作日志\n'+(lines.join('\n')||'所选文件未关联本人的日程或工作日志。')
   }
-  generatedSettings.value=JSON.stringify(settings)
  }
+ generatedSettings.value=JSON.stringify(settings)
  result.value=r
 }
 function exportText(){
  save(new Blob([referencedText()],{type:'text/markdown;charset=utf-8'}),(operation.value==='report'?layout.value:labels[operation.value])+'.md')
 }
 async function applyLabel(){
- const category=await promptName('确认分类',result.value.text.slice(0,60))
+ const category=await promptName('确认分类',result.value.text.slice(0,60),true)
  await http.put(url.value+'/'+scope.value[0],{category});panel.value='';await refresh()
 }
-function assistantContext({detail}) {
-  const restricted=Boolean(term.value||category.value||included.value||!deep.value)
-  Object.assign(detail,{
-    key:key.value,parent:parent.value,deep:deep.value,restricted,
-    pending:searching.value||busy.value,
-    ids:(selected.value.length||restricted)?selectedDocs().map(f=>f.id):[]
-  })
-}
-onMounted(() => window.addEventListener('tp:assistant-context', assistantContext))
-onBeforeUnmount(() => window.removeEventListener('tp:assistant-context', assistantContext))
+publishLibraryScope(()=>{
+ const restricted=Boolean(term.value||category.value||included.value||!deep.value)
+ return {
+   key:key.value,parent:parent.value,deep:deep.value,restricted,
+   pending:searching.value||busy.value,unavailable:relatedError.value||Boolean(searchError.value),
+   files:files.value,
+   ids:(selected.value.length||restricted)?selectedDocs().map(f=>f.id):[]
+ }
+})
 function assistantSaved({detail}) {
   if (detail.path === '/u/library' && detail.key === key.value) run(refresh)
 }
@@ -561,7 +578,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   <div class="analysis-actions">
    <el-button v-for="tool in analysisTools" :key="tool.op" :icon="tool.icon" :disabled="analysisDisabled" text @click="run(()=>openTool(tool.op))">{{tool.label}}</el-button>
    <el-button text icon="Collection" :disabled="analysisDisabled" @click="run(prepareBatch)">批量归类</el-button>
-   <el-button v-if="model && selected.length===1 && selected[0].editable" text icon="PriceTag" @click="useModel=true;run(()=>openTool('classify'))">模型归类</el-button>
+   <el-button v-if="model && selected.length===1 && selected[0].editable" text icon="PriceTag" @click="run(()=>openTool('classify'))">模型归类</el-button>
   </div>
  </div>
  <div class="scope-warning" v-if="!searching && !relatedError && (scopeCount>60||(!count&&hasSubfolders&&!deep))">
@@ -692,11 +709,11 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </template>
  <el-input v-if="['ask','report'].includes(operation)" class="question" v-model="query" :aria-label="operation==='ask'?'输入问题':'报告主题'" :placeholder="operation==='ask'?'输入问题，例如 交付批次的测试结果如何？':'报告主题（可选）'" maxlength="300" @keyup.enter="!$event.isComposing && run(generate)"/>
  <div class="dialog-actions"><el-button type="primary" :disabled="busy||operation==='ask'&&query.trim().length<2" @click="run(generate)">{{useModel?'生成':'提取原文'}}</el-button>
- <el-button v-if="result" :disabled="staleReport||busy" @click="run(exportWord)">导出 Word</el-button>
- <el-button v-if="result&&operation==='report'" :disabled="staleReport||busy" @click="run(archive)">保存到当前目录</el-button>
- <el-button v-if="result" :disabled="staleReport||busy" @click="exportText">导出 Markdown</el-button>
+ <el-button v-if="result" :disabled="staleResult||busy" @click="run(exportWord)">导出 Word</el-button>
+ <el-button v-if="result&&operation==='report'" :disabled="staleResult||busy" @click="run(archive)">保存到当前目录</el-button>
+ <el-button v-if="result" :disabled="staleResult||busy" @click="exportText">导出 Markdown</el-button>
  <el-button v-if="result&&operation==='classify'" @click="run(applyLabel)">校正并应用分类</el-button></div>
- <el-alert v-if="staleReport" type="warning" :closable="false" title="报告设置已变更。请重新生成或还原设置后再导出，当前草稿仍保留。"/>
+ <el-alert v-if="staleResult" type="warning" :closable="false" :title="(operation==='report'?'报告设置':operation==='ask'?'问题或问答设置':'生成设置')+'已变更。请重新生成或还原设置后再导出，当前草稿仍保留。'"/>
  <template v-if="result"><small>{{result.retrieval}} {{result.engine}} · 内容可直接编辑</small>
  <div v-if="operation==='report'" class="report-status">
   <span>{{new Set(result.sources.map(s=>s.id)).size}} 份来源文件</span>

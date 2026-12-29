@@ -42,7 +42,7 @@
       >
         <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
       </el-alert>
-      <el-table v-loading="loading" :data="rows" size="small" empty-text="还没有注册任何打卡设备">
+      <el-table v-loading="loading" :data="rows" size="small" :empty-text="loadError ? '设备加载失败' : filtered ? '没有符合条件的设备' : '还没有注册任何打卡设备'">
         <el-table-column prop="deviceSn" label="设备序列号" min-width="160" />
         <el-table-column prop="deviceName" label="设备名称" min-width="150" />
         <el-table-column prop="location" label="安装位置" min-width="130" />
@@ -57,7 +57,7 @@
         <el-table-column label="最近心跳" width="170">
           <template #default="{ row }">{{ formatDateTime(row.lastHeartbeat) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="210" fixed="right">
+        <el-table-column v-if="auth.hasPerm('device:manage')" label="操作" width="210" fixed="right">
           <template #default="{ row }">
             <el-button v-if="auth.hasPerm('device:manage')" link type="primary" @click="openEdit(row)">编辑</el-button>
             <el-button link type="warning" @click="handleRotate(row)" v-if="auth.hasPerm('device:manage')">重置密钥</el-button>
@@ -163,23 +163,29 @@ const formRules = {
 const secretVisible = ref(false)
 const secretInfo = reactive({ deviceSn: '', secret: '' })
 
+const filtered = ref(false)
+let sequence = 0
 async function load() {
+  const request = ++sequence
   loading.value = true
   loadError.value = false
   try {
     const params = { ...query }
     if (!params.keyword) delete params.keyword
     if (!params.status) delete params.status
-    const data = await deviceApi.page(params)
+    const [data, stats] = await Promise.all([deviceApi.page(params), deviceApi.statistics()])
+    if (request !== sequence) return
+    filtered.value = Boolean(params.keyword || params.status)
     rows.value = data?.records || []
     total.value = Number(data?.total || 0)
-    statistics.value = await deviceApi.statistics()
+    statistics.value = stats
   } catch {
+    if (request !== sequence) return
     loadError.value = true
     rows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 

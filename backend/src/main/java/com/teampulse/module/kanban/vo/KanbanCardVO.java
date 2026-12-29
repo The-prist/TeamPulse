@@ -24,6 +24,8 @@ public class KanbanCardVO {
 
     /** 以下来自 LEFT JOIN schedule：日程被删或数据异常时为 null，前端按空卡片兜底 */
     private String scheduleTitle;
+
+    private String scheduleContent;
     /** todo / doing / done / canceled */
     private String scheduleStatus;
     /** low / medium / high */

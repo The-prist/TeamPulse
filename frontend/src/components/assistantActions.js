@@ -1,4 +1,5 @@
 import http from '@/api/http'
+import { scheduleCommand } from '@/utils/scheduleCommand'
 
 const pad = n => String(n).padStart(2,'0')
 function date(offset=0) {
@@ -9,18 +10,30 @@ function date(offset=0) {
 const plan = (label, text, path, payload, route, params) =>
   ({ text, action: {label, path, payload, route, params} })
 
+const destinations = new Map([
+  ['日程', ['/u/schedules']], ['团队', ['/u/teams']], ['考勤', ['/u/attendance']],
+  ['日志', ['/u/worklogs']], ['工作日志', ['/u/worklogs']], ['文件空间', ['/u/library']],
+  ['看板', ['/u/kanban', 'kanban:view']], ['个人信息', ['/u/profile']], ['概览', ['/u/overview/leader']],
+  ['补卡审批', ['/attendance/approvals','attendance:approve']], ['考勤规则', ['/attendance/rule','attendance:rule']],
+  ['用户管理', ['/users','user:view']], ['评论管理', ['/comments','comment:view']], ['审计日志', ['/audit','audit:view']],
+])
+
 // Only user input reaches this allowlist. Generated text never becomes an API request.
 export async function command(input, auth, space, folder, config) {
   let q = input.replace(/^(请帮我|帮我|请|给我)/,'').trim()
   q = q.replace(/^(我)?(今天|明天|后天)(?:有|都有)(?:哪些|什么)(?:日程|安排)[？?]?$/, '$2的日程')
-  const natural = q.match(/^(?:安排|添加|新建|创建)?(?:一个)?(?:日程)?\s*(今天|明天|后天)\s*(上午|下午|晚上|中午)?\s*(\d{1,2}|十[一二]?|[一二两三四五六七八九])(?:点|时)(半|\d{1,2}分)?\s*(?:安排|添加|新建|创建)?(?:一个)?(.+)$/)
-  if (natural) {
-    const [,day,period,value,minutes,title] = natural
-    let hour = Number(value) || ['零','一','二','三','四','五','六','七','八','九','十','十一','十二'].indexOf(value.replace('两','二'))
-    if (period && period!=='上午' && hour>0 && hour<12) hour+=12
-    const minute = minutes==='半' ? 30 : parseInt(minutes||'0',10)
-    q = '新建日程 '+day+' '+pad(hour)+':'+pad(minute)+' '+title
+  const open = q.match(/^(?:打开|进入|前往|跳转到)(?:我的)?(.+?)(?:页面)?[。！!？?]?$/)
+  if (open) {
+    const destination = destinations.get(open[1])
+    if (!destination) return {text:'没有找到这个入口。试试「打开我的日程」或「打开文件空间」。'}
+    const [route, permission] = destination
+    if (permission && (!auth.canUseAdminPanel && !route.startsWith('/u/') || !auth.hasPerm(permission))) {
+      return {text:'当前账号没有访问该页面的权限。'}
+    }
+    return {text:'点击下方按钮前往「'+open[1]+'」。', route}
   }
+  const scheduled = scheduleCommand(q)
+  if (scheduled) return scheduled
   const get = (path, params) => http.get(path,{...config, params})
   const list = (title, items, route) => ({text: title+'\n'+(items.join('\n') || '暂无记录'), route})
   if (/^(查询|查看|看看|查一下)?(我的|我)?(今天|明天|后天|最近)?(的)?(日程|安排|待办)(有哪些|是什么|有什么)?[？?]?$/.test(q)) {
@@ -61,18 +74,6 @@ export async function command(input, auth, space, folder, config) {
     if (!content) return {text:'例如「记录日志 今天完成了文件分类和验收」。'}
     const title=content.split(/[。\n]/)[0].slice(0,36)||'每日记录'
     return plan('保存日志',date()+' · 个人日志\n'+content,'/worklog',{title,content,logDate:date()},'/u/worklogs')
-  }
-  if (/^(创建|安排|新建|添加)(一个)?日程/.test(q)) {
-    const m=q.match(/^(?:创建|安排|新建|添加)(?:一个)?日程[：:\s]*(今天|明天|后天|\d{4}-\d{2}-\d{2})\s*(\d{1,2})[:：](\d{2})\s+(.+)$/)
-    const hint={text:'请按这个格式填写，默认时长一小时。\n新建日程 明天 14:00 项目复盘'}
-    if(!m||+m[2]>22||+m[3]>59)return hint
-    const offset=['今天','明天','后天'].indexOf(m[1])
-    const d=offset<0?m[1]:date(offset)
-    const at=h=>d+'T'+pad(h)+':'+m[3]+':00'
-    const startTime=at(+m[2]),endTime=at(+m[2]+1)
-    if(!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d)return hint
-    return plan('创建日程',startTime.replace('T',' ')+' – '+endTime.slice(11,16)+'\n'+m[4],
-      '/schedule',{title:m[4],startTime,endTime},'/u/schedules')
   }
   if (/^(删除|清空|移除|审批|批准|驳回|修改权限|重置密码)/.test(q)) return {text:'请在对应业务页面核对目标后手动操作。助手不会执行删除、审批或权限变更。'}
   return null

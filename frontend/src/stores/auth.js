@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { authApi } from '@/api'
+import { authApi, userApi } from '@/api'
 import { tokenStorage } from '@/api/http'
 
 /**
@@ -94,7 +94,13 @@ const userId = computed(() => user.value?.userId ?? null)
   /** 刷新页面时用 token 换回最新用户信息，顺便验证 token 是否仍有效 */
   async function refreshProfile() {
     if (!token.value) return null
+    const currentToken = token.value
     const me = await authApi.me()
+    // 兼容没有在 /auth/me 返回工号的旧服务，也识别管理员刚刚解绑的工号。
+    if (me.employeeNo == null && currentToken === token.value && currentToken === tokenStorage.getToken()) {
+      me.employeeNo = (await userApi.self()).employeeNo
+    }
+    if (currentToken !== token.value || currentToken !== tokenStorage.getToken()) return null
     // /auth/me 现在会返回 permissions / dataScope / roleName / departmentName，
     // 因此刷新页面就能「自愈」：旧会话缺权限字段时，这里会被后端的最新值覆盖，
     // 不再出现「刷新一次按钮全消失、必须重新登录」的问题。
@@ -107,8 +113,8 @@ const userId = computed(() => user.value?.userId ?? null)
       role: me.role,
       roleName: me.roleName ?? previous.roleName,
       employeeNo: me.employeeNo,
-      departmentId: me.departmentId ?? previous.departmentId,
-      departmentName: me.departmentName ?? previous.departmentName,
+      departmentId: me.departmentId,
+      departmentName: me.departmentName,
       dataScope: me.dataScope ?? previous.dataScope,
       permissions: Array.isArray(me.permissions) ? me.permissions : (previous.permissions || []),
     }

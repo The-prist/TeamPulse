@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.teampulse.common.api.PageResult;
 import com.teampulse.module.rbac.service.DataScopeService;
-import com.teampulse.module.rbac.service.DataScope;
 import com.teampulse.common.exception.BizException;
 import com.teampulse.common.exception.ErrorCode;
 import com.teampulse.module.kanban.service.KanbanService;
@@ -80,7 +79,7 @@ public class ScheduleService {
      */
     public PageResult<ScheduleDtos.ScheduleVO> page(Long teamId, Long creatorId, String status,
                                                     String keyword, long page, long size) {
-        return page(teamId, creatorId, status, keyword, null, null, null, null, "desc", page, size);
+        return page(teamId, creatorId, status, keyword, null, null, null, null, "desc", page, size, false);
     }
 
     /**
@@ -96,24 +95,15 @@ public class ScheduleService {
     public PageResult<ScheduleDtos.ScheduleVO> page(Long teamId, Long creatorId, String status,
                                                     String keyword, LocalDate from, LocalDate to,
                                                     String timeFrom, String timeTo, String order,
-                                                    long page, long size) {
+                                                    long page, long size, boolean overlap) {
         long safePage = Math.max(1, page);
         // 之前没有上限，前端传 size=10000 会全表拉取
         long safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
 
         boolean asc = "asc".equalsIgnoreCase(order);
-        var wrapper = Wrappers.<Schedule>lambdaQuery()
+        var wrapper = dataScopeService.query(Schedule::getCreatorId)
                 .orderBy(true, asc, Schedule::getStartTime)
                 .orderBy(true, asc, Schedule::getScheduleId);
-        // 数据范围：员工只看自己的、经理看本部门、管理员不限制
-        DataScope scope = dataScopeService.current();
-        if (!scope.isUnrestricted()) {
-            if (scope.userIds().isEmpty()) {
-                wrapper.apply("1 = 0");
-            } else {
-                wrapper.in(Schedule::getCreatorId, scope.userIds());
-            }
-        }
         if (teamId != null) {
             wrapper.eq(Schedule::getTeamId, teamId);
         }
@@ -129,7 +119,9 @@ public class ScheduleService {
             wrapper.and(w -> w.like(Schedule::getTitle, kw).or().like(Schedule::getLocation, kw));
         }
         if (from != null) {
-            wrapper.ge(Schedule::getStartTime, from.atStartOfDay());
+            // 列表按起始日检索，月历还要包含在可视区间之前开始的跨天日程。
+            if (overlap) wrapper.gt(Schedule::getEndTime, from.atStartOfDay());
+            else wrapper.ge(Schedule::getStartTime, from.atStartOfDay());
         }
         if (to != null) {
             wrapper.lt(Schedule::getStartTime, to.plusDays(1).atStartOfDay());
@@ -299,7 +291,7 @@ public class ScheduleService {
      * 缺失的状态直接是 0，前端图表不用再补空值。
      */
     public Map<String, Long> statusSummary(Long teamId) {
-        List<Schedule> rows = scheduleMapper.selectList(Wrappers.<Schedule>lambdaQuery()
+        List<Schedule> rows = scheduleMapper.selectList(dataScopeService.query(Schedule::getCreatorId)
                 .select(Schedule::getStatus)
                 .eq(teamId != null, Schedule::getTeamId, teamId));
 

@@ -48,8 +48,7 @@ export function useTable(options = {}) {
 
   const isColVisible = (key) => visibleCols.value.size === 0 || visibleCols.value.has(key)
 
-  const exportCSV = (filename = 'export.csv', cols = []) => {
-    const rows = data.value
+  const exportCSV = (filename = 'export.csv', cols = [], rows = data.value) => {
     if (!rows.length) return
     const headers = cols.length ? cols : Object.keys(rows[0])
     const lines = []
@@ -61,7 +60,7 @@ export function useTable(options = {}) {
         return '"' + s + '"'
       }).join(','))
     }
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const blob = new Blob(['\uFEFF', lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

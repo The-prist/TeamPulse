@@ -27,7 +27,7 @@
       >
         <el-button size="small" type="primary" link :loading="loading" @click="load">重新加载</el-button>
       </el-alert>
-      <el-table :data="teams" v-loading="loading" @sort-change="onSortChange" :default-sort="{ prop: 'teamId', order: 'ascending' }">
+      <el-table :data="teams" v-loading="loading" @sort-change="onSortChange">
         <el-table-column prop="teamId" label="#" width="80" />
         <el-table-column prop="teamName" label="团队名称" min-width="156" sortable="custom" />
         <el-table-column prop="description" label="描述" min-width="180" sortable="custom" />
@@ -57,6 +57,9 @@
           </el-empty>
         </template>
       </el-table>
+      <el-pagination v-if="total > pageSize" v-model:current-page="currentPage"
+        :page-size="pageSize" :total="total" :pager-count="5" layout="prev, pager, next"
+        @current-change="load" />
     </el-card>
 
     <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(820px, 100vw)">
@@ -88,12 +91,13 @@
                 </template>
               </el-table-column>
               <el-table-column prop="joinTime" label="加入时间" width="180" />
-              <el-table-column label="操作" width="150">
+              <el-table-column label="操作" width="186">
+                <template #header>操作<HelpTip label="成员管理" text="团队须至少保留一名负责人。先将其他成员设为团队领导，再调整原负责人的角色或移除。"/></template>
                 <template #default="{ row }">
-                  <el-button size="small" @click="editMemberRole(row)" v-if="auth.hasPerm('team:manage')">修改角色</el-button>
+                  <el-button size="small" :disabled="memberSaving || onlyLeader(row)" @click="editMemberRole(row)" v-if="auth.hasPerm('team:manage')">修改角色</el-button>
                   <el-popconfirm title="确认移除该成员吗？" @confirm="removeMember(row)" v-if="auth.hasPerm('team:manage')">
                     <template #reference>
-                      <el-button size="small" type="danger">移除</el-button>
+                      <el-button size="small" type="danger" :disabled="memberSaving || onlyLeader(row)">移除</el-button>
                     </template>
                   </el-popconfirm>
                 </template>
@@ -105,7 +109,7 @@
       <template #footer>
         <div style="flex: 1; text-align: right">
           <el-button @click="drawer.visible=false">取消</el-button>
-          <el-button type="primary" @click="submit" v-if="activeTab === 'basic'">保存</el-button>
+          <el-button type="primary" :loading="saving" @click="submit" v-if="activeTab === 'basic'">保存</el-button>
         </div>
       </template>
     </el-drawer>
@@ -130,7 +134,7 @@
       </el-form>
       <template #footer>
         <el-button @click="memberDialog.visible = false">取消</el-button>
-        <el-button type="primary" @click="addMember" :disabled="optionsLoading || !memberForm.userId">确定</el-button>
+        <el-button type="primary" :loading="memberSaving" @click="addMember" :disabled="optionsLoading || !memberForm.userId">确定</el-button>
       </template>
     </el-dialog>
 
@@ -149,7 +153,7 @@
       </el-form>
       <template #footer>
         <el-button @click="roleDialog.visible = false">取消</el-button>
-        <el-button type="primary" @click="updateMemberRole">确定</el-button>
+        <el-button type="primary" :loading="memberSaving" @click="updateMemberRole">确定</el-button>
       </template>
     </el-dialog>
   </div>
@@ -164,6 +168,12 @@ import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 const teams = ref([])
 const keyword = ref('')
+const sort = reactive({ sort: 'teamId', order: 'descending' })
+const currentPage = ref(1)
+const pageSize = 20
+const total = ref(0)
+const saving = ref(false)
+const memberSaving = ref(false)
 const drawer = reactive({ visible: false, title: '' })
 const form = reactive({ teamId: null, teamName: '', description: '' })
 const loading = ref(false)
@@ -206,9 +216,8 @@ async function loadUserInfo(userIds) {
     const newUserIds = userIds.filter(id => !userMap.value.has(id))
     if (newUserIds.length === 0) return
     
-    // 批量获取用户信息（/user/list 分页返回）
-    const userPage = await userApi.page({ page: 1, size: 200 })
-    const allUsers = userPage?.records || []
+    // 批量只读取下拉选项中的公开展示字段
+    const allUsers = await userApi.options()
     // 过滤出需要的用户
     const userList = allUsers.filter(user => newUserIds.includes(user.userId))
     
@@ -233,7 +242,9 @@ function getUserName(creatorId) {
   return user ? (user.nickname || user.username || creatorId) : creatorId
 }
 
+let sequence = 0
 async function load() {
+  const request = ++sequence
   loading.value = true
   loadError.value = false
   try {
@@ -246,8 +257,14 @@ async function load() {
     // 有 team:view 权限走分页接口（后端按数据范围过滤）；否则退回「我参与的团队」
     let records = []
     if (auth.hasPerm('team:view')) {
-      const page = await teamApi.page({ keyword: keyword.value, page: 1, size: 200 })
+      const page = await teamApi.page({ keyword: keyword.value.trim(), page: currentPage.value, size: pageSize, ...sort })
+      if (request !== sequence) return
+      total.value = Number(page?.total || 0)
       records = page?.records || []
+      if (!records.length && currentPage.value > 1) {
+        currentPage.value = Math.max(1, Math.ceil(total.value / pageSize))
+        return load()
+      }
     } else {
       records = (await teamApi.my()) || []
     }
@@ -258,31 +275,25 @@ async function load() {
     if (creatorIds.length > 0) {
       await loadUserInfo(creatorIds)
     }
-  } catch (e) {
+  } catch {
+    if (request !== sequence) return
     loadError.value = true
     teams.value = []
-    if (String(e.message || '').startsWith('403')) {
-      ElMessage.error('没有权限，请使用管理员账号登录');
-    } else {
-      ElMessage.error('加载失败：' + (e.message || ''))
-    }
+    total.value = 0
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 
-let timer = null
 function onSearch() {
-  if (timer) clearTimeout(timer)
-  timer = setTimeout(() => {
-    load()
-  }, 250)
+  currentPage.value = 1
+  load()
 }
 
-function onSortChange({ column, prop, order }) {
-  // 处理排序逻辑
-  console.log('排序变化:', { column, prop, order })
-  // 这里可以根据需要实现排序逻辑
+function onSortChange({ prop, order }) {
+  sort.sort = order ? prop : 'teamId'
+  sort.order = order || 'descending'
+  onSearch()
 }
 
 function openCreate() {
@@ -295,6 +306,7 @@ function openCreate() {
 
 function openEdit(row) {
   Object.assign(form, row)
+  members.value = []
   drawer.title = '编辑团队'
   activeTab.value = 'basic'
   drawer.visible = true
@@ -305,6 +317,10 @@ function openEdit(row) {
 }
 
 async function submit() {
+  if (saving.value) return
+  if (!form.teamName.trim()) return ElMessage.warning('请输入团队名称')
+  form.teamName = form.teamName.trim()
+  saving.value = true
   try {
     if (!auth.user?.userId) {
       ElMessage.error('请先登录')
@@ -332,7 +348,9 @@ async function submit() {
     drawer.visible = false
     await load()
   } catch (e) {
-    ElMessage.error('保存失败：' + (e.message || ''))
+    // 服务已提示错误，保留抽屉。
+  } finally {
+    saving.value = false
   }
 }
 
@@ -352,6 +370,7 @@ async function loadMembers(teamId) {
   try {
     // GET /team/{teamId}/members 直接返回成员数组
     const list = await teamApi.members(teamId)
+    if (form.teamId !== teamId) return
     members.value = Array.isArray(list) ? list : []
   } catch (e) {
     members.value = []
@@ -381,11 +400,17 @@ async function openAddMember() {
   }
 }
 
+function onlyLeader(row) {
+  return row.teamRole === 'leader' && members.value.filter(m => m.teamRole === 'leader').length === 1
+}
+
 async function addMember() {
   if (!memberForm.userId || !Number.isSafeInteger(Number(memberForm.userId))) {
     ElMessage.warning('请选择要添加的成员')
     return
   }
+  if (memberSaving.value) return
+  memberSaving.value = true
   try {
     // POST /team/{teamId}/members
     await teamApi.addMember(form.teamId, {
@@ -395,40 +420,50 @@ async function addMember() {
     ElMessage.success('添加成员成功')
     memberDialog.visible = false
     await loadMembers(form.teamId)
-  } catch (e) {
-    ElMessage.error('添加成员失败：' + (e.message || ''))
+  } catch {
+    // 由拦截器显示具体业务提示。
+  } finally {
+    memberSaving.value = false
   }
 }
 
 function editMemberRole(row) {
   Object.assign(roleForm, {
     userId: row.userId,
-    userName: row.userName || row.userId,
+    userName: row.nickname || row.username || row.userId,
     role: row.teamRole
   })
   roleDialog.visible = true
 }
 
 async function updateMemberRole() {
+  if (memberSaving.value) return
+  memberSaving.value = true
   try {
     // PUT /team/{teamId}/members/{userId}/role，请求体只有 teamRole
     await teamApi.updateMemberRole(form.teamId, roleForm.userId, roleForm.role)
     ElMessage.success('修改角色成功')
     roleDialog.visible = false
     await loadMembers(form.teamId)
-  } catch (e) {
-    ElMessage.error('修改角色失败：' + (e.message || ''))
+  } catch {
+    // 由拦截器显示具体业务提示。
+  } finally {
+    memberSaving.value = false
   }
 }
 
 async function removeMember(row) {
+  if (memberSaving.value) return
+  memberSaving.value = true
   try {
     // DELETE /team/{teamId}/members/{userId}
     await teamApi.removeMember(form.teamId, row.userId)
     ElMessage.success('移除成员成功')
     await loadMembers(form.teamId)
-  } catch (e) {
-    ElMessage.error('移除成员失败：' + (e.message || ''))
+  } catch {
+    // 由拦截器显示具体业务提示。
+  } finally {
+    memberSaving.value = false
   }
 }
 

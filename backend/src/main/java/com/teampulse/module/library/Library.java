@@ -59,6 +59,11 @@ public class Library {
             ||s.strip().matches("\\.+"))throw invalid("名称无效，请使用 1 至 150 个普通字符");
         return s.strip();
     }
+    static String categoryName(String input) {
+        String value=name(input);
+        if(value.length()>60)throw invalid("分类名称过长");
+        return value;
+    }
     static String kind(String s){return s.substring(s.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);}
     void checkParent(List<Item> items,String id,String parent){
         Set<String> visited=new HashSet<>();
@@ -110,10 +115,10 @@ public class Library {
         if(!item.kind.equals("folder")&&(!title.contains(".")||!kind(title).equals(item.kind)))throw invalid("请保留文件扩展名");
         String parent=e.parent==null?item.parent:e.parent;
         checkParent(items,id,parent);
-        if(e.category!=null&&(e.category.isBlank()||e.category.length()>60||item.kind.equals("folder")))throw invalid("请输入有效的文件类别");
+        if(e.category!=null&&item.kind.equals("folder"))throw invalid("请输入有效的文件类别");
         try{
             db.update("UPDATE library_item SET name=?,parent_id=?,category=?,manual=IF(?,1,manual) WHERE id=?",
-                title,parent,e.category==null?item.category:e.category.strip(),e.category!=null,id);
+                title,parent,e.category==null?item.category:categoryName(e.category),e.category!=null,id);
         }catch(DuplicateKeyException x){throw invalid("目标位置已有同名项目");}
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
@@ -255,8 +260,7 @@ public class Library {
             var old=find(items,c.id(),true);
             if(old.kind().equals("folder")||old.revision()!=c.revision()||!old.parent().equals(c.parent()))
                 throw invalid("文件已变更，请刷新后重新预览");
-            String label=name(c.category());
-            if(label.length()>60)throw invalid("分类名称过长");
+            String label=categoryName(c.category());
             String dest=old.parent();
             if(batch.move()){
                 var folder=items.stream().filter(f->f.parent().equals(root)&&f.name().equals(label)).findFirst();
@@ -304,7 +308,7 @@ public class Library {
             WHERE f.trash_at IS NULL AND f.space_key=? AND f.id IN (
             """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY f.name,f.id,p.seq";
         var rows=db.query(sql,(r,n)->new Row(r.getString(1),r.getString(2),r.getString(3),r.getInt(4),
-            r.getInt(5),r.getString(6),r.getString(7),Arrays.stream(r.getString(8).split("\n")).filter(s->!s.isBlank()).toList()),args.toArray());
+            r.getInt(5),r.getString(6),r.getString(7),Arrays.stream(r.getString(8).split("\n")).filter(TextIndex::meaningfulEntity).toList()),args.toArray());
         if(rows.stream().map(Row::id).distinct().count()!=new HashSet<>(ids).size())throw BizException.of(ErrorCode.NOT_FOUND);
         return rows;
     }

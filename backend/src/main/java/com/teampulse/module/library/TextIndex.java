@@ -27,6 +27,12 @@ final class TextIndex {
         }
         return best;
     }
+    // “以上为系统演示材料”一类句子的前缀不代表系统名，不能作为跨文档连线。
+    private static final Set<String> GENERIC_PREFIXES=Set.of(
+        "以上为","以下为","以上是","以下是","这是","这个","该项","当前","本次","本套","我们的");
+    static boolean meaningfulEntity(String token){
+        return token!=null&&!token.isBlank()&&!GENERIC_PREFIXES.contains(token.strip());
+    }
     static final Pattern NAMED=Pattern.compile("(?i)[a-z][a-z0-9_.+-]{1,30}|[《“「]([^》”」]{2,22})[》”」]|(?:代号|编号|称为|名为|项目名称)(?:为|是|[:：])?\\s*([\\p{IsHan}]{2,8})|(?:^|[。；\\s])([\\p{IsHan}]{2,6}?)(?=项目|系统|平台|的交付|尚有|已交付)");
     static final String TERMS="知识图谱 人工智能 语义检索 大语言模型 检索增强生成 数据库设计 访问控制 用户认证 需求分析 项目管理 文件管理 权限管理 数据库 事务 隔离级别 原子性 一致性 隔离性 持久性 不可重复读 并发 网络安全 机器学习 深度学习 线性代数 数据结构 操作系统 计算机网络 交付批次";
     private static void add(List<String[]> raw,String loc,String text){
@@ -94,7 +100,7 @@ final class TextIndex {
         while(m.find()&&dict.size()<350){
             String token=m.group();
             for(int g=1;g<=m.groupCount();g++)if(m.group(g)!=null)token=m.group(g);
-            dict.add(token);
+            if(meaningfulEntity(token))dict.add(token);
         }
         return new Document(classify(all),raw.stream().map(r->new Passage(r[0],r[1],
             dict.stream().filter(r[1]::contains).limit(14).toList())).toList());

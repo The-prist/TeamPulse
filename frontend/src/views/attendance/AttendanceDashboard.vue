@@ -73,7 +73,9 @@
             </div>
           </template>
 
-          <el-table :data="recent" size="small" height="420" empty-text="暂无打卡数据">
+          <el-alert v-if="recentError" type="warning" show-icon :closable="false"
+                    :title="recent.length ? '刷新失败，保留上次打卡数据。' : '打卡数据加载失败，请点击立即刷新。'"/>
+          <el-table :data="recent" size="small" height="420" :empty-text="recentError ? '打卡流暂不可用' : '暂无打卡数据'">
             <el-table-column prop="punchTime" label="时间" width="160">
               <template #default="{ row }">{{ formatDateTime(row.punchTime) }}</template>
             </el-table-column>
@@ -191,13 +193,16 @@ async function loadOverview() {
   }
 }
 
+const recentError = ref(false)
 async function loadRecent() {
+  if (loadingRecent.value) return
   loadingRecent.value = true
   try {
     const data = await attendanceApi.recent(20)
+    recentError.value = false
     recent.value = Array.isArray(data) ? data : []
   } catch {
-    // silent：轮询失败时保持上一次数据，不打断用户
+    recentError.value = true
   } finally {
     loadingRecent.value = false
   }

@@ -54,6 +54,7 @@ public class AuthController {
                 .userId(me.getUserId())
                 .username(me.getUsername())
                 .nickname(me.getNickname())
+                .employeeNo(me.getEmployeeNo())
                 .role(me.getRole())
                 .roleName(rbacService.roleNameOf(me.getRole()))
                 .departmentId(me.getDepartmentId())

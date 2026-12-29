@@ -104,9 +104,12 @@
     </div>
 
     <!-- 当天名单 -->
-    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.title" size="560px">
-      <el-empty v-if="!dayDrawer.rows.length" description="这一天没有考勤记录" :image-size="70" />
-      <el-table v-else :data="dayDrawer.rows" size="small">
+    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.date+' 考勤名单（'+dayRows.length+' 人）'" size="560px">
+      <el-alert v-if="loadError" title="日历更新失败，请重新加载。" type="error" :closable="false">
+        <el-button link @click="load">重新加载</el-button>
+      </el-alert>
+      <el-empty v-else-if="!dayRows.length" description="这一天没有考勤记录" :image-size="70" />
+      <el-table v-else :data="dayRows" v-loading="loading" size="small">
         <el-table-column prop="userName" label="姓名" width="100" />
         <el-table-column prop="employeeNo" label="工号" width="90" />
         <el-table-column label="签到" width="80">
@@ -167,7 +170,7 @@ const loading = ref(false)
 const loadError = ref(false)
 const rows = ref([])
 const cursor = ref(startOfMonth(new Date()))
-const dayDrawer = reactive({ visible: false, title: '', date: '', rows: [] })
+const dayDrawer = reactive({ visible: false, date: '' })
 
 function startOfMonth(d) {
   return new Date(d.getFullYear(), d.getMonth(), 1)
@@ -299,7 +302,10 @@ const monthStats = computed(() => {
   return total
 })
 
+const dayRows = computed(() => byDate.value.get(dayDrawer.date) || [])
+let sequence = 0
 async function load() {
+  const request = ++sequence
   loading.value = true
   loadError.value = false
   try {
@@ -309,12 +315,14 @@ async function load() {
     const from = toDateKey(new Date(y, m, 1 - 7))
     const to = toDateKey(new Date(y, m + 1, 7))
     const data = await attendanceApi.calendar({ from, to })
+    if (request !== sequence) return
     rows.value = Array.isArray(data) ? data : []
   } catch {
+    if (request !== sequence) return
     loadError.value = true
     rows.value = []
   } finally {
-    loading.value = false
+    if (request === sequence) loading.value = false
   }
 }
 
@@ -329,9 +337,7 @@ function goToday() {
 }
 
 function openDay(cell) {
-  dayDrawer.title = `${cell.date} 考勤名单（${cell.rows.length} 人）`
   dayDrawer.date = cell.date
-  dayDrawer.rows = cell.rows
   dayDrawer.visible = true
 }
 
@@ -340,6 +346,7 @@ function openManual(dateKey) {
   if (auth.hasPerm('attendance:manage')) emit('manual', dateKey)
 }
 
+defineExpose({ refresh: load })
 onMounted(load)
 </script>
 
@@ -469,15 +476,9 @@ onMounted(load)
   text-align: center;
   color: #fff;
 }
-.badge.ok {
-  background: #10b981;
-}
-.badge.warn {
-  background: #f59e0b;
-}
-.badge.danger {
-  background: #ef4444;
-}
+.badge.ok { background:#087869 }
+.badge.warn { background:#985600; color:white }
+.badge.danger { background:#af3227 }
 .cell-add {
   opacity: 0;
   transition: opacity 0.15s ease;

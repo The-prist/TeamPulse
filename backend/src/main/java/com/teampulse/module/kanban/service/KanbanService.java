@@ -17,6 +17,7 @@ import com.teampulse.module.kanban.vo.KanbanCardVO;
 import com.teampulse.module.user.entity.User;
 import com.teampulse.module.user.mapper.UserMapper;
 import com.teampulse.security.SecurityUtils;
+import com.teampulse.module.rbac.service.DataScopeService;
 import com.teampulse.security.Perms;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -75,6 +76,7 @@ public class KanbanService {
     private static final String STATUS_DONE = "done";
 
     private final KanbanMapper kanbanMapper;
+    private final DataScopeService dataScopeService;
     private final KanbanColumnMapper columnMapper;
     private final KanbanItemMapper itemMapper;
     private final UserMapper userMapper;
@@ -89,6 +91,17 @@ public class KanbanService {
         long safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
 
         var wrapper = Wrappers.<Kanban>lambdaQuery().orderByDesc(Kanban::getKanbanId);
+        var scope = dataScopeService.current();
+        if (!scope.isUnrestricted()) {
+            Long me = SecurityUtils.currentUserId();
+            wrapper.and(q -> {
+                q.eq(Kanban::getCreatorId, me)
+                        .or().apply("team_id IN (SELECT team_id FROM team_member WHERE status = 'active' AND user_id = {0})", me);
+                if (scope.departmentId() != null) {
+                    q.or().apply("team_id IN (SELECT team_id FROM team WHERE deleted = 0 AND department_id = {0})", scope.departmentId());
+                }
+            });
+        }
         if (teamId != null) {
             wrapper.eq(Kanban::getTeamId, teamId);
         }
@@ -300,6 +313,10 @@ public class KanbanService {
             item.setAssignTime(LocalDateTime.now());
         }
         itemMapper.insert(item);
+        // 指定状态列时，与拖动卡片遵循同一状态规则。
+        if (req.getColumnId() != null) {
+            syncScheduleStatusByColumn(item.getScheduleId(), targetColumn.getColumnName());
+        }
         log.info("新增看板卡片: kanbanId={}, itemId={}, scheduleId={}, columnId={}",
                 kanbanId, item.getItemId(), item.getScheduleId(), item.getColumnId());
         return item;
@@ -482,7 +499,9 @@ public class KanbanService {
             return;
         }
         int affected = itemMapper.updateScheduleStatus(scheduleId, status);
-        if (affected == 0) {
+        if (affected > 0) {
+            syncItemColumnByScheduleStatus(scheduleId, status);
+        } else {
             // 日程已被删除时写回 0 行，这里只记日志：卡片保留，避免误删数据
             log.warn("同步日程状态未命中任何行（日程可能已删除）: scheduleId={}, status={}", scheduleId, status);
         }

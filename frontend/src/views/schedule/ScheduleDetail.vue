@@ -4,7 +4,7 @@
       <template #header>
         <div class="header">
           <div class="header-left">
-            <el-button type="text" @click="$router.back()" class="back-btn">
+            <el-button type="text" @click="goBack" class="back-btn">
               <el-icon><ArrowLeft /></el-icon> 返回
             </el-button>
             <span class="header-title">日程详情</span>
@@ -12,7 +12,9 @@
         </div>
       </template>
       <div v-if="loading">加载中...</div>
-      <div v-else-if="error" class="err">{{ error }}</div>
+      <el-alert v-else-if="error" type="error" :closable="false" :title="error">
+        <el-button link type="primary" @click="loadScheduleDetail">重新加载</el-button>
+      </el-alert>
       <div v-else>
         <el-descriptions :column="narrow?1:2" border>
           <el-descriptions-item label="标题">{{ d.title }}</el-descriptions-item>
@@ -23,8 +25,9 @@
           <el-descriptions-item label="地点">{{ d.location }}</el-descriptions-item>
           <el-descriptions-item label="团队">{{ d.teamId ?? '个人' }}</el-descriptions-item>
           <el-descriptions-item label="创建人">{{ creatorName || d.creatorId }}</el-descriptions-item>
+          <el-descriptions-item label="日程内容" :span="2"><div style="white-space:pre-wrap">{{ d.content || '未填写' }}</div></el-descriptions-item>
         </el-descriptions>
-        <div class="actions">
+        <div v-if="canDelete" class="actions">
           <span class="actions-label">状态：</span>
           <div class="status-buttons">
             <el-button size="small" plain :loading="updatingStatus" @click="setStatus('todo')" :type="d.status==='todo' ? 'primary' : 'info'">待办</el-button>
@@ -41,16 +44,17 @@
       </div>
     </el-card>
     <!-- 日程相关评论 -->
-    <el-card class="comments-card" shadow="never">
+    <el-card v-if="d.scheduleId && !error" class="comments-card" shadow="never">
       <template #header>
         <span>相关评论</span>
       </template>
-      <CommentsPanel mode="schedule" :related-id="route.params.id" />
+      <CommentsPanel :read-only="auth.role === 'auditor'" mode="schedule" :related-id="route.params.id" />
     </el-card>
   </div>
 </template>
 
 <script setup>
+import { useBackToList } from '@/utils/listHistory'
 import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 import { computed, reactive, ref, onMounted, onBeforeUnmount } from 'vue'
@@ -62,6 +66,7 @@ import { ElMessage } from 'element-plus'
 import CommentsPanel from '@/components/CommentsPanel.vue'
 
 const route = useRoute()
+const goBack = useBackToList('/schedule')
 const screen = window.matchMedia('(max-width:760px)')
 const narrow = ref(screen.matches)
 function resize(event) { narrow.value=event.matches }
@@ -85,6 +90,7 @@ function format(val) {
 // 加载日程详情
 async function loadScheduleDetail() {
   const id = route.params.id
+  error.value = ''
   loading.value = true
   try {
     // 详情直接返回 ScheduleVO（creatorName 已由后端补齐）
@@ -101,7 +107,7 @@ async function loadScheduleDetail() {
 
 // 设置状态
 async function setStatus(status) {
-  if (!d.scheduleId) return
+  if (!d.scheduleId || updatingStatus.value || deleting.value || !canDelete.value) return
   if (d.status === status) return
   updatingStatus.value = true
   const id = d.scheduleId
@@ -120,13 +126,13 @@ async function setStatus(status) {
 
 // 删除日程
 async function deleteSchedule() {
-  if (!d.scheduleId) return
+  if (!d.scheduleId || updatingStatus.value || deleting.value || !canDelete.value) return
   deleting.value = true
   const id = d.scheduleId
   try {
     await scheduleApi.remove(id)
     ElMessage.success('删除成功')
-    history.length > 1 ? window.history.back() : window.location.assign('/schedule')
+    goBack()
   } catch (err) {
     console.error('删除日程失败:', err)
     ElMessage.error('删除失败: ' + String(err))
@@ -141,21 +147,8 @@ onMounted(async () => {
   await loadScheduleDetail()
 })
 /** 与后端一致：日程创建人 或 拥有 schedule:manage 才能删除 */
-const canDelete = computed(() => {
-  // 注意：本组件的数据放在 reactive 的 d 里（不是 detail/schedule）。
-  // 之前这里误写成 detail.value / schedule.value，渲染时抛 ReferenceError，
-  // 被 main.js 的全局错误处理捕获，整页显示「页面出现异常，请刷新后重试」。
-  // 同时用 try/catch 兜底：模板里的 computed 一旦抛错会让整页白屏，代价太大。
-  try {
-    if (auth.hasPerm('schedule:manage')) return true
-    const me = auth.user?.userId
-    const creator = d.creatorId
-    return creator != null && me != null && String(creator) === String(me)
-  } catch (e) {
-    return false
-  }
-})
-
+const canDelete = computed(() => auth.role !== 'auditor' &&
+  (auth.hasPerm('schedule:manage') || d.creatorId === auth.userId))
 </script>
 
 <style scoped>
