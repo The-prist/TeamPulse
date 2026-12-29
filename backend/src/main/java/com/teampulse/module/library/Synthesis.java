@@ -3,10 +3,13 @@ import com.fasterxml.jackson.databind.*;
 import com.teampulse.common.exception.BizException;
 import org.springframework.stereotype.Service;
 import org.springframework.core.env.Environment;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import static com.teampulse.module.library.Library.Row;
 import static com.teampulse.module.library.TextIndex.invalid;
@@ -99,18 +102,45 @@ public class Synthesis {
         return complete(system,prompt,false);
     }
 
+    private HttpRequest request(String system,String prompt,boolean classify,int maxTokens) throws IOException {
+        var messages=List.of(Map.of("role","system","content",system),Map.of("role","user","content",prompt));
+        URI uri=URI.create(endpoint);
+        var b=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(75)).header("Content-Type","application/json");
+        // The bundled loopback adapter supports constrained classification.
+        // Other providers keep their normal request and strict reply validation.
+        if(classify && "127.0.0.1".equals(uri.getHost()))b.header("X-TeamPulse-Task","classify");
+        if(!token.isBlank())b.header("Authorization","Bearer "+token);
+        return b.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
+            Map.of("model",model,"temperature",0,"max_tokens",maxTokens,"messages",messages)))).build();
+    }
+
+    String suggestTags(String system,String prompt){
+        if(endpoint.isBlank()||model.isBlank())throw invalid("模型尚未配置，请改用本地提取");
+        try{
+            // 限制完整响应（含分块传输），避免模型忽略 max_tokens 或只发响应头后阻塞。
+            var bytes=new ByteArrayOutputStream();
+            var pending=http.sendAsync(request(system,prompt,false,160),HttpResponse.BodyHandlers.ofByteArrayConsumer(
+                chunk->chunk.ifPresent(part->{
+                    if(part.length>65536-bytes.size())throw new IllegalStateException();
+                    bytes.writeBytes(part);
+                })));
+            try{
+                if(pending.get(75,TimeUnit.SECONDS).statusCode()!=200)throw new IllegalStateException();
+                var content=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readTree(bytes.toByteArray()).at("/choices/0/message/content");
+                if(!content.isTextual()||content.textValue().isBlank())throw new IllegalStateException();
+                return content.textValue().strip();
+            }finally{pending.cancel(true);}
+        }catch(Exception ex){
+            if(ex instanceof InterruptedException)Thread.currentThread().interrupt();
+            throw invalid("模型服务不可用或返回无效，请稍后重试或改用本地提取");
+        }
+    }
+
     private String complete(String system, String prompt,boolean classify){
         if(endpoint.isBlank())throw invalid("模型尚未配置，请关闭大模型选项或配置服务");
         try{
-            var messages=List.of(Map.of("role","system","content",system),Map.of("role","user","content",prompt));
-            URI uri=URI.create(endpoint);
-            var b=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(75)).header("Content-Type","application/json");
-            // The bundled loopback adapter supports constrained classification.
-            // Other providers keep their normal request and strict reply validation.
-            if(classify && "127.0.0.1".equals(uri.getHost()))b.header("X-TeamPulse-Task","classify");
-            if(!token.isBlank())b.header("Authorization","Bearer "+token);
-            var response=http.send(b.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
-                    Map.of("model",model,"temperature",0,"max_tokens",900,"messages",messages)))).build(),HttpResponse.BodyHandlers.ofString());
+            var response=http.send(request(system,prompt,classify,900),HttpResponse.BodyHandlers.ofString());
             if(response.statusCode()==503||response.statusCode()==429)
                 throw invalid("模型服务繁忙，请稍后重试，或使用原文摘录");
             String content=json.readTree(response.body()).at("/choices/0/message/content").asText("").strip();

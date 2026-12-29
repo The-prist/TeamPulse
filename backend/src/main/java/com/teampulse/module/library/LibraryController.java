@@ -18,8 +18,9 @@ public class LibraryController {
     private final Library lib;
     private final Synthesis ai;
     private final SemanticSearch semantic;
-    LibraryController(Library lib,Synthesis ai,SemanticSearch semantic){
-        this.lib=lib;this.ai=ai;this.semantic=semantic;
+    private final FileInsights insights;
+    LibraryController(Library lib,Synthesis ai,SemanticSearch semantic,FileInsights insights){
+        this.lib=lib;this.ai=ai;this.semantic=semantic;this.insights=insights;
     }
     @PostMapping("/{key}/semantic")
     public ApiResponse<?> semantic(@PathVariable String key,@RequestBody SemanticSearch.Query query){
@@ -32,6 +33,18 @@ public class LibraryController {
     }
 
     @GetMapping("/{key}") public ApiResponse<?> items(@PathVariable String key){return ok(lib.list(key));}
+    @Operation(summary="读取当前文件的标签建议和原文摘录")
+    @GetMapping("/{key}/{id}/insights")
+    public ApiResponse<FileInsights.Result> insights(@PathVariable String key,@PathVariable String id){
+        return ok(insights.read(key,id));
+    }
+    @Operation(summary="生成标签建议和原文摘录，采用标签需另行确认")
+    @PostMapping("/{key}/{id}/insights")
+    @Audited(module="library",action="library.insights")
+    public ApiResponse<FileInsights.Result> generateInsights(@PathVariable String key,@PathVariable String id,
+            @Valid @RequestBody FileInsights.Request request){
+        return ok(insights.generate(key,id,request));
+    }
     @GetMapping("/{key}/duplicates")
     public ApiResponse<?> duplicates(@PathVariable String key){return ok(lib.duplicates(key));}
     @GetMapping("/{key}/trash")

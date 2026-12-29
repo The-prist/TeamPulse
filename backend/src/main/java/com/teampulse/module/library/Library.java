@@ -99,6 +99,11 @@ public class Library {
         for(var p:doc.passages())args.add(new Object[]{id,++seq,p.locator(),p.body(),String.join("\n",p.entities())});
         db.batchUpdate("INSERT INTO library_passage(item_id,seq,locator,body,entities) VALUES(?,?,?,?,?)",args);
     }
+    private void reindex(String id,Document doc){
+        // 先锁定并更新主记录，再清理依赖旧版本的建议和摘录，与保存建议的加锁顺序一致。
+        db.update("DELETE FROM library_insight WHERE item_id=?",id);
+        index(id,doc);
+    }
     // 路径始于空间根目录，逐层核对原名和父子关系，防止同名替换或目录整体移动。
     private boolean sameFolderPath(List<Item> items,String parent,List<PathSegment> expected){
         if(expected.size()>items.size())return false;
@@ -143,7 +148,7 @@ public class Library {
             snapshot(replace);
             db.update("UPDATE library_item SET original=?,bytes_count=?,category=IF(manual,category,?),revision=revision+1 WHERE id=?",
                 bytes,bytes.length,doc.category(),replace);
-            index(replace,doc);
+            reindex(replace,doc);
             return replace;
         }
         String id=UUID.randomUUID().toString();
@@ -241,7 +246,7 @@ public class Library {
                 f.bytes_count=v.bytes_count,f.revision=f.revision+1,f.tags=v.tags,f.tag_version=f.tag_version+1
             WHERE f.id=? AND v.revision=?
             """,id,revision);
-        index(id,doc);
+        reindex(id,doc);
     }
     record Deleted(String id,String name,String parent,String removed){}
     List<Deleted> trash(String key){
