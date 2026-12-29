@@ -59,9 +59,14 @@ public class MakeupRequestService {
     private final DataScopeService dataScopeService;
 
     /** 员工提交补卡申请 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Long submit(MakeupDtos.SubmitRequest request) {
         Long userId = SecurityUtils.currentUserId();
-        User user = userMapper.selectById(userId);
+        // 首次申请时还没有可锁的申请行，先锁定本人，等前一个提交完成后再检查待审批记录。
+        User user = userMapper.selectOne(Wrappers.<User>lambdaQuery()
+                .select(User::getUserId, User::getEmployeeNo)
+                .eq(User::getUserId, userId)
+                .last("FOR UPDATE"));
         if (user == null || !StringUtils.hasText(user.getEmployeeNo())) {
             throw BizException.of(ErrorCode.BAD_REQUEST, "当前账号没有绑定工号，无法申请补卡");
         }

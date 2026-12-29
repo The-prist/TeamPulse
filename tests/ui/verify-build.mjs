@@ -42,7 +42,7 @@ const full=requested.length===1 && requested[0]==='--full'
 const fullTests=[
   'schedule-command','permissions','phone-nav','responsive-pages','audit-contrast',
   'api/business-flows','api/role-actions','api/local-model-queue','api/model-isolation','large-lists','account-forms','admin-layout','team-overview',
-  'punch-identity','scope-controls','comment-thread','detail-experience','folder-destination','preview-refresh','attendance-recovery',
+  'punch-identity','api/makeup-concurrency','scope-controls','comment-thread','detail-experience','folder-destination','preview-refresh','attendance-recovery',
   'workspace','assistant','classification-review','related-scope','nested-library',
   'graph-report','grounded-qa','shared-history','scan-search','library','lifecycle','library-login',
   'persistent-ux','login-weather','library/verify-evaluation','library/category-check',
