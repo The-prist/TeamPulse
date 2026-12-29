@@ -28,6 +28,7 @@
             <el-icon><Grid /></el-icon>
             <span>我的看板</span>
           </el-menu-item>
+          <el-menu-item index="/u/library"><el-icon><FolderOpened /></el-icon><span>文件空间</span></el-menu-item>
           <el-menu-item index="/u/worklogs">
             <el-icon><Document /></el-icon>
             <span>我的日志</span>

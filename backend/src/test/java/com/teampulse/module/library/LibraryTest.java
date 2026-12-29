@@ -1,0 +1,32 @@
+package com.teampulse.module.library;
+import com.teampulse.common.exception.BizException;
+import org.junit.jupiter.api.Test;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+class LibraryTest {
+    @Test void input(){
+        for(String s:List.of("..","  ","../a","C:\\a","bad\nname","a".repeat(151)))
+            assertThrows(BizException.class,()->Library.name(s));
+        assertEquals("docx",Library.kind("Report.DOCX"));
+        assertThrows(BizException.class,()->TextIndex.parse("txt",new byte[]{(byte)255}));
+        assertThrows(BizException.class,()->TextIndex.parse("md"," \n ".getBytes()));
+    }
+    @Test void segment(){
+        var text="字".repeat(449)+"🌙"+"星桥项目需求分析";
+        var doc=TextIndex.parse("txt",text.getBytes(StandardCharsets.UTF_8));
+        assertEquals(text,doc.passages().get(0).body()+doc.passages().get(1).body());
+        assertEquals("需求分析",doc.category());
+    }
+    @Test void retrieval(){
+        var a=new Library.Row("a","1","计划",1,1,"1","交付批次代号为青岚",List.of("青岚"));
+        var b=new Library.Row("b","2","测试",1,1,"1","青岚尚待验收",List.of("青岚"));
+        var docs=List.of(a,b);
+        assertEquals(List.of(a),Synthesis.rank(docs,"交付批次",false));
+        assertEquals(docs,Synthesis.rank(docs,"交付批次",true));
+        assertTrue(Synthesis.rank(docs,"珊瑚",true).isEmpty());
+        assertTrue(Synthesis.outline(docs).contains("青岚尚待验收"));
+        assertEquals("交付批次代号为青岚 [1]",Synthesis.supported("交付批次代号为青岚。日期为2023年。",docs));
+        assertEquals("一。二。",Synthesis.clean("一。二。二。\n一。"));
+    }
+}

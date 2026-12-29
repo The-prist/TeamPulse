@@ -11,6 +11,10 @@ server:
     max-connections: 2000
 
 spring:
+  servlet:
+    multipart:
+      max-file-size: 8MB
+      max-request-size: 9MB
   application:
     name: teampulse-backend
   profiles:

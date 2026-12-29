@@ -25,6 +25,7 @@
         </el-popconfirm>
       </div>
       <div style="margin-top:16px">
+        <el-button style="margin-bottom:12px" @click="$router.push({path:'/u/library',query:{kind:'schedule',target:detail.scheduleId,team:detail.teamId}})">查看关联文件</el-button>
         <CommentsPanel mode="schedule" :related-id="detail.scheduleId" />
       </div>
     </div>

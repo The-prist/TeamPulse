@@ -10,6 +10,7 @@
       </div>
       <div style="white-space:pre-wrap;line-height:1.6">{{ detail.content }}</div>
       <div style="margin-top:16px">
+        <el-button style="margin-bottom:12px" @click="$router.push({path:'/u/library',query:{kind:'worklog',target:detail.worklogId,team:detail.relatedTeamId}})">查看关联文件</el-button>
         <CommentsPanel mode="worklog" :related-id="detail.worklogId" />
       </div>
     </div>

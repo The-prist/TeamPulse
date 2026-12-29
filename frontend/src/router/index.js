@@ -64,6 +64,7 @@ const routes = [
       { path: 'schedules/:id', name: 'uScheduleDetail', component: () => import('@/views/user/UScheduleDetail.vue'), meta: { title: '日程详情', parent: '/u/schedules' } },
       { path: 'kanban', name: 'uKanban', component: () => import('@/views/user/UKanban.vue'), meta: { title: '我的看板' } },
       { path: 'kanban/:id', name: 'uKanbanDetail', component: () => import('@/views/user/UKanbanDetail.vue'), meta: { title: '看板详情', parent: '/u/kanban' } },
+      { path: 'library', name: 'uLibrary', component: () => import('@/views/user/ULibrary.vue'), meta: { title: '文件空间' } },
       { path: 'worklogs', name: 'uWorklogs', component: () => import('@/views/user/UWorklogs.vue'), meta: { title: '我的日志', hasList: true } },
       { path: 'worklogs/:id', name: 'uWorklogDetail', component: () => import('@/views/user/UWorklogDetail.vue'), meta: { title: '日志详情', parent: '/u/worklogs' } },
       { path: 'attendance', name: 'uAttendance', component: () => import('@/views/user/UAttendance.vue'), meta: { title: '我的考勤', hasList: true } },

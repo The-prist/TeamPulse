@@ -108,6 +108,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: prod
       DB_HOST: mysql
+      LIBRARY_LLM_URL: ${LIBRARY_LLM_URL:-}
+      LIBRARY_LLM_KEY: ${LIBRARY_LLM_KEY:-}
+      LIBRARY_LLM_MODEL: ${LIBRARY_LLM_MODEL:-qwen2.5}
       DB_PORT: 3306
       DB_NAME: ${DB_NAME:-teampulse}
       DB_USERNAME: root
