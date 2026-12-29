@@ -12,7 +12,7 @@ export function librarySnapshot(files, ids) {
       visited.add(item.id)
       path.push([item.id, item.name])
     }
-    values.push([path, file.revision, file.category, file.kind, file.editable])
+    values.push([path, file.revision, file.category, file.kind, file.editable, file.tagVersion, file.tags])
   }
   return JSON.stringify(values)
 }

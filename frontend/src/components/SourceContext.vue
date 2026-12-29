@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import http from '@/api/http'
-const props=defineProps({space:String,source:Object})
+const props=defineProps({space:String,source:Object,excerpt:Boolean})
 const open=ref(false), loading=ref(false), warning=ref(''), rows=ref([]), path=ref('')
 async function locate(){
  if(loading.value)return
@@ -17,8 +17,12 @@ async function locate(){
   path.value=parts.join(' / ')
   const data=await http.post(base+'/passages',[s.id],{silent:true})
   const index=data.findIndex(p=>p.seq===s.seq)
-  if(index<0||data[index].revision!==s.revision||data[index].body!==s.body){
-   warning.value='文件版本已变化，请重新提问以获取最新依据。'
+  const row=data[index]
+  const matches=props.excerpt
+    ? s.text&&row?.locator===s.locator&&row.body.includes(s.text)
+    : row?.body===s.body
+  if(!row||row.revision!==s.revision||!matches){
+   warning.value=props.excerpt?'文件版本已变化，请重新提取摘要。':'文件版本已变化，请重新提问以获取最新依据。'
    return
   }
   rows.value=data.slice(Math.max(0,index-1),index+2)

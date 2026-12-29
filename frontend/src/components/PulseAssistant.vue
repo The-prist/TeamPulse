@@ -7,6 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import http, {tokenStorage} from '@/api/http'
 import { libraryScope } from '@/stores/libraryScope'
 import { LibraryScopeChanged, librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
+import { exactTagQuery, hasTag, matchesTags, queryTags, tagIntent } from '@/utils/libraryTags'
 import {command} from './assistantActions'
 
 const auth = useAuthStore(), router = useRouter(), route = useRoute()
@@ -139,6 +140,7 @@ function scopedDocs(entries){
   })
 }
 const docs = computed(()=>scopedDocs(files.value))
+const intentWithTags = value => tagIntent(value, docs.value.flatMap(file=>file.tags||[]))
 
 // 旧页面可能仍显示已移动或已替换的文档。核对前后不改动用户看到的选择。
 async function checkScope(){
@@ -175,7 +177,7 @@ const guidance=computed(()=>{
   if(mode.value==='chat')return '可以查工作安排，也可以起草日程或日志。写入前会请你确认。'
   if(!docs.value.length)return '当前范围没有可读文件，请换一个目录或在文件空间上传资料。'
   if(docs.value.length>60)return '一次可分析 1 至 60 份文件。请切换目录，或用「查找文件」缩小范围。'
-  return '输入问题，回答会标出原文出处。点开上方文件数量可核对资料。'
+  return '输入问题，回答会标出原文出处。试试“查找文件 #星桥”或“总结 #星桥 的资料”。'
 })
 const mustPreview=ref(false)
 const previewInvalid=computed(()=>mustPreview.value||preview.value!==null&&(!preview.value.length||preview.value.length>60))
@@ -199,6 +201,8 @@ function push(message){
   scroll()
 }
 const plan=ref(null)
+const tagPlan=computed(()=>exactTagQuery(plan.value?.keyword || ''))
+watch(tagPlan, exact=>{ if(exact)plan.value.related=false })
 const preview=ref(null)
 const connecting=computed(()=>['正在连接工作空间','正在更新文件列表'].includes(busy.value))
 const locked=computed(()=>!!busy.value||!!plan.value||!!pending.value)
@@ -210,7 +214,14 @@ watch([()=>plan.value?.keyword,()=>plan.value?.related],()=>{
 })
 watch([plan,pending],()=>{if(!busy.value)focusEditor()})
 const modelLabel=computed(()=>mode.value==='docs'&&!useModel.value?'原文检索':model.value||'未配置模型')
+function taggedDocs(tags){
+  return docs.value.filter(f=>matchesTags(f,tags)).map(f=>({
+    ...f,hit:{locator:'标签',excerpt:f.tags.filter(t=>hasTag(tags,t)).map(t=>'#'+t).join(' ')}
+  }))
+}
+const noTagMatches='当前范围没有同时包含这些标签的文件，请核对标签名和资料范围。'
 async function findDocs(term,related=false){
+  if(exactTagQuery(term))return taggedDocs(queryTags(term))
   const q=term.trim().toLowerCase()
   if(!q)return docs.value
   if(related){
@@ -233,9 +244,13 @@ async function preparePlan(){
     return
   }
   await run('正在规划检索步骤',async()=>{
-    const r=useModel.value?await http.post('/library/plan',{question},config()):{
-      title:question,keyword:question.match(/「([^」]+)」/)?.[1]||'',mode:question.includes('报告')?'report':question.includes('总结')?'summary':'ask',
-      activity:/日程|日志/.test(question),modelPlanned:false
+    const {tags,query}=intentWithTags(question)
+    // Plan a tag lookup locally. The model must never reinterpret it as a broader text search.
+    const r=useModel.value&&!tags.length?await http.post('/library/plan',{question},config()):{
+      title:query||'总结这些资料',
+      keyword:tags.length?tags.map(t=>'#'+t).join(' '):question.match(/「([^」]+)」/)?.[1]||'',
+      mode:query.includes('报告')?'report':!query||/总结|概括|摘要/.test(query)?'summary':'ask',
+      activity:/日程|日志/.test(query),modelPlanned:false
     }
     plan.value={...r,question,related:false}
     scroll()
@@ -260,7 +275,8 @@ async function previewMatches(){
   await run('正在核对命中范围',async()=>{
     const matches=await planMatches(p)
     mustPreview.value=!matches.length||matches.length>60
-    preview.value=matches.map(f=>({id:f.id,revision:f.revision,path:pathById.value.get(f.id),locator:f.hit?.locator}))
+    preview.value=matches.map(f=>({id:f.id,revision:f.revision,path:pathById.value.get(f.id),
+      locator:f.hit?.locator==='标签'?'标签 '+f.hit.excerpt:f.hit?.locator}))
   })
 }
 async function executePlan(){
@@ -276,6 +292,7 @@ async function executePlan(){
       mustPreview.value=true
       throw Error('命中文件或版本已变化，请重新预览后执行。')
     }
+    if(!found.length&&tagPlan.value)throw Error(noTagMatches)
     if(!found.length||found.length>60)throw Error('找到 '+found.length+' 份资料，请调整关键词或选择 1 至 60 份文件。')
     plan.value=null
     input.value=''
@@ -545,16 +562,18 @@ function send(){
       return
     }
     const intent=q.replace(/^(请帮我|帮我|请|给我)/,'').trim()
+    const {tags,query}=intentWithTags(intent)
     const search=intent.match(/^(?:语义搜索|语义检索|查找|搜索|找一下|找(?!回))(?:文件)?[：:\s]*(.*)$/)
-    const fileIntent=/^(?:总结|概括|生成.*报告|分类建议|给出分类|归类|文件摘要)/.test(intent)
-    if(mode.value==='chat'&&fileIntent){
+    const lookup=search||tags.length&&!query
+    const fileIntent=tags.length||/^(?:总结|概括|生成.*报告|分类建议|给出分类|归类|文件摘要)/.test(intent)
+    if(mode.value==='chat'&&fileIntent&&!lookup){
       mode.value='docs'
       input.value=q
       await syncScope()
       push({text:'请核对上方资料范围，再发送一次。'})
       return
     }
-    if(mode.value==='chat'&&!search&&!fileIntent){
+    if(mode.value==='chat'&&!lookup&&!fileIntent){
       if(!model.value)throw Error('未配置对话模型，可使用业务指令或切换到问文件。')
       busy.value='正在思考'
       const r=await http.post('/library/chat',{question:q,context:history},config())
@@ -569,21 +588,23 @@ function send(){
     await checkScope()
     requireCurrentScope()
     if(focus.value&&!selected.value&&!target.value){focus.value='selection';picked.value=[];throw Error('所选资料已变更，请重新选择。')}
-    const location=space.value.name+' / '+scopeLabel.value
-    if(search){
-      const term=search[1].trim().toLowerCase()
-      const matches=await findDocs(term,/^语义/.test(intent))
-      push({text:location+'\n找到 '+matches.length+' 份文件'+(matches.length>20?'，仅显示前 20 份':''),
+    const location=space.value.name+' / '+scopeLabel.value+(tags.length?' · '+tags.map(t=>'#'+t).join(' '):'')
+    if(lookup){
+      const matches=tags.length?taggedDocs(tags):await findDocs(search[1],/^语义/.test(intent))
+      requireCurrentScope()
+      push({text:location+'\n找到 '+matches.length+' 份文件'+(matches.length>20?'，仅显示前 20 份':'')+
+        (!matches.length&&tags.length?'。'+noTagMatches:''),
         matches:matches.slice(0,20),space:key.value})
       return
     }
-    const op=/^(?:分类建议|给出分类|归类)/.test(intent)?'classify':/生成.*报告/.test(intent)?'report':/^(总结|概括|文件摘要)/.test(intent)?'summary':'ask'
-    const chosen=docs.value
-    if(selected.value&&chosen.length!==picked.value.length)throw Error('选中的文件有变动，请重新选择。')
+    const op=/^(?:分类建议|给出分类|归类)/.test(query)?'classify':/生成.*报告/.test(query)?'report':/^(总结|概括|文件摘要)/.test(query)?'summary':'ask'
+    if(selected.value&&docs.value.length!==picked.value.length)throw Error('选中的文件有变动，请重新选择。')
+    const chosen=tags.length?taggedDocs(tags):docs.value
+    if(!chosen.length&&tags.length)throw Error(noTagMatches)
     if(!chosen.length||chosen.length>60)throw Error('请在「问文件」中选择含 1 至 60 份文档的范围。')
     if(op==='classify'&&(chosen.length!==1||!useModel.value))throw Error('请在「问文件」中选择一份文件并启用模型，再发送「分类建议」。')
     busy.value='正在阅读 '+chosen.length+' 份文件'
-    const req={ids:chosen.map(f=>f.id),mode:op,query:q.slice(0,300),graph:true,hybrid:true,useModel:useModel.value}
+    const req={ids:chosen.map(f=>f.id),mode:op,query:(tags.length?query:q).slice(0,300),graph:true,hybrid:true,useModel:useModel.value}
     const r=await http.post('/library/'+key.value+'/generate',req,config())
     push({...r,location,...resultTarget(),download:true,report:op==='report',
       savable:op==='summary'||op==='report'})
@@ -633,7 +654,7 @@ function send(){
         </button>
         <span class="model-choice">
           <label><input v-model="useModel" type="checkbox" :disabled="!model||locked">使用模型</label>
-          <HelpTip label="使用模型" text="开启后，将相关正文片段交给上方模型辅助分析。关闭后，问答和摘要使用原文摘录，分类建议需要先开启模型。"/>
+          <HelpTip label="使用模型" text="开启后，发送问题或执行计划时会把相关原文片段交给上方模型。关闭后，问答和摘要使用原文摘录。查找 #标签 在本地完成。问句可写“会议地点在哪里？ #星桥 #联调会”，含空格的标签可写「#测试 A」。"/>
         </span>
       </div>
       <div v-if="showScope" class="paths" aria-label="当前范围内的资料">
@@ -662,7 +683,7 @@ function send(){
           <small>{{m.reasons?.[j]}}</small><br>{{s.body}}<br>
           <SourceContext :source="s" :space="m.space"/></p>
         </details>
-        <button v-for="f in m.matches" :key="f.id" class="link" :disabled="locked||key!==m.space" @click="mode='docs';followingPage=false;focus=f.id;field?.focus()">{{(key===m.space&&pathById.get(f.id))||f.name}} · {{f.hit?.locator||f.category}} · 选用</button>
+        <button v-for="f in m.matches" :key="f.id" class="link" :disabled="locked||key!==m.space||!docs.some(doc=>doc.id===f.id)" @click="mode='docs';followingPage=false;focus=f.id;field?.focus()">{{(key===m.space&&pathById.get(f.id))||f.name}} · {{f.hit?.locator||f.category}}{{f.hit?.locator==='标签'?' '+f.hit.excerpt:''}} · 选用</button>
         <div v-if="m.engine||m.route||m.download" class="tools">
           <small>{{m.retrieval}} {{m.engine}}</small>
           <button v-if="m.route" @click="openResult(m.route)">前往查看</button>
@@ -674,23 +695,26 @@ function send(){
     </div>
     <div v-if="plan" class="confirm steps">
       <div class="plan-heading"><b>{{plan.modelPlanned?'模型规划':'任务预览'}}</b>
-        <HelpTip label="检索范围" text="只在下方列出的资料范围内检索。留空时使用全部所选文件，填写关键词后可先预览命中项。执行计划只会生成回复，不会自动保存。"/>
+        <HelpTip label="检索范围" text="只在下方范围内检索。留空使用全部所选文件，输入 #标签 精确筛选，多个标签用空格隔开。标签只限定范围，回复依据原文，不会自动保存。"/>
       </div>
       <div class="scope-name">{{space?.name}} / {{selected && folder?.path ? folder.path + ' / ' : ''}}{{scopeLabel}}（{{docs.length}} 份）</div>
       <fieldset :disabled="!!busy">
         <legend>1　检索资料</legend>
         <label>关键词<input ref="planField" v-model="plan.keyword" maxlength="120" placeholder="留空使用全部所选资料"></label>
-        <label><input type="checkbox" v-model="plan.related" :disabled="!plan.keyword.trim()">按含义检索关键词</label>
+        <label><input type="checkbox" v-model="plan.related" :disabled="tagPlan||!plan.keyword.trim()">按含义检索关键词</label>
+        <small v-if="tagPlan">仅匹配已确认的标签。多个标签需同时满足。</small>
         <div v-if="preview" class="paths">
           <strong>命中 {{preview.length}} 份文件</strong>
           <div v-for="f in preview" :key="f.id">{{f.path}} {{f.locator}}</div>
-          <small v-if="!preview.length||preview.length>60">调整关键词，使结果在 1 至 60 份之间。</small>
+          <small v-if="!preview.length&&tagPlan">{{ noTagMatches }}</small>
+          <small v-else-if="!preview.length||preview.length>60">调整关键词，使结果在 1 至 60 份之间。</small>
         </div>
       </fieldset>
       <fieldset :disabled="!!busy">
         <legend>2　分析与输出</legend>
         <label>方式<select v-model="plan.mode"><option value="ask">问答</option><option value="summary">摘要</option><option value="report">报告</option></select></label>
         <label>主题<input v-model="plan.title" maxlength="300"></label>
+        <label v-if="model"><input type="checkbox" v-model="useModel">执行时将相关原文发送给 {{model}}</label>
         <label><input type="checkbox" v-model="plan.activity">附上本人关联日程与日志</label>
       </fieldset>
       <p v-if="planError" class="error" role="alert">{{planError}}</p>

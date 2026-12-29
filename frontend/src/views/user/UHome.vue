@@ -7,7 +7,7 @@
         <h1>文件与知识工作台</h1>
         <form role="search" @submit.prevent="go('', keyword)">
           <el-icon><Search/></el-icon>
-          <input type="search" aria-label="检索个人文件" maxlength="120" placeholder="文件名、分类或正文" v-model.trim="keyword">
+          <input type="search" aria-label="检索个人文件" maxlength="120" placeholder="文件名、正文或 #标签" v-model.trim="keyword">
           <button type="submit">检索</button>
         </form>
       </div>

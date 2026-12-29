@@ -1,0 +1,142 @@
+// Only confirmed metadata belongs here. Suggestions and evidence never join this index.
+export const MAX_TAGS = 12
+
+export function normalizeTag(raw) {
+  if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(raw)) throw Error('标签不能含换行或控制字符')
+  const tag = raw.normalize('NFKC').trim().replace(/^#/, '').trim()
+  if (!tag || [...tag].length > 24) throw Error('每个标签限 1 至 24 个字符')
+  if (/[#,;、|]/.test(tag)) throw Error('标签内不能有井号、逗号、分号、顿号或竖线')
+  return tag
+}
+
+// Fold one code point at a time to mirror Java equalsIgnoreCase, including final sigma.
+// Multi-letter expansions (ß → SS) must not collapse distinct labels.
+export function tagKey(tag) {
+  return [...tag.normalize('NFKC').trim()].map(char => {
+    const upper = char.toUpperCase()
+    return ([...upper].length === 1 ? upper : char).toLowerCase().replace(/^i\u0307$/, 'i')
+  }).join('')
+}
+
+export function distinctTags(tags) {
+  const unique = new Map()
+  for (const tag of tags) {
+    const key = tagKey(tag)
+    if (!unique.has(key)) unique.set(key, tag)
+  }
+  return [...unique.values()]
+}
+
+export function addTags(tags, values) {
+  const result = distinctTags([...tags, ...values.map(normalizeTag)])
+  if (result.length > MAX_TAGS) throw Error('每份文件最多 12 个标签，请先移除部分标签')
+  return result
+}
+
+// Preview and submission share the uncommitted last token, including pasted CSV.
+export function draftTags(tags, pending) {
+  if (!pending.trim()) return { tags }
+  try {
+    const values = pending.split(/[,，]/).filter(value => value.trim())
+    if (!values.length) throw Error('请输入标签名')
+    const next = addTags(tags, values)
+    return { tags: next, duplicate: next.length < tags.length + values.length }
+  } catch (e) {
+    return { tags, error: e.message }
+  }
+}
+
+export function hasTag(tags, tag) {
+  const key = tagKey(tag)
+  return tags.some(value => tagKey(value) === key)
+}
+export const matchesTags = (file, tags) => tags.every(tag => hasTag(file.tags || [], tag))
+
+// Space lists are ordered by recent update. Preserve the first display spelling.
+export function tagIndex(files) {
+  const index = new Map()
+  for (const file of files) {
+    if (file.kind === 'folder') continue
+    for (const tag of file.tags || []) {
+      const key = tagKey(tag)
+      if (!index.has(key)) index.set(key, { key, tag, ids: new Set() })
+      index.get(key).ids.add(file.id)
+    }
+  }
+  return [...index.values()]
+}
+
+export const exactTagQuery = text => text.normalize('NFKC').trimStart().startsWith('#')
+
+// Preserve spaces inside a tag. A new hash after whitespace starts another filter.
+export function queryTags(term) {
+  if (!exactTagQuery(term)) return []
+  return distinctTags(term.normalize('NFKC').trim().split(/\s+(?=#)/u).map(normalizeTag))
+}
+
+// In free-form questions, a space may belong to a label or start the question.
+// Prefer an exact saved label. Only split at explicit command or question wording,
+// never at the first matching prefix. Quoted names and direct lookups are literal.
+function intentLabel(raw, known, quoted, questionMark) {
+  const full = raw.trim()
+  if (quoted || hasTag(known, full)) return full
+  const command = full.match(/\s+(?=的(?:资料|文件|文档|.*报告)|生成|并|关于)/u)
+  if (command) return full.slice(0, command.index)
+  const question = full.match(/\s+(?=\S*(?:什么|哪[里个些天次儿]|如何|是否|何时|多少|谁|几[点日月份]|怎样|怎么|为何|原因|[吗呢])\S*$)/u)
+  if (question) return full.slice(0, question.index)
+  if (questionMark) {
+    const sentence = full.match(/\s+(?=[\p{Script=Han}]{3,}$)/u)
+    if (sentence) return full.slice(0, sentence.index)
+  }
+  return full.replace(/的(?:资料|文件|文档|(?:专题|课程结课|结课|项目验收)?报告)$/u, '')
+}
+
+export function tagIntent(text, known = []) {
+  const normalized = text.normalize('NFKC')
+  const direct = normalized.match(/^(?:请帮我|帮我|请|给我)?\s*(?:语义搜索|语义检索|查找|搜索|找一下|找)(?:文件)?[:\s]*(#.*)$/u)
+  if (direct) return { tags: queryTags(direct[1]), query: normalized.slice(0, -direct[1].length).trim() }
+  const tags = []
+  const cleaned = normalized.replace(/(?<![a-zA-Z0-9_])#([^#「」“”",、;。!?\n)]*)/gu,
+    (match, raw, index) => {
+      const quote = { '「': '」', '“': '”', '"': '"' }[normalized[index - 1]]
+      const end = normalized[index + match.length]
+      const tag = intentLabel(raw, known, !!quote && end === quote, end === '?')
+      if (!tag) throw Error('请在井号后输入完整的标签名')
+      tags.push(normalizeTag(tag))
+      return raw.trimStart().slice(tag.length)
+    })
+  if (!tags.length) return { tags, query: text }
+  if (cleaned.replace(/[a-zA-Z0-9_]#/g, '').includes('#')) throw Error('多个标签请用空格分开，例如 #项目 #验收')
+  const query = cleaned.replace(/[「“"]\s*[」”"]/g, '').replace(/\s+/g, ' ').trim()
+    .replace(/^(总结|概括|文件摘要) ?的(?=资料|文件|文档)/u, '$1这些')
+    .replace(/^生成 ?的(?=.*报告)/u, '生成')
+  return { tags: distinctTags(tags), query }
+}
+
+export function tagDelta(before, after) {
+  return {
+    add: after.filter(tag => !hasTag(before, tag)),
+    remove: before.filter(tag => !hasTag(after, tag))
+  }
+}
+
+// Reapply only the user's own additions/removals, never a stale full replacement.
+// Allow an over-limit draft after a merge so the user can resolve it explicitly.
+export function applyTagDelta(tags, { add, remove }) {
+  return distinctTags([...tags.filter(tag => !hasTag(remove, tag)), ...add])
+}
+
+export function tagChanges(rows) {
+  const changes = []
+  for (const { file, tags } of rows) {
+    if (!file.editable || file.kind === 'folder') continue
+    if (tags.length > MAX_TAGS) throw Error('「' + file.name + '」将超过 12 个标签，请减少标签')
+    const { id, revision, tagVersion } = file
+    if (JSON.stringify(tags) !== JSON.stringify(file.tags || [])) {
+      if (!Number.isInteger(tagVersion)) throw Error('缺少标签版本，请重新加载文件')
+      changes.push({ id, revision, tagVersion, tags })
+    }
+  }
+  if (changes.length > 60) throw Error('每次最多编辑 60 份文件')
+  return changes
+}
