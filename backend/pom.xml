@@ -20,6 +20,8 @@
   <properties>
     <!-- Docker Desktop 的 dockerDesktopLinuxEngine 管道需要 1.20+，Boot 3.2 自带 1.19 认不到 -->
     <testcontainers.version>1.21.3</testcontainers.version>
+    <!-- Commons Compress 1.27.1 writes container archives using ArrayFill. -->
+    <commons-lang3.version>3.17.0</commons-lang3.version>
     <java.version>17</java.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <mybatis-plus.version>3.5.7</mybatis-plus.version>

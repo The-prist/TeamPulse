@@ -6,6 +6,8 @@ import com.teampulse.module.user.entity.User;
 import com.teampulse.module.user.mapper.UserMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -86,13 +88,23 @@ class TeamPulseIntegrationTest {
 
     // ---------------------------------------------------------------- 工具
 
+    @BeforeEach
+    void useJdkHttpClient() {
+        // HttpURLConnection throws HttpRetryException for a streamed POST with a 401 response.
+        rest.getRestTemplate().setRequestFactory(new JdkClientHttpRequestFactory());
+    }
+
     private JsonNode post(String path, Object body, String token) {
+        return send(HttpMethod.POST, path, body, token);
+    }
+
+    private JsonNode send(HttpMethod method, String path, Object body, String token) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         if (token != null) {
             headers.setBearerAuth(token);
         }
-        ResponseEntity<String> res = rest.exchange(path, HttpMethod.POST,
+        ResponseEntity<String> res = rest.exchange(path, method,
                 new HttpEntity<>(body, headers), String.class);
         return parse(res);
     }
@@ -154,7 +166,25 @@ class TeamPulseIntegrationTest {
     // ---------------------------------------------------------------- 用例
 
     @Test
-    @DisplayName("空库启动：Flyway 执行 V1~V8，建出 21 张表")
+    @DisplayName("新注册员工无需工号即可查看本人考勤和补卡申请，不能读取管理规则")
+    void registeredEmployeeCanLoadAttendance() {
+        String username = "attendance_new";
+        String password = "It@New2026";
+        JsonNode registered = post("/api/v1/auth/register", Map.of(
+                "username", username, "password", password, "email", username + "@example.invalid"), null);
+        assertThat(registered.path("_status").asInt()).isEqualTo(200);
+        String token = login(username, password);
+        assertThat(get("/api/v1/auth/me", token).path("data").path("role").asText()).isEqualTo("employee");
+        for (String path : new String[]{"/api/v1/attendance/my", "/api/v1/makeup/mine?page=1&size=20"}) {
+            JsonNode result = get(path, token);
+            assertThat(result.path("_status").asInt()).as(path).isEqualTo(200);
+            assertThat(result.path("code").asInt(-1)).as(path).isZero();
+        }
+        assertThat(get("/api/v1/attendance/rule", token).path("_status").asInt()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("空库迁移后管理员可登录且健康检查正常")
     void flywayRunsOnEmptyDatabase() {
         String token = login("admin", ADMIN_PASSWORD);
         assertThat(token).isNotBlank();
@@ -191,7 +221,7 @@ class TeamPulseIntegrationTest {
         assertThat(first).as("应有演示设备").isNotNull();
         String sn = first.path("deviceSn").asText();
         // 设备密钥只在注册/轮换时可见，这里用列表接口拿不到 → 直接用管理员轮换一次拿新密钥
-        JsonNode rotated = post("/api/v1/devices/" + first.path("id").asInt() + "/secret", Map.of(),
+        JsonNode rotated = send(HttpMethod.PUT, "/api/v1/devices/" + first.required("id").asLong() + "/secret", Map.of(),
                 login("admin", ADMIN_PASSWORD));
         assertThat(rotated.get("_status").asInt()).isEqualTo(200);
         String secret = rotated.path("data").path("secret").asText();
