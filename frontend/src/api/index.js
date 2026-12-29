@@ -173,6 +173,7 @@ export const captchaApi = {
 }
 
 export const skyApi = {
-  context: (params) => http.get('/public/sky-context', { params }),
+  // 天气是登录卡的可选信息，失败与重试只在卡内提示。
+  context: (params) => http.get('/public/sky-context', { params, silent: true }),
   regions: () => http.get('/public/regions'),
 }

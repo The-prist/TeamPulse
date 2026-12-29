@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve, dirname, basename } from 'node:path'
 import assert from 'node:assert/strict'
 
-const origin = 'http://127.0.0.1:18993'
+const origin = process.env.BASE || 'http://127.0.0.1:18993'
+assert.equal(new URL(origin).hostname, '127.0.0.1', 'Only run with local demo accounts on loopback')
 const [admin, password, member, secret] = ['ADMIN_USER','ADMIN_PASS','DEMO_USER','DEMO_PASS'].map(k=>process.env[k])
 assert(admin && password && member && secret,'Missing local demo account variables')
 const output=resolve(process.argv[2] || 'ux-results')
@@ -59,8 +60,13 @@ const setup = async (round,width,touch) => {
       await snap('login')
       await button('忘记密码？').click()
       await button('返回登录').click()
-      await button('天气').click()
-      await page.locator('.weather-back').click()
+      await page.locator('.login-sky').waitFor()
+      assert.equal(await page.locator('.login-panel').count(), 1)
+      await button('展开天空预览').click()
+      await page.getByLabel('模拟天气').selectOption('snow')
+      await button('恢复实时').click()
+      await button('收起天空预览').click()
+      assert(await page.locator('.login-sky').isVisible())
       await page.getByPlaceholder('请输入用户名',{exact:true}).fill(admin)
       await page.getByPlaceholder('请输入密码',{exact:true}).fill(password)
       await page.locator('.submit-btn').click()

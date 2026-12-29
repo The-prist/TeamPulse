@@ -16,7 +16,7 @@
   星星仍然是「各自小矩形内漂浮 + 鼠标吸引 + 绝不越界」，透明度按太阳高度角整体渐变。
 -->
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 // 矢量云素材（SVG 原文）：运行时按「时段 × 天气」重上色，因此不需要为每种天气准备素材
 import cloud1Raw from '@/assets/sky/cloud-1.svg?raw'
@@ -41,6 +41,8 @@ import {
   skyPhase,
   starDim,
   sunDim,
+  weatherBucket,
+  weatherIntensity,
 } from '@/utils/skyWeather'
 
 const CLOUD_RAW = [cloud1Raw, cloud2Raw, cloud3Raw, cloud4Raw, cloud5Raw, cloud6Raw, cloud7Raw]
@@ -86,6 +88,7 @@ import {
 
 const canvasRef = ref(null)
 const props = defineProps({
+  panel: { type: HTMLElement, default: null },
   density: { type: Number, default: 8200 },
   attractR: { type: Number, default: 185 },
 })
@@ -96,15 +99,17 @@ let running = false
 let last = 0
 let width = 0
 let height = 0
-let dpr = 1
 
 /* 时间：previewHour 为 null 时跟随实时北京时间 */
 const previewHour = ref(null)
 const clock = ref('')
 const phaseText = ref('')
 const sunInfo = ref('')
-const dragging = ref(false)
-const collapsed = ref(false)
+const previewRef = ref(null)
+const toggleRef = ref(null)
+const collapsed = ref(true)
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+const reduced = ref(motionQuery.matches)
 
 let stars = []
 const cloudsVisible = ref(0)
@@ -151,10 +156,10 @@ let flashTimer = 0
 /* ---- 积水 / 积雪 ---- */
 const overlayRef = ref(null)
 let octx = null
-let owidth = 0
-let oheight = 0
+let overlayPainted = false
 /** 登录卡片在天空坐标系里的位置（用于「水涨到卡片下沿」「卡片上方积雪」） */
-let cardBox = { left: 0, top: 0, right: 0, bottom: 0, width: 0, radius: 18 }
+let cardBox = null
+let depthLimit = 0
 /** 堆积进度 0~1 */
 let accum = 0
 /** 当前堆积类型：rain / snow / '' */
@@ -167,7 +172,6 @@ let waterPhase = 0
 let bandOffset = 0
 const rand = (a, b) => a + Math.random() * (b - a)
 const clamp01 = (v) => Math.max(0, Math.min(1, v))
-const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
 
 /* ------------------------------------------------------------------ 建模 */
 
@@ -301,6 +305,8 @@ function buildClouds() {
 
   cloudList.value = list
   cloudEls.length = 0
+  // 新 img 要在 Vue 提交后定位，静态模式下也不会叠在左上角。
+  nextTick(() => stepClouds(0))
 }
 
 /** 给一朵云换新形象，并从左侧重新进场 */
@@ -327,7 +333,7 @@ function respawnCloud(c) {
 /* ------------------------------------------------------------------ 雨 / 雪 / 雾 / 雷电 */
 
 function weatherParticleCount(bucket) {
-  const area = (width * height) / (1440 * 900)
+  const area = Math.min(4, Math.max(0.16, (width * height) / (1440 * 900)))
   const factor = INTENSITY_FACTOR[skyStore.intensity] || INTENSITY_FACTOR[2]
   if (bucket === 'rain' || bucket === 'thunder') {
     return Math.round(200 * factor.particles * area)
@@ -348,6 +354,20 @@ function rebuildParticles(bucket) {
   }
   flash = 0
   flashTimer = bucket === 'thunder' ? rand(2, 6) : 0
+}
+
+// 连续调整窗口时保留落点的相对位置，按新的可见面积补足粒子。
+function resizeParticles(oldWidth, oldHeight) {
+  if (!oldWidth || !oldHeight) return
+  for (const p of particles) {
+    p.x *= width / oldWidth
+    p.y *= height / oldHeight
+  }
+  const count = weatherParticleCount(currentWeatherBucket)
+  particles.length = Math.min(count, particles.length)
+  while (particles.length < count) particles.push(makeParticle(currentWeatherBucket, true))
+  // 水花的寿命不到一秒，重排时清除，避免悬在原来的水面。
+  splashes = []
 }
 
 function makeParticle(bucket, scatterY) {
@@ -374,23 +394,24 @@ function stepWeather(dt) {
   if (key !== particlesBucket) rebuildParticles(bucket)
 
   const k = Math.min(dt, 32) / 16.67
-  // 有积水/积雪时，雨滴打在表面上就消失并溅起水花
-  const hasAccum = accumKind === 'rain' && accum > 0.02
-  const hitY = hasAccum ? accumSurfaceY() : height + 30
+  const hasSurface = accumKind && accum > 0
+  const surfaceY = accumSurfaceY()
   for (const p of particles) {
     p.y += p.vy * k
     p.x += (p.vx + (p.sway ? Math.sin(p.sway + p.y * 0.02) * 0.5 : 0)) * k
-    if (p.y > hitY || p.x < -40) {
-      // 频率跟强度走：雨越大水花越多（0.02 → 0.06）
-      const splashRate = 0.08 * (skyStore.intensity || 1)
-      if (hasAccum && p.y > hitY && Math.random() < splashRate) spawnSplash(p.x, hitY)
-      const fresh = makeParticle(bucket, false)
-      Object.assign(p, fresh)
+    const bottom = p.y + (p.len || p.r)
+    // 只对靠近地面的雨雪求精确交点，与绘制共用同一条轮廓。
+    const landed = hasSurface && bottom >= surfaceY - 7 && bottom >= groundAt(p.x)
+    if (landed || p.y > height + 30 || p.x < -40 || p.x > width + 40) {
+      if (landed && k && accumKind === 'rain' && accum > 0.02 && Math.random() < 0.08 * skyStore.intensity) {
+        spawnSplash(p.x)
+      }
+      Object.assign(p, makeParticle(bucket, false))
     }
   }
 
   // 雷电：隔几秒闪一下
-  if (bucket === 'thunder') {
+  if (bucket === 'thunder' && !reduced.value) {
     flashTimer -= dt / 1000
     if (flashTimer <= 0) {
       flash = 1
@@ -402,21 +423,30 @@ function stepWeather(dt) {
   }
 }
 
-/** 量一下登录卡片的位置（换成别的布局也照样能用） */
+// 天空、降水和卡片都用 CSS 像素定位。登录警告、滚动或换行也会改变卡片边界。
 function measureCard() {
+  const panel = props.panel
   const canvas = canvasRef.value
-  const panel = document.querySelector('.login-panel')
-  if (!canvas || !panel) return
-  const a = canvas.getBoundingClientRect()
-  const b = panel.getBoundingClientRect()
-  cardBox = {
-    left: b.left - a.left,
-    top: b.top - a.top,
-    right: b.right - a.left,
-    bottom: b.bottom - a.top,
-    width: b.width,
-    radius: 18,
+  cardBox = null
+  if (panel && canvas) {
+    const a = canvas.getBoundingClientRect()
+    const b = panel.getBoundingClientRect()
+    if (b.width && b.height) {
+      cardBox = {
+        left: b.left - a.left,
+        top: b.top - a.top,
+        topVisible: b.top >= panel.parentElement.getBoundingClientRect().top - 0.5,
+        right: b.right - a.left,
+        bottom: b.bottom - a.top,
+        width: b.width,
+        radius: parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 0,
+      }
+    }
   }
+  // 正常高度以卡片下沿为界。高屏限制占比，短屏在表单滚动时仍能看见雨雪。
+  const gap = cardBox ? height - cardBox.bottom : 0
+  const minDepth = Math.min(28, height * 0.07)
+  depthLimit = Math.min(height * 0.2, width * 0.3, Math.max(minDepth, gap))
 }
 
 /** 涨满所需秒数：小雨 5 分钟、中雨 3 分钟、大雨 1 分半（雪同理） */
@@ -424,7 +454,7 @@ function accumSeconds() {
   return { 1: 300, 2: 180, 3: 90 }[skyStore.intensity] || 180
 }
 
-/** 堆积类型：雨/雷暴 → 水；雪 → 雪；其它 → 空（慢慢排干/融化） */
+/** 堆积类型：雨/雷暴 → 水；雪 → 雪；其它 → 空 */
 function currentAccumKind() {
   const b = currentWeatherBucket
   if (b === 'rain' || b === 'thunder') return 'rain'
@@ -432,10 +462,30 @@ function currentAccumKind() {
   return ''
 }
 
-/** 水面/雪面的 y 坐标（底部为 oheight） */
 function accumSurfaceY() {
-  const maxH = Math.max(8, oheight - cardBox.bottom)
-  return oheight - maxH * accum
+  return height - depthLimit * accum
+}
+
+function groundAt(x) {
+  const depth = depthLimit * accum
+  const y = height - depth
+  // 水位很浅时同步减小起伏，波谷始终在视口内。
+  const strength = Math.min(1, depth / 6)
+  if (accumKind === 'rain') {
+    const wave = Math.sin(x / 70 + waterPhase) * 1.4 + Math.sin(x / 23 - waterPhase * 1.7) * 0.6
+    return y + wave * strength
+  }
+  const dome = Math.sin(Math.PI * x / width) * 4 * accum
+  const bump = Math.sin(x / 58) * 1.2 + Math.sin(x / 130 + 1.4) * 1.6
+  return y - (dome + bump) * strength
+}
+
+// 始终包含最右端点，避免宽度不能整除步长时从最后一个采样点斜切到底边。
+function traceGround(offset = 0) {
+  octx.beginPath()
+  octx.moveTo(0, groundAt(0) + offset)
+  for (let x = 6; x < width; x += 6) octx.lineTo(x, groundAt(x) + offset)
+  octx.lineTo(width, groundAt(width) + offset)
 }
 
 function stepAccumulation(dt) {
@@ -446,15 +496,16 @@ function stepAccumulation(dt) {
     accum = 0
     splashes = []
     accumKind = kind
+    waterPhase = 0
   }
   if (!kind) return
+  if (kind === 'rain' && !reduced.value) waterPhase += dt * 0.0012
   accum = Math.min(1, accum + dt / (accumSeconds() * 1000))
 }
 
-function spawnSplash(x, y) {
+function spawnSplash(x) {
   splashes.push({
     x,
-    y,
     t: 0,
     life: rand(0.42, 0.58),
     r: rand(2.2, 4.4),
@@ -473,69 +524,59 @@ function stepSplashes(dt) {
 function drawAccumulation() {
   accumPercent.value = Math.round(accum * 100)
   if (!octx) return
-  // 每帧清空叠加层：否则水/雪会逐帧往上叠（越叠越厚），切走天气也擦不掉
-  octx.clearRect(0, 0, owidth, oheight)
-  if (accum <= 0.002) return
-  const kind = accumKind
-  if (!kind) return
+  // 干燥时只擦最后一帧。用实际的位图尺寸清空，分数缩放时右边缘也不留旧像素。
+  if (overlayPainted) {
+    octx.save()
+    octx.resetTransform()
+    octx.clearRect(0, 0, octx.canvas.width, octx.canvas.height)
+    octx.restore()
+  }
+  overlayPainted = accum > 0.002 && !!accumKind
+  if (!overlayPainted) return
 
   const surfaceY = accumSurfaceY()
+  const rain = accumKind === 'rain'
   octx.save()
+  const g = octx.createLinearGradient(0, surfaceY, 0, height)
+  // 随天空亮度平滑变色，压低底层云带的透出程度。
+  const light = clamp01((sunAlt + 7) / 16)
+  const tint = (night, day, alpha) => {
+    const channels = night.map((v, i) => Math.round(v + (day[i] - v) * light))
+    return 'rgba(' + channels.join(',') + ',' + alpha + ')'
+  }
+  if (rain) {
+    g.addColorStop(0, tint([55, 89, 124], [156, 194, 222], 0.82))
+    g.addColorStop(0.45, tint([32, 60, 93], [111, 157, 194], 0.89))
+    g.addColorStop(1, tint([14, 35, 63], [73, 122, 164], 0.96))
+  } else {
+    g.addColorStop(0, tint([182, 203, 228], [255, 255, 255], 0.97))
+    g.addColorStop(0.5, tint([137, 164, 197], [243, 249, 255], 0.98))
+    g.addColorStop(1, tint([89, 120, 161], [216, 232, 246], 0.98))
+  }
+  octx.fillStyle = g
+  traceGround()
+  octx.lineTo(width, height)
+  octx.lineTo(0, height)
+  octx.closePath()
+  octx.fill()
 
-  if (kind === 'rain') {
-    // ---- 水：自上而下的渐变 + 轻微波纹 + 与卡片下沿的弯月面
-    waterPhase += 0.02
-    const g = octx.createLinearGradient(0, surfaceY, 0, oheight)
-    g.addColorStop(0, 'rgba(163, 209, 238, 0.45)')
-    g.addColorStop(0.45, 'rgba(126, 178, 216, 0.55)')
-    g.addColorStop(1, 'rgba(88, 138, 184, 0.68)')
-    octx.fillStyle = g
-    octx.beginPath()
-    octx.moveTo(0, surfaceY)
-    for (let x = 0; x <= owidth; x += 8) {
-      const wave = Math.sin(x / 70 + waterPhase) * 1.4 + Math.sin(x / 23 - waterPhase * 1.7) * 0.6
-      octx.lineTo(x, surfaceY + wave)
-    }
-    octx.lineTo(owidth, oheight)
-    octx.lineTo(0, oheight)
-    octx.closePath()
-    octx.fill()
+  // 水面高光 / 雪层阴影
+  octx.strokeStyle = rain ? 'rgba(255, 255, 255, 0.4)' : 'rgba(176, 205, 229, 0.5)'
+  octx.lineWidth = rain ? 1.2 : 1.4
+  traceGround(rain ? 0 : 3)
+  octx.stroke()
 
-    // 水面高光
-    octx.strokeStyle = 'rgba(255, 255, 255, 0.4)'
-    octx.lineWidth = 1.2
-    octx.beginPath()
-    for (let x = 0; x <= owidth; x += 8) {
-      const wave = Math.sin(x / 70 + waterPhase) * 1.4
-      if (x === 0) octx.moveTo(x, surfaceY + wave)
-      else octx.lineTo(x, surfaceY + wave)
-    }
-    octx.stroke()
-
-    // 与卡片下沿接触的弯月面：两侧圆角高光 + 中间轻微下凹
-    if (accum > 0.35 && cardBox.width > 0) {
-      const left = cardBox.left
-      const right = cardBox.right
-      const midY = surfaceY + 2.4
-      octx.beginPath()
-      octx.moveTo(left, surfaceY - 2)
-      octx.quadraticCurveTo(left + 14, midY, left + 34, midY)
-      octx.lineTo(right - 34, midY)
-      octx.quadraticCurveTo(right - 14, midY, right, surfaceY - 2)
-      octx.strokeStyle = 'rgba(255, 255, 255, 0.45)'
-      octx.lineWidth = 1.6
-      octx.stroke()
-    }
-
+  if (rain) {
     // 水花：涟漪 + 水珠
     for (const sp of splashes) {
+      const y = groundAt(sp.x)
       const k = sp.t / sp.life
       const rr = sp.r + k * 20
       octx.globalAlpha = Math.pow(Math.max(0, 1 - k), 1.5) * 0.62
       octx.strokeStyle = 'rgba(240, 250, 255, 0.95)'
       octx.lineWidth = 1.3
       octx.beginPath()
-      octx.ellipse(sp.x, sp.y, rr, rr * 0.34, 0, 0, Math.PI * 2)
+      octx.ellipse(sp.x, y, rr, rr * 0.34, 0, 0, Math.PI * 2)
       octx.stroke()
 
       if (k < 0.45) {
@@ -546,109 +587,44 @@ function drawAccumulation() {
           const dx = Math.cos(ang) * (5 + k * 16)
           const dy = -Math.sin(ang) * (8 + k * 20) + k * k * 26
           octx.beginPath()
-          octx.arc(sp.x + dx, sp.y + dy, Math.max(0.5, 1.05 * (1 - k)), 0, Math.PI * 2)
+          octx.arc(sp.x + dx, y + dy, Math.max(0.5, 1.05 * (1 - k)), 0, Math.PI * 2)
           octx.fill()
         }
       }
     }
     octx.globalAlpha = 1
-  } else {
-    // ---- 雪：底部积雪（上表面平整、两端圆肩）+ 卡片上方积雪
-    const snowTop = (x) => {
-      // 中间略高、两端压低，整体接近水平 —— 雪堆比水面平整
-      const t = x / Math.max(1, owidth)
-      const dome = Math.sin(Math.PI * t) * 4 * accum
-      const bump = Math.sin(x / 58) * 1.2 + Math.sin(x / 130 + 1.4) * 1.6
-      return surfaceY - dome - bump
-    }
-
-    const g = octx.createLinearGradient(0, surfaceY, 0, oheight)
-    g.addColorStop(0, 'rgba(255, 255, 255, 0.97)')
-    g.addColorStop(0.5, 'rgba(243, 249, 255, 0.98)')
-    g.addColorStop(1, 'rgba(216, 232, 246, 0.98)')
-    octx.fillStyle = g
-    octx.beginPath()
-    octx.moveTo(0, snowTop(0))
-    for (let x = 0; x <= owidth; x += 6) octx.lineTo(x, snowTop(x))
-    octx.lineTo(owidth, oheight)
-    octx.lineTo(0, oheight)
-    octx.closePath()
-    octx.fill()
-
-    // 雪堆上部阴影（体积感）
-    octx.strokeStyle = 'rgba(176, 205, 229, 0.5)'
-    octx.lineWidth = 1.4
-    octx.beginPath()
-    for (let x = 0; x <= owidth; x += 6) {
-      if (x === 0) octx.moveTo(x, snowTop(x) + 3)
-      else octx.lineTo(x, snowTop(x) + 3)
-    }
-    octx.stroke()
-
-    // ---- 卡片上方积雪：沿卡片顶边（含圆角）生长，中间略厚
-    if (cardBox.width > 0) {
-      const thickness = 3 + 19 * accum
-      if (thickness > 1) {
-        const r = Math.min(cardBox.radius, cardBox.width / 2)
-        // 卡片顶边在某 x 处的 y（圆角处会往下弯）
-        const topEdgeAt = (x) => {
-          const dl = x - cardBox.left
-          const dr = cardBox.right - x
-          if (dl >= r && dr >= r) return cardBox.top
-          const d = dl < r ? r - dl : r - dr
-          return cardBox.top + (r - Math.sqrt(Math.max(0, r * r - d * d)))
-        }
-
-        const step = 3
-        const gs = octx.createLinearGradient(0, cardBox.top - thickness, 0, cardBox.top + 2)
-        gs.addColorStop(0, 'rgba(255, 255, 255, 1)')
-        gs.addColorStop(0.72, 'rgba(245, 250, 255, 1)')
-        gs.addColorStop(1, 'rgba(222, 236, 249, 1)')
-        octx.fillStyle = gs
-
-        octx.beginPath()
-        // 上沿：从中间往两侧略厚
-        let first = true
-        for (let x = cardBox.left; x <= cardBox.right; x += step) {
-          const t = (x - cardBox.left) / Math.max(1, cardBox.width)
-          const dome = Math.sin(Math.PI * t) * 2.6
-          const y = topEdgeAt(x) - thickness - dome
-          if (first) { octx.moveTo(x, y); first = false } else octx.lineTo(x, y)
-        }
-        // 下沿：回到卡片顶边（略微压进卡片 1px，避免缝隙）
-        for (let x = cardBox.right; x >= cardBox.left; x -= step) {
-          octx.lineTo(x, topEdgeAt(x) + 1)
-        }
-        octx.closePath()
-        octx.fill()
-
-        // 雪檐下沿淡阴影
-        octx.strokeStyle = 'rgba(146, 180, 212, 0.32)'
-        octx.lineWidth = 1
-        octx.beginPath()
-        let started = false
-        for (let x = cardBox.left + 4; x <= cardBox.right - 4; x += step) {
-          const y = topEdgeAt(x) + 0.6
-          if (!started) { octx.moveTo(x, y); started = true } else octx.lineTo(x, y)
-        }
-        octx.stroke()
-
-        // 雪面高光
-        octx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
-        octx.lineWidth = 1.1
-        octx.beginPath()
-        started = false
-        for (let x = cardBox.left + 6; x <= cardBox.right - 6; x += step) {
-          const t = (x - cardBox.left) / Math.max(1, cardBox.width)
-          const y = topEdgeAt(x) - thickness - Math.sin(Math.PI * t) * 2.6 + 1.6
-          if (!started) { octx.moveTo(x, y); started = true } else octx.lineTo(x, y)
-        }
-        octx.stroke()
-      }
-    }
+  } else if (cardBox?.topVisible) {
+    drawSnowCap(tint)
   }
-
   octx.restore()
+}
+
+// 雪檐沿着实际圆角延伸，放在卡片后面，即使视口高度不足也不遮挡输入。
+function drawSnowCap(tint) {
+  const { left, right, top, radius } = cardBox
+  const r = Math.min(radius, cardBox.width / 2)
+  const thickness = Math.min(20, height * 0.034, cardBox.width * 0.047, Math.max(0, top - 46)) * accum
+  if (thickness < 0.4) return
+  const g = octx.createLinearGradient(0, top - thickness, 0, top + 1)
+  g.addColorStop(0, tint([203, 220, 241], [255, 255, 255], 1))
+  g.addColorStop(0.72, tint([175, 197, 223], [245, 250, 255], 1))
+  g.addColorStop(1, tint([123, 151, 187], [222, 236, 249], 1))
+  octx.fillStyle = g
+  octx.beginPath()
+  octx.moveTo(left, top + r)
+  octx.quadraticCurveTo(left, top - thickness, left + r, top - thickness)
+  const span = cardBox.width - 2 * r
+  const cap = top - thickness
+  octx.bezierCurveTo(left + r + span * 0.17, cap - thickness * 0.38,
+    left + r + span * 0.32, cap + thickness * 0.16, left + r + span * 0.48, cap)
+  octx.bezierCurveTo(left + r + span * 0.66, cap - thickness * 0.24,
+    left + r + span * 0.77, cap + thickness * 0.18, right - r, cap)
+  octx.quadraticCurveTo(right, top - thickness, right, top + r)
+  octx.arcTo(right, top + 1, right - r, top + 1, r)
+  octx.lineTo(left + r, top + 1)
+  octx.arcTo(left, top + 1, left, top + r + 1, r)
+  octx.closePath()
+  octx.fill()
 }
 
 function drawWeather() {
@@ -1240,67 +1216,81 @@ function draw() {
 
 /* ------------------------------------------------------------------ 生命周期 */
 
-function resize() {
-  const el = canvasRef.value
-  if (!el) return
-  const rect = el.getBoundingClientRect()
-  const w = Math.max(1, rect.width)
-  const h = Math.max(1, rect.height)
-  const resized = Math.abs(w - width) > 2 || Math.abs(h - height) > 2
-  width = w
-  height = h
-  dpr = Math.min(window.devicePixelRatio || 1, 2)
-  el.width = Math.round(width * dpr)
-  el.height = Math.round(height * dpr)
-  ctx = el.getContext('2d')
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  cachedGradient = null
+function fitCanvas(el, pixelWidth, pixelHeight) {
+  if (el.width !== pixelWidth) el.width = pixelWidth
+  if (el.height !== pixelHeight) el.height = pixelHeight
+  const context = el.getContext('2d')
+  // 位图只能取整数，实际横纵比会与标称 DPR 差半个像素。
+  context.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0)
+  return context
+}
 
-  // 叠加层 canvas（积水/积雪）
-  const ov = overlayRef.value
-  if (ov) {
-    owidth = width
-    oheight = height
-    ov.width = Math.round(width * dpr)
-    ov.height = Math.round(height * dpr)
-    octx = ov.getContext('2d')
-    octx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  }
-  measureCard()
-
-  if (resized || !stars.length) buildStars()
-  if (resized || !cloudList.value.length) {
-    currentPhase = skyPhase(sunAlt)
+function syncSky(resized = false) {
+  refreshSky()
+  const phase = skyPhase(sunAlt)
+  if (resized || skyStore.bucket !== currentWeatherBucket || phase !== currentPhase) {
+    currentPhase = phase
     buildClouds()
   }
-  refreshSky()
+}
+
+function updateCard() {
+  measureCard()
+  drawAccumulation()
+}
+
+function resize() {
+  const el = canvasRef.value
+  if (!el || !overlayRef.value) return
+  const rect = el.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+  const oldWidth = width
+  const oldHeight = height
+  width = rect.width
+  height = rect.height
+  const resized = oldWidth !== width || oldHeight !== height
+  if (!resized) return updateCard()
+  measureCard()
+  buildStars()
+  resizeParticles(oldWidth, oldHeight)
   if (!nextEventAt) scheduleNextEvent(performance.now())
+  renderFrame(0, resized)
+}
+
+// 跨屏拖动可能只改变 DPR，连窗口事件和媒体查询都不会触发。
+// 复用已有的渲染节奏，不额外轮询，也不因 DPR 变化重置天气进度。
+let pixelRatio = 0
+function renderFrame(dt = 0, resized = false) {
+  if (!width || !height || !canvasRef.value || !overlayRef.value) return
+  const dpr = window.devicePixelRatio || 1
+  if (resized || dpr !== pixelRatio) {
+    pixelRatio = dpr
+    // 两张全屏画布共享同一分辨率。超大窗口也限制位图开销。
+    const ratio = Math.min(dpr, 2, Math.sqrt(12_000_000 / (width * height)))
+    const w = Math.max(1, Math.round(width * ratio))
+    const h = Math.max(1, Math.round(height * ratio))
+    ctx = fitCanvas(canvasRef.value, w, h)
+    octx = fitCanvas(overlayRef.value, w, h)
+    cachedGradient = null
+  }
+  syncSky(resized)
+  stepAccumulation(dt)
+  const motionDt = reduced.value ? 0 : dt
+  if (motionDt) {
+    stepStars(motionDt)
+    stepEvents(motionDt)
+    stepSplashes(motionDt)
+  }
+  stepClouds(motionDt)
+  stepWeather(motionDt)
   draw()
 }
 
 function loop(ts) {
   if (!running) return
-  const dt = last ? ts - last : 16.67
+  const dt = last ? Math.max(0, ts - last) : 0
   last = ts
-  refreshSky()
-
-  // 天气档位或时段变化 → 换云色并重建（含晴天的 0 朵）；放在主循环里，
-  // 因为拖时间滑块、切天气都不会触发 resize()
-  const wantBucket = skyStore.bucket
-  const wantPhase = skyPhase(sunAlt)
-  if (wantBucket !== currentWeatherBucket || wantPhase !== currentPhase) {
-    currentPhase = wantPhase
-    refreshCloudPalette()
-    buildClouds()
-  }
-
-  stepStars(dt)
-  stepClouds(dt)
-  stepEvents(dt)
-  stepWeather(dt)
-  stepAccumulation(dt)
-  stepSplashes(dt)
-  draw()
+  renderFrame(dt)
   raf = requestAnimationFrame(loop)
 }
 
@@ -1319,60 +1309,82 @@ function onLeave() {
   mouse.y = -9999
 }
 
-function onVisibility() {
-  if (document.hidden) {
-    running = false
-    cancelAnimationFrame(raf)
+let stillTimer
+function stopRendering() {
+  running = false
+  cancelAnimationFrame(raf)
+  window.clearInterval(stillTimer)
+}
+
+function startRendering() {
+  stopRendering()
+  if (document.hidden) return
+  last = performance.now()
+  renderFrame()
+  if (reduced.value) {
+    // 减少动态效果时冻结粒子、波纹和闪电，仍按实时时长更新时钟与堆积。
+    stillTimer = window.setInterval(() => {
+      const now = performance.now()
+      renderFrame(now - last)
+      last = now
+    }, 1000)
   } else {
-    // 回到前台：天气数据太久就刷新一次（切换标签页很久回来时很有用）
-    skyStore.refreshIfStale()
-    if (!running && !reduced()) {
-      running = true
-      last = 0
-      raf = requestAnimationFrame(loop)
-    }
+    running = true
+    raf = requestAnimationFrame(loop)
   }
+}
+
+function onMotionChange() {
+  reduced.value = motionQuery.matches
+  splashes = []
+  startRendering()
+}
+
+function onVisibility() {
+  if (!document.hidden) skyStore.refreshIfStale()
+  startRendering()
 }
 
 /* ------------------------------------------------------------------ 调试卡片交互 */
 
-const sliderValue = computed({
-  get: () => (previewHour.value === null ? Number(beijingHour().toFixed(2)) : previewHour.value),
-  set: (v) => { previewHour.value = Number(v) },
-})
+const isPreview = computed(() => previewHour.value !== null || skyStore.override !== 'auto'
+  || (intensityApplies.value && skyStore.intensityOverride !== 'auto'))
 
-/** 调试：手动指定天气档位（'auto' 跟随真实天气） */
+function closePreview() {
+  collapsed.value = true
+  toggleRef.value?.focus({ preventScroll: true })
+}
+
+function dismissOutside(event) {
+  if (!collapsed.value && !previewRef.value?.contains(event.target)) collapsed.value = true
+}
+
 function onWeatherChange(e) {
   skyStore.override = e.target.value
-  refreshCloudPalette()
-  buildClouds()
+  if (skyStore.override === 'auto' || !intensityApplies.value) skyStore.intensityOverride = 'auto'
 }
 
 /** 当前天气是否有降水（雨/雪/雷暴）——只有这时「大中小」才有意义 */
 const intensityApplies = computed(() => bucketHasIntensity(skyStore.bucket))
 
-/** 调试用：当前堆积百分比 */
+const localBucket = computed(() => weatherBucket(skyStore.weatherCode, skyStore.cloudCover))
+const localIntensity = computed(() => weatherIntensity(skyStore.weatherCode, skyStore.context?.precipitation))
+
+/** 当前堆积百分比 */
 const accumPercent = ref(0)
 
 /** 调试：手动指定降水强度（'auto' 用天气码/降水量推断） */
 function onIntensityChange(e) {
   skyStore.intensityOverride = e.target.value
-  buildClouds()
-}
-
-function onSliderInput(e) {
-  dragging.value = true
-  previewHour.value = Number(e.target.value)
-}
-
-function onSliderChange() {
-  dragging.value = false
 }
 
 function backToNow() {
+  // 恢复按钮马上会禁用，先把焦点还给开关，保留 Tab 和 Esc 的操作路径。
+  if (previewRef.value?.contains(document.activeElement)) toggleRef.value?.focus({ preventScroll: true })
   previewHour.value = null
-  cachedGradient = null
-  refreshSky()
+  skyStore.override = 'auto'
+  skyStore.intensityOverride = 'auto'
+  renderFrame()
 }
 
 function triggerEffect() {
@@ -1382,39 +1394,40 @@ function triggerEffect() {
 /** 外部（测试 / 控制台）调用：直接跳到某个小时 */
 function setHour(h) {
   previewHour.value = h === null ? null : Math.max(0, Math.min(24, Number(h)))
-  cachedGradient = null
-  refreshSky()
-  draw()
+  renderFrame()
 }
 
+// 天气接口与手动选城可能在动画暂停时更新，也要立即画一帧。
+watch([() => skyStore.bucket, () => skyStore.intensity, () => skyStore.cloudCover], () => renderFrame())
+
 let ro = null
-
 onMounted(() => {
-  // 预加载当前配色下的云图（data URI），加载完成后回填真实宽高比
   preloadCloudImages()
-
-  // 登录页一进来就取一次位置与天气；失败也只是回落多云，不影响渲染
-  // 每 10 分钟刷新一次天气（后端缓存也是 10 分钟）
   skyStore.startAutoRefresh()
-  skyStore.load().then(() => {
-    refreshCloudPalette()
-    preloadCloudImages()
-    buildClouds()
-  })
+  skyStore.load()
 
   resize()
-  ro = new ResizeObserver(() => resize())
+  ro = new ResizeObserver(resize)
   ro.observe(canvasRef.value)
+  watch(() => props.panel, (panel, _, onCleanup) => {
+    if (panel) {
+      const scroller = panel.parentElement
+      ro.observe(panel)
+      scroller?.addEventListener('scroll', updateCard, { passive: true })
+      onCleanup(() => {
+        ro.unobserve(panel)
+        scroller?.removeEventListener('scroll', updateCard)
+      })
+    }
+    updateCard()
+  }, { immediate: true, flush: 'post' })
   window.addEventListener('pointermove', onMove, { passive: true })
   window.addEventListener('pointerleave', onLeave, { passive: true })
   document.addEventListener('visibilitychange', onVisibility)
-
-  if (!reduced()) {
-    running = true
-    raf = requestAnimationFrame(loop)
-  } else {
-    draw()
-  }
+  document.addEventListener('pointerdown', dismissOutside)
+  document.addEventListener('focusin', dismissOutside)
+  motionQuery.addEventListener('change', onMotionChange)
+  startRendering()
 
   window.__tpLoginSky = {
     setHour,
@@ -1442,23 +1455,25 @@ onMounted(() => {
     },
     get accum() { return { kind: accumKind, value: Number(accum.toFixed(3)), percent: Math.round(accum * 100) } },
     get splashCount() { return splashes.length },
+    get particleCount() { return particles.length },
     /** 叠加层上还有多少非透明像素（验证切天气后画面是否真的被清掉） */
     overlayPixels() {
       if (!octx) return -1
-      const { data } = octx.getImageData(0, 0, owidth, oheight)
+      const { data } = octx.getImageData(0, 0, octx.canvas.width, octx.canvas.height)
       let n = 0
       for (let i = 3; i < data.length; i += 4) if (data[i] > 8) n++
       return n
     },
     setAccum(v) {
-      accum = Math.max(0, Math.min(1, Number(v) || 0))
+      syncSky()
       accumKind = currentAccumKind()
-      draw()
+      accum = accumKind ? clamp01(Number(v) || 0) : 0
+      splashes = []
+      renderFrame()
     },
     setWeather(bucket) {
       skyStore.override = bucket || 'auto'
-      refreshCloudPalette()
-      buildClouds()
+      renderFrame()
     },
     get __cloudImages() { return cloudImages.map((i) => (i ? { complete: i.complete, w: i.naturalWidth, h: i.naturalHeight, src: String(i.src).slice(0, 40) } : null)) },
     get starsVisible() { return starsVisible },
@@ -1476,9 +1491,13 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   skyStore.stopAutoRefresh()
-  running = false
-  cancelAnimationFrame(raf)
+  skyStore.override = 'auto'
+  skyStore.intensityOverride = 'auto'
+  stopRendering()
   ro?.disconnect()
+  motionQuery.removeEventListener('change', onMotionChange)
+  document.removeEventListener('pointerdown', dismissOutside)
+  document.removeEventListener('focusin', dismissOutside)
   window.removeEventListener('pointermove', onMove)
   window.removeEventListener('pointerleave', onLeave)
   document.removeEventListener('visibilitychange', onVisibility)
@@ -1502,26 +1521,19 @@ onBeforeUnmount(() => {
     />
   </div>
 
-  <!-- 积水/积雪层：要盖在登录卡片之上（z-index 高于卡片），只做展示不接收事件 -->
+  <!-- 与天空同尺寸，位于云层之后、登录面板下方。 -->
   <canvas ref="overlayRef" class="sky-accum" aria-hidden="true"></canvas>
 
-  <section class="debug-card" aria-label="天空预览设置">
-    <header class="dc-head">
-      <span class="dc-title">天空预览</span>
-      <span class="dc-right">
-        <span class="dc-clock">{{ clock }}</span>
-        <button
-          type="button"
-          class="dc-collapse"
-          :aria-label="collapsed ? '展开预览设置' : '折叠预览设置'"
-          :aria-expanded="!collapsed"
-          :title="collapsed ? '展开' : '折叠'"
-          @click="collapsed = !collapsed"
-        >{{ collapsed ? '▸' : '▾' }}</button>
-      </span>
-    </header>
+  <section ref="previewRef" class="debug-card" :class="{ collapsed }" aria-label="天空预览设置" @keydown.esc="closePreview">
+    <button ref="toggleRef" type="button" class="dc-collapse" :aria-expanded="!collapsed"
+      :aria-label="collapsed ? '展开天空预览' : '收起天空预览'" @click="collapsed = !collapsed">
+      <el-icon aria-hidden="true"><PartlyCloudy /></el-icon>
+      <span class="dc-title">{{ isPreview ? '预览中' : '天空预览' }}</span>
+      <span class="dc-clock">{{ clock }}</span>
+      <el-icon aria-hidden="true"><ArrowDown v-if="collapsed"/><ArrowUp v-else/></el-icon>
+    </button>
 
-    <div v-show="!collapsed" class="dc-row">
+    <div v-show="!collapsed" class="dc-row dc-solar">
       <span class="dc-phase">{{ phaseText }}</span>
       <span class="dc-sun">{{ sunInfo }}</span>
     </div>
@@ -1539,7 +1551,7 @@ onBeforeUnmount(() => {
     <div v-show="!collapsed" class="dc-row dc-weather">
       <span class="dc-weather-label">天气</span>
       <select class="dc-select" aria-label="模拟天气" :value="skyStore.override" @change="onWeatherChange">
-        <option value="auto">自动（{{ skyStore.bucketLabel }}）</option>
+        <option value="auto">自动（{{ BUCKET_LABEL[localBucket] }}）</option>
         <option v-for="b in BUCKETS" :key="b" :value="b">{{ BUCKET_LABEL[b] }}</option>
       </select>
     </div>
@@ -1554,7 +1566,7 @@ onBeforeUnmount(() => {
         :title="intensityApplies ? '降水强度' : '当前天气没有降水，强度不适用'"
         @change="onIntensityChange"
       >
-        <option v-if="intensityApplies" value="auto">自动（{{ INTENSITY_LABEL[skyStore.intensity] }}）</option>
+        <option v-if="intensityApplies" value="auto">自动（{{ INTENSITY_LABEL[localIntensity] }}）</option>
         <option v-else value="auto">不适用（{{ skyStore.bucketLabel }}）</option>
         <option v-if="intensityApplies" value="1">小</option>
         <option v-if="intensityApplies" value="2">中</option>
@@ -1568,10 +1580,9 @@ onBeforeUnmount(() => {
         min="0"
         max="24"
         step="0.25"
-        :value="sliderValue"
+        :value="previewHour ?? renderHour"
         aria-label="按小时预览天空"
-        @input="onSliderInput"
-        @change="onSliderChange"
+        @input="setHour($event.target.value)"
       />
       <div class="dc-ticks">
         <span>0</span><span>6</span><span>12</span><span>18</span><span>24</span>
@@ -1579,19 +1590,21 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-show="!collapsed" class="dc-actions">
-      <button type="button" class="dc-btn" @click="triggerEffect">触发动效</button>
-      <button type="button" class="dc-btn ghost" :disabled="previewHour === null" @click="backToNow">
-        回到现在
+      <button type="button" class="dc-btn" :disabled="reduced"
+        :title="reduced ? '已开启减少动态效果' : '白天放飞飞机，夜间划过流星'" @click="triggerEffect">触发动效</button>
+      <button type="button" class="dc-btn ghost" :disabled="!isPreview" @click="backToNow">
+        恢复实时
       </button>
     </div>
 
-    <p v-show="!collapsed" v-if="previewHour !== null" class="dc-hint">预览中：拖动滑块观察不同时刻，点「回到现在」恢复实时</p>
-    <p v-show="!collapsed" v-else class="dc-hint">跟随北京时间实时渲染</p>
+    <p v-show="!collapsed" v-if="isPreview" class="dc-hint">点「恢复实时」回到北京时间和当地天气</p>
+    <p v-show="!collapsed" v-else class="dc-hint">跟随北京时间和当地天气</p>
+    <p v-if="!collapsed && reduced" class="dc-hint">系统已开启减少动态效果</p>
   </section>
 </template>
 
 <style scoped>
-.login-sky {
+.login-sky, .sky-accum {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1599,13 +1612,6 @@ onBeforeUnmount(() => {
   display: block;
   pointer-events: none;
   z-index: 0;
-}
-
-.sky-accum {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
 }
 
 .cloud-layer {
@@ -1626,68 +1632,52 @@ onBeforeUnmount(() => {
 }
 
 .debug-card {
-  position: fixed;
-  left: 18px;
-  top: 18px;
-  z-index: 40;
-  width: 224px;
-  padding: 12px 14px 10px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: #0b2c2bd9;
-  max-height: calc(100dvh - 70px);
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  top: calc(16px + env(safe-area-inset-top));
+  z-index: 2;
+  box-sizing: border-box;
+  width: min(276px, calc(100% - 36px));
+  padding: 6px 14px 12px;
+  border-radius: 16px;
+  border: 1px solid #ffffff4a;
+  background: #0b2c2bef;
+  max-height: calc(100% - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   overflow: auto;
+  overscroll-behavior: contain;
   backdrop-filter: blur(10px);
-  box-shadow: 0 12px 32px -12px rgba(2, 6, 23, 0.7);
-  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 8px 24px -10px #06172e52;
+  color: #f5fffc;
   font-size: 12px;
   line-height: 1.5;
   user-select: none;
 }
-
-.dc-head {
+.debug-card.collapsed {
+  width: auto;
+  padding: 0 13px;
+  border-radius: 22px;
+  background: #0a2838ad;
+}
+.dc-collapse {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-
-.dc-title {
-  font-weight: 600;
-  letter-spacing: 0.4px;
-}
-
-.dc-right {
-  display: inline-flex;
   align-items: center;
   gap: 8px;
-}
-
-.dc-collapse {
-  width: 18px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 10px;
-  line-height: 1;
-  cursor: pointer;
+  width: 100%;
+  min-height: 38px;
   padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
 }
-
-.dc-collapse:hover {
-  background: rgba(255, 255, 255, 0.18);
-}
-
-.dc-clock {
-  font-size: 15px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: #ffe6a8;
-}
+.debug-card:not(.collapsed) .dc-collapse { margin-bottom: 8px; border-bottom: 1px solid #ffffff38; }
+.dc-collapse .el-icon:first-child { font-size: 18px; }
+.dc-collapse:hover { color: #b4f8e6; }
+.dc-clock { margin-left: auto; font-variant-numeric: tabular-nums; opacity: 0.9; }
+.debug-card :is(button, select, input):focus-visible { outline: 2px solid #b4f8e6; outline-offset: 2px; }
+.debug-card .dc-collapse:focus-visible { outline-offset: -2px; border-radius: 6px; }
 
 .dc-row {
   display: flex;
@@ -1728,12 +1718,12 @@ onBeforeUnmount(() => {
 
 .dc-select {
   flex: 1;
-  appearance: none;
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.28);
   color: #e8f1fb;
-  font-size: 11.5px;
-  padding: 3px 6px;
+  font-size: 13px;
+  min-height: 34px;
+  padding: 3px 8px;
   border-radius: 6px;
   outline: none;
   cursor: pointer;
@@ -1785,7 +1775,7 @@ onBeforeUnmount(() => {
 
 .dc-btn {
   flex: 1;
-  height: 28px;
+  height: 34px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.26);
   background: #087869;
@@ -1807,7 +1797,7 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.1);
 }
 
-.dc-btn.ghost:disabled {
+.dc-btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -1817,14 +1807,28 @@ onBeforeUnmount(() => {
   font-size: 11px;
   color: #c9e8df;
 }
-@media (max-width: 590px) {
+@container login (max-height: 650px) or (max-width: 590px) {
   .debug-card {
-    left: 12px;
-    top: 72px;
-    max-height: calc(100dvh - 270px);
+    left: max(12px, env(safe-area-inset-left));
+    top: calc(8px + env(safe-area-inset-top));
+    max-height: calc(100% - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
+  .dc-collapse { min-height: 34px; }
 }
-@media (max-height: 480px) and (min-width: 591px) {
-  .debug-card { max-height: calc(100dvh - 62px); }
+@container login (max-width: 739px) {
+  .dc-row.dc-weather {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: stretch;
+    vertical-align: top;
+    width: calc(50% - 4px);
+    gap: 2px;
+  }
+  .dc-weather + .dc-weather { margin-left: 8px; }
+  .dc-select { min-width: 0; padding-inline: 4px; }
+}
+@container login (max-width: 739px) and (max-height: 680px) {
+  .dc-solar, .dc-moon { display: none; }
+  .dc-hint { margin-top: 4px; }
 }
 </style>

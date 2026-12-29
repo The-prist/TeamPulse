@@ -1,109 +1,130 @@
 <template>
-  <main class="login-page">
-    <header class="login-top">
-      <div class="brand-lockup"><PulseMark aria-hidden="true"/>TeamPulse</div>
-      <nav aria-label="显示选项">
-        <button class="weather-toggle" type="button" @click="weatherOpen = true">
-          <el-icon aria-hidden="true"><PartlyCloudy /></el-icon>天气
-        </button>
-        <button class="theme-btn" type="button" :aria-label="themeLabel" :title="themeLabel" @click="toggleTheme">
-          <el-icon aria-hidden="true"><component :is="dark ? Sunny : Moon" /></el-icon>
-        </button>
-      </nav>
-    </header>
-
-    <section class="brand" aria-label="TeamPulse 文件与知识工作台">
-      <div class="brand-content">
-        <h2>文件与知识工作台</h2>
-        <p>整理团队文件，通过知识图谱发现资料之间的联系，从回答直接回到原文。</p>
-        <!-- 一组文件沿着图谱汇入同一个文件夹。 -->
-        <svg class="paper-graph" viewBox="0 0 510 340" fill="none" aria-hidden="true">
-          <defs>
-            <pattern id="tp-dots" width="22" height="22" patternUnits="userSpaceOnUse">
-              <circle cx="11" cy="11" r="1" fill="#b1e8d5" opacity=".23"/>
-            </pattern>
-            <linearGradient id="tp-folder" x1="174" y1="166" x2="316" y2="299" gradientUnits="userSpaceOnUse">
-              <stop stop-color="#36b69d"/><stop offset="1" stop-color="#0a806e"/>
-            </linearGradient>
-            <linearGradient id="tp-sheet" x1="186" y1="73" x2="283" y2="212" gradientUnits="userSpaceOnUse">
-              <stop stop-color="#fbfffb"/><stop offset="1" stop-color="#b7e8d8"/>
-            </linearGradient>
-          </defs>
-          <rect x="0" y="0" width="510" height="340" fill="url(#tp-dots)"/>
-          <g stroke="#7cdcc1" stroke-width="1.6" stroke-linejoin="round">
-            <path d="M56 102h43c20 0 16 42 39 42h45M48 251h21c30 0 27-41 56-41h38M341 116h27c21 0 17-53 43-53h28M331 224h42c27 0 25 47 52 47h22"/>
-            <path d="M119 128V69c0-22 16-22 30-22h25M392 90v48c0 22 13 23 31 23h36M371 224v53c0 19-8 26-31 26h-30" stroke-dasharray="4 6" opacity=".7"/>
-            <g fill="#103f3b">
-              <circle cx="119" cy="123" r="6"/><circle cx="393" cy="90" r="6"/>
-              <circle cx="371" cy="224" r="6"/><circle cx="92" cy="234" r="5"/>
-              <circle cx="174" cy="47" r="5"/><circle cx="459" cy="161" r="5"/>
-            </g>
-          </g>
-          <g fill="#f6bf72"><circle cx="48" cy="251" r="7"/><circle cx="310" cy="303" r="4"/><circle cx="119" cy="123" r="3"/></g>
-          <g transform="translate(29 75)" stroke="#bcf5de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect width="54" height="54" rx="15" fill="#16544f" stroke="#488779" stroke-width="1.5"/>
-            <path d="M17 14h14l6 6v20H17zM30 14v8h7M22 28h10M22 33h7"/>
-          </g>
-          <g transform="translate(413 36)" stroke="#ffe0ac" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect width="54" height="54" rx="15" fill="#234c42" stroke="#bfa574" stroke-width="1.5"/>
-            <path d="M26 12c-1 10-4 13-13 15 9 1 12 4 13 14 2-10 5-13 14-14-9-2-12-5-14-15ZM38 12v7m-3-3h6"/>
-          </g>
-          <g transform="translate(420 244)" stroke="#bcf5de" stroke-width="2" stroke-linecap="round">
-            <rect width="54" height="54" rx="15" fill="#16544f" stroke="#488779" stroke-width="1.5"/>
-            <path d="M17 34l9-14 10 14H17"/><g fill="#16544f"><circle cx="17" cy="34" r="4"/><circle cx="37" cy="34" r="4"/><circle cx="26" cy="19" r="4"/></g>
-          </g>
-          <path d="M139 126q0-11 11-11h64l18 17h114q11 0 11 11v115H139z" fill="#087969" stroke="#61cfb0" stroke-width="1.6"/>
-          <g transform="rotate(12 265 144)">
-            <rect x="204" y="62" width="127" height="155" rx="8" fill="#eeb36e"/>
-            <path d="M229 84h77m-77 13h49" stroke="#fff3d3" stroke-width="5" stroke-linecap="round"/>
-          </g>
-          <g transform="rotate(-9 233 143)">
-            <path d="M171 61q0-9 9-9h102l27 27v142H171z" fill="url(#tp-sheet)"/>
-            <path d="M282 52v22q0 5 5 5h22" fill="#73c6b3"/>
-            <path d="M192 85h55" stroke="#117967" stroke-width="7" stroke-linecap="round"/>
-            <path d="M192 108h94m-94 14h69m-69 14h82" stroke="#80bdb2" stroke-width="5" stroke-linecap="round"/>
-          </g>
-          <path d="M129 166q-2-13 12-13h70q7 0 14 7l10 10h109q10 0 13 10l15 80q2 13-12 13H160q-10 0-12-11z" fill="url(#tp-folder)" stroke="#88e7ce" stroke-width="1.7"/>
-          <path d="M154 168h50" stroke="#e2fff3" stroke-width="4.5" stroke-linecap="round"/>
-          <path d="M220 223h18l7-14 9 28 10-22 4 8h14" stroke="#eafff7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </div>
-    </section>
-
-    <section class="form-side" aria-labelledby="login-title">
-      <div class="form-card">
-        <h1 id="login-title">登录 TeamPulse</h1>
-        <p class="form-subtitle">使用团队分配的账号进入工作空间。</p>
-        <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="handleLogin">
-          <el-form-item label="用户名" prop="username">
-            <el-input ref="usernameRef" v-model="form.username" size="large" placeholder="请输入用户名" clearable
-              :prefix-icon="User" autocomplete="username" name="username" autocapitalize="none" spellcheck="false"
-              :readonly="loading" @input="loginError = ''" />
-          </el-form-item>
-          <div class="password-group">
-            <el-form-item label="密码" prop="password">
-              <el-input ref="passwordRef" v-model="form.password" type="password" size="large" placeholder="请输入密码"
-                show-password :prefix-icon="Lock" autocomplete="current-password" name="password" :readonly="loading"
-                @input="loginError = ''" @keydown="syncCaps" @keyup="syncCaps" @blur="capsOn = false" />
-            </el-form-item>
-            <button type="button" class="link-btn forgot" @click="helpOpen = true">忘记密码？</button>
+  <main ref="loginPage" class="login-page">
+    <LoginSky :panel="loginPanel" />
+    <div class="login-scroll">
+      <div ref="loginPanel" class="login-panel">
+        <section class="brand" aria-label="TeamPulse 文件与知识工作台">
+          <div class="brand-lockup"><PulseMark aria-hidden="true"/><span>TeamPulse</span></div>
+          <div class="brand-content">
+            <h2>文件与知识工作台</h2>
+            <p>用知识图谱串联团队资料，<br />向 AI 提问，从回答直达原文。</p>
+            <!-- 一组文件沿着图谱汇入同一个文件夹。 -->
+            <svg class="paper-graph" viewBox="0 0 510 340" fill="none" aria-hidden="true">
+              <defs>
+                <pattern id="tp-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+                  <circle cx="11" cy="11" r="1" fill="#b1e8d5" opacity=".23"/>
+                </pattern>
+                <linearGradient id="tp-folder" x1="174" y1="166" x2="316" y2="299" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#36b69d"/><stop offset="1" stop-color="#0a806e"/>
+                </linearGradient>
+                <linearGradient id="tp-sheet" x1="186" y1="73" x2="283" y2="212" gradientUnits="userSpaceOnUse">
+                  <stop stop-color="#fbfffb"/><stop offset="1" stop-color="#b7e8d8"/>
+                </linearGradient>
+              </defs>
+              <rect x="0" y="0" width="510" height="340" fill="url(#tp-dots)"/>
+              <g stroke="#7cdcc1" stroke-width="1.6" stroke-linejoin="round">
+                <path d="M56 102h43c20 0 16 42 39 42h45M48 251h21c30 0 27-41 56-41h38M341 116h27c21 0 17-53 43-53h28M331 224h42c27 0 25 47 52 47h22"/>
+                <path d="M119 128V69c0-22 16-22 30-22h25M392 90v48c0 22 13 23 31 23h36M371 224v53c0 19-8 26-31 26h-30" stroke-dasharray="4 6" opacity=".7"/>
+                <g fill="#103f3b">
+                  <circle cx="119" cy="123" r="6"/><circle cx="393" cy="90" r="6"/>
+                  <circle cx="371" cy="224" r="6"/><circle cx="92" cy="234" r="5"/>
+                  <circle cx="174" cy="47" r="5"/><circle cx="459" cy="161" r="5"/>
+                </g>
+              </g>
+              <g fill="#f6bf72"><circle cx="48" cy="251" r="7"/><circle cx="310" cy="303" r="4"/><circle cx="119" cy="123" r="3"/></g>
+              <g transform="translate(29 75)" stroke="#bcf5de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="54" height="54" rx="15" fill="#16544f" stroke="#488779" stroke-width="1.5"/>
+                <path d="M17 14h14l6 6v20H17zM30 14v8h7M22 28h10M22 33h7"/>
+              </g>
+              <g transform="translate(413 36)" stroke="#ffe0ac" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="54" height="54" rx="15" fill="#234c42" stroke="#bfa574" stroke-width="1.5"/>
+                <path d="M26 12c-1 10-4 13-13 15 9 1 12 4 13 14 2-10 5-13 14-14-9-2-12-5-14-15ZM38 12v7m-3-3h6"/>
+              </g>
+              <g transform="translate(420 244)" stroke="#bcf5de" stroke-width="2" stroke-linecap="round">
+                <rect width="54" height="54" rx="15" fill="#16544f" stroke="#488779" stroke-width="1.5"/>
+                <path d="M17 34l9-14 10 14H17"/><g fill="#16544f"><circle cx="17" cy="34" r="4"/><circle cx="37" cy="34" r="4"/><circle cx="26" cy="19" r="4"/></g>
+              </g>
+              <path d="M139 126q0-11 11-11h64l18 17h114q11 0 11 11v115H139z" fill="#087969" stroke="#61cfb0" stroke-width="1.6"/>
+              <g transform="rotate(12 265 144)">
+                <rect x="204" y="62" width="127" height="155" rx="8" fill="#eeb36e"/>
+                <path d="M229 84h77m-77 13h49" stroke="#fff3d3" stroke-width="5" stroke-linecap="round"/>
+              </g>
+              <g transform="rotate(-9 233 143)">
+                <path d="M171 61q0-9 9-9h102l27 27v142H171z" fill="url(#tp-sheet)"/>
+                <path d="M282 52v22q0 5 5 5h22" fill="#73c6b3"/>
+                <path d="M192 85h55" stroke="#117967" stroke-width="7" stroke-linecap="round"/>
+                <path d="M192 108h94m-94 14h69m-69 14h82" stroke="#80bdb2" stroke-width="5" stroke-linecap="round"/>
+              </g>
+              <path d="M129 166q-2-13 12-13h70q7 0 14 7l10 10h109q10 0 13 10l15 80q2 13-12 13H160q-10 0-12-11z" fill="url(#tp-folder)" stroke="#88e7ce" stroke-width="1.7"/>
+              <path d="M154 168h50" stroke="#e2fff3" stroke-width="4.5" stroke-linecap="round"/>
+              <path d="M220 223h18l7-14 9 28 10-22 4 8h14" stroke="#eafff7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
           </div>
-          <div class="notices" aria-live="polite">
-            <p v-if="capsOn" class="notice">大写锁定已开启，请检查密码大小写。</p>
-            <p v-if="isBlocked" class="notice error">登录尝试过于频繁，请在 {{ blockedMinutes }} 分钟后重试。</p>
-            <template v-else>
-              <p v-if="loginError" class="notice error">{{ loginError }}</p>
-              <p v-if="guard.ipFailures > 0" class="notice">当前网络已连续失败 {{ guard.ipFailures }} 次，达到 10 次将暂停登录 10 分钟。</p>
-            </template>
+          <div class="sky-card">
+            <button type="button" class="sky-change" aria-label="更换城市" aria-describedby="sky-place" :title="place + ' · 更换城市'" @click="openRegion">
+              <el-icon aria-hidden="true"><Location /></el-icon>
+              <span id="sky-place">{{ place }}</span>
+              <el-icon aria-hidden="true"><ArrowDown /></el-icon>
+            </button>
+            <div class="weather-report" :title="sky.error || weatherInfo">
+              <svg v-if="sky.bucket === 'snow'" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path v-for="i in 6" :key="i" :transform="'rotate(' + (i * 60) + ' 12 12)'" d="M12 12V2m-3 2 3 3 3-3"/>
+              </svg>
+              <el-icon v-else aria-hidden="true"><component :is="weatherIcon" /></el-icon>
+              <span v-if="sky.override !== 'auto'">{{ sky.bucketLabel }} · 预览</span>
+              <button v-else-if="sky.error && !sky.loading" type="button" class="sky-retry"
+                aria-label="重新获取天气" @click="sky.load()">暂无天气 · 重试</button>
+              <span v-else-if="!sky.context">获取中</span>
+              <template v-else>
+                <span>{{ sky.bucketLabel }}</span>
+                <strong v-if="sky.temperature !== null">{{ sky.temperature }}°C</strong>
+              </template>
+            </div>
           </div>
-          <el-button ref="loginBtnRef" type="primary" native-type="submit" size="large" class="submit-btn"
-            :class="{ 'is-failed': loginFailed }" :loading="loading" :disabled="isBlocked">
-            {{ loading ? '登录中…' : '登录' }}
-          </el-button>
-        </el-form>
-        <div class="form-footer">还没有账号？<button type="button" class="link-btn" @click="helpOpen = true">如何获取账号</button></div>
+        </section>
+
+        <section class="form-side" aria-labelledby="login-title">
+          <div class="form-card">
+            <div class="form-heading">
+              <h1 id="login-title">欢迎回来</h1>
+              <button class="theme-btn" type="button" :aria-label="themeLabel" :title="themeLabel" @click="toggleTheme">
+                <el-icon aria-hidden="true"><component :is="dark ? Sunny : Moon" /></el-icon>
+              </button>
+            </div>
+            <p class="form-subtitle">使用团队账号登录 TeamPulse</p>
+            <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="handleLogin">
+              <el-form-item label="用户名" prop="username">
+                <el-input ref="usernameRef" v-model="form.username" size="large" placeholder="请输入用户名" clearable
+                  :prefix-icon="User" autocomplete="username" name="username" autocapitalize="none" spellcheck="false"
+                  :readonly="loading" @input="loginError = ''" />
+              </el-form-item>
+              <div class="password-group">
+                <el-form-item label="密码" prop="password">
+                  <el-input ref="passwordRef" v-model="form.password" type="password" size="large" placeholder="请输入密码"
+                    show-password :prefix-icon="Lock" autocomplete="current-password" name="password" :readonly="loading"
+                    @input="loginError = ''" @keydown="syncCaps" @keyup="syncCaps" @blur="capsOn = false" />
+                </el-form-item>
+                <button type="button" class="link-btn forgot" @click="helpOpen = true">忘记密码？</button>
+              </div>
+              <div class="notices" aria-live="polite">
+                <p v-if="capsOn" class="notice">大写锁定已开启，请检查密码大小写。</p>
+                <p v-if="isBlocked" class="notice error">登录尝试过于频繁，请在 {{ blockedMinutes }} 分钟后重试。</p>
+                <template v-else>
+                  <p v-if="loginError" class="notice error">{{ loginError }}</p>
+                  <p v-if="guard.ipFailures > 0" class="notice">当前网络已连续失败 {{ guard.ipFailures }} 次，达到 10 次将暂停登录 10 分钟。</p>
+                </template>
+              </div>
+              <el-button ref="loginBtnRef" type="primary" native-type="submit" size="large" class="submit-btn"
+                :class="{ 'is-failed': loginFailed }" :loading="loading" :disabled="isBlocked">
+                {{ loading ? '登录中…' : '登录' }}
+              </el-button>
+            </el-form>
+            <div class="form-footer"><span>还没有账号？</span><button type="button" class="link-btn" @click="helpOpen = true">如何获取账号</button></div>
+          </div>
+        </section>
       </div>
-    </section>
+    </div>
 
     <el-dialog v-model="helpOpen" title="账号与密码帮助" width="min(400px, 92vw)" align-center append-to-body>
       <div class="help-copy">
@@ -122,27 +143,13 @@
       <div class="captcha-body"><CaptchaSlider ref="captchaRef" @verified="onCaptchaVerified" /></div>
     </el-dialog>
 
-    <el-dialog v-model="weatherOpen" title="天气与天空" fullscreen append-to-body destroy-on-close
-      :show-close="false" class="weather-view">
-      <template #header><span class="sr-weather">天气与天空</span></template>
-      <LoginSky/>
-      <button type="button" class="weather-back" @click="weatherOpen = false"><el-icon><Close /></el-icon>返回登录</button>
-      <div class="weather-panel login-panel">
-        <div class="weather-report">
-          <el-icon aria-hidden="true"><component :is="weatherIcon" /></el-icon>
-          <strong>{{ temperature === null ? '--' : temperature }} °C</strong>
-          {{ sky.bucketLabel }}<span v-if="sky.cloudCover !== null">云量 {{ sky.cloudCover }}%</span>
-        </div>
-        <div>{{ sky.placeLabel }} <button type="button" @click="openRegion">更换城市</button></div>
-        <div v-if="sky.isManual"><button type="button" @click="resetRegion">恢复自动定位</button></div>
-        <div v-else>{{ sky.ipCity ? '网络定位到' + sky.ipCity : '未获取到位置，按默认城市展示' }}</div>
-      </div>
-    </el-dialog>
     <el-dialog v-model="regionOpen" title="选择城市" width="min(420px, 92vw)" align-center append-to-body class="region-dialog">
-      <p class="captcha-tip">选择用于显示天气的城市，偏好保存在当前浏览器。</p>
-      <el-cascader v-model="regionPath" :options="regionOptions" :props="{ expandTrigger: 'click' }"
+      <p class="captcha-tip">{{ weatherInfo }}<br />城市偏好只保存在当前浏览器。</p>
+      <el-cascader v-model="regionPath" popper-class="sky-regions" :options="regionOptions" :props="{ expandTrigger: 'click' }"
         filterable clearable separator=" / " placeholder="省 / 市 / 区" style="width: 100%" />
+      <p v-if="sky.error" class="region-error">{{ sky.error }}</p>
       <template #footer>
+        <el-button v-if="sky.isManual" link class="sky-reset" :loading="sky.loading" @click="resetRegion">恢复自动定位</el-button>
         <el-button @click="regionOpen = false">取消</el-button>
         <el-button type="primary" :loading="sky.loading" :disabled="!regionPath?.[1]" @click="applyRegion">确定</el-button>
       </template>
@@ -155,8 +162,8 @@ import CaptchaSlider from '@/components/CaptchaSlider.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Close, Lock, User } from '@element-plus/icons-vue'
-import { Cloudy, Drizzling, Lightning, Moon, MostlyCloudy, PartlyCloudy, Pouring, Sunny } from '@element-plus/icons-vue'
+import { ArrowDown, Location, Lock, User } from '@element-plus/icons-vue'
+import { Cloudy, Lightning, Moon, MostlyCloudy, PartlyCloudy, Pouring, Sunny } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { loginGuardApi } from '@/api'
 import { useSkyStore } from '@/stores/sky'
@@ -178,7 +185,18 @@ function toggleTheme() {
 const usernameRef = ref(null)
 const passwordRef = ref(null)
 const helpOpen = ref(false)
-const weatherOpen = ref(false)
+const loginPanel = ref(null)
+const loginPage = ref(null)
+
+// 部分移动浏览器弹出软键盘时只缩小可见视口，布局视口和 dvh 不变。
+// 用户双指缩放时交由浏览器平移页面，避免缩放过程中反复重排表单。
+function fitViewport() {
+  if (!loginPage.value) return
+  const viewport = window.visualViewport
+  // 转屏时 100dvh 可能滞后数帧，使用本次 resize 事件的实际高度。
+  const height = viewport?.scale === 1 ? viewport.height : window.innerHeight
+  loginPage.value.style.setProperty('--visible-height', height + 'px')
+}
 const capsOn = ref(false)
 const loginError = ref('')
 function syncCaps(event) {
@@ -198,12 +216,17 @@ const WEATHER_ICON = {
   partly: MostlyCloudy,
   overcast: Cloudy,
   rain: Pouring,
-  snow: Drizzling,
   fog: Cloudy,
   thunder: Lightning,
 }
 const weatherIcon = computed(() => WEATHER_ICON[sky.bucket] || MostlyCloudy)
-const temperature = computed(() => sky.temperature)
+const place = computed(() => sky.city ? sky.placeLabel : sky.loading ? '定位中' : '选择城市')
+const weatherInfo = computed(() => {
+  if (!sky.context) return sky.loading ? '正在获取天气…' : '可手动选择城市获取天气'
+  const source = sky.isManual ? '手动选择' : sky.ipCity ? '自动定位' : '默认城市'
+  const cover = sky.context.cloudCover != null ? '，云量 ' + sky.cloudCover + '%' : ''
+  return source + ' · ' + place.value + cover
+})
 
 async function openRegion() {
   regionOpen.value = true
@@ -221,13 +244,16 @@ async function applyRegion() {
   }
   await sky.setManual({ province, city, district })
   regionOpen.value = false
+  if (sky.error) return ElMessage.warning(sky.error)
   ElMessage.success(`已切换到 ${district || city}`)
 }
 
 async function resetRegion() {
   await sky.resetManual()
   regionPath.value = []
-  ElMessage.success('已恢复按 IP 定位')
+  regionOpen.value = false
+  if (sky.error) return ElMessage.warning(sky.error)
+  ElMessage.success('已恢复自动定位')
 }
 
 const formRef = ref(null)
@@ -272,10 +298,15 @@ const captchaRef = ref(null)
 let tickTimer
 let flashTimer
 onMounted(() => {
+  fitViewport()
+  window.addEventListener('resize', fitViewport)
+  window.visualViewport?.addEventListener('resize', fitViewport)
   refreshGuard()
   tickTimer = window.setInterval(() => { nowTick.value = Date.now() }, 1000)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', fitViewport)
+  window.visualViewport?.removeEventListener('resize', fitViewport)
   window.clearInterval(tickTimer)
   window.clearTimeout(flashTimer)
 })
@@ -440,60 +471,110 @@ async function login() {
 </script>
 
 <style scoped>
+/* 全局减少动效规则只缩短了时长，默认 transition-property: all 仍会让高度晚两帧生效。 */
+@media (prefers-reduced-motion: reduce) {
+  .login-page, .login-page :deep(*) { transition-property: none !important; }
+}
 .login-page {
-  --edge: clamp(32px, 5vw, 100px);
-  color: var(--tp-ink);
-  background: var(--tp-surface);
-  display: grid;
-  grid-template-columns: 49% 1fr;
-  min-height: 100vh;
-  min-height: 100svh;
+  --headroom: 64px;
+  --ground: 0px;
   position: relative;
+  isolation: isolate;
+  height: 100vh;
+  height: var(--visible-height, 100dvh);
+  container: login / size;
+  overflow: hidden;
+  background: #244658;
+  color: var(--tp-ink);
   font-size: 14px;
 }
-.login-top, .login-top nav, .login-top button, .brand-lockup, .form-footer,
-.weather-report, .weather-back { display: flex; align-items: center; }
-.login-top {
-  box-sizing: border-box;
+/* 天空固定在可见区域，表单单独滚动，短屏时仍能看到预览入口和登录按钮。 */
+.login-scroll {
   position: absolute;
-  top: clamp(20px, 5vh, 56px);
-  width: 100%;
-  padding: 0 var(--edge);
-  justify-content: space-between;
+  inset: calc(var(--headroom) + env(safe-area-inset-top)) 0 var(--ground);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  padding: 0 max(20px, env(safe-area-inset-right)) max(calc(var(--headroom) - var(--ground)), env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  overscroll-behavior: contain;
 }
-.login-top nav { gap: 12px; color: var(--tp-muted); }
-.brand-lockup { color: #f6fffb; gap: 11px; font: 650 23px/1.2 'Segoe UI', sans-serif; letter-spacing: -.7px; }
-.brand-lockup :deep(svg) { outline: 1px solid #80d9be70; border-radius: 10px; }
-.login-top button, .link-btn, .weather-panel button, .weather-back {
-  cursor: pointer;
-  background: none;
-  color: inherit;
+.login-panel {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+  width: min(846px, 100%);
+  margin: auto;
+  overflow: hidden;
+  border-radius: 24px;
+  box-shadow: 0 35px 88px -26px #061b3254, 0 6px 22px #0b2b431a, 0 0 0 1px #ffffff42;
+}
+.brand-lockup, .sky-card, .sky-change, .weather-report, .form-heading, .theme-btn, .form-footer {
+  display: flex;
+  align-items: center;
+}
+.theme-btn, .link-btn, .sky-change, .sky-retry {
   padding: 0;
-  border: 0;
   font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }
-.login-top button { justify-content: center; border-radius: 8px; gap: 6px; min-height: 40px; padding-inline: 10px; }
-.login-top button:hover { background: var(--tp-tint); color: var(--tp-accent); }
-.login-top .el-icon { font-size: 18px; }
-.login-page button:focus-visible, .weather-back:focus-visible, .weather-panel button:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 3px;
-}
+.login-page button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 34px clamp(26px, 3vw, 38px) 22px;
+  color: #f4fffb;
+  background: linear-gradient(145deg, #0f544ff7, #093c3bf5 64%, #0e4845f5);
+}
+.brand-lockup { gap: 10px; font: 650 21px/1.2 'Segoe UI', sans-serif; letter-spacing: -.65px; }
+.brand-lockup :deep(svg) { border-radius: 10px; outline: 1px solid #80d9be70; }
+.brand-content { margin-block: 26px 16px; }
+.brand h2 { font-size: clamp(22px, 2.4vw, 28px); line-height: 1.35; font-weight: 650; margin: 0; }
+.brand p { font-size: 14px; line-height: 1.8; color: #c0e3d9; margin: 10px 0 0; }
+.paper-graph { display: block; width: 100%; height: clamp(134px, 22vh, 178px); margin: 15px auto 0; }
+.sky-card {
+  border-top: 1px solid #b1fbe035;
+  padding-top: 12px;
+  gap: 10px;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.sky-change { gap: 6px; min-height: 36px; border-radius: 5px; min-width: 0; }
+.sky-change:hover, .sky-retry:hover { color: #9df4d8; }
+.sky-retry { min-height: 32px; }
+.sky-change span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sky-change .el-icon:first-child { font-size: 16px; }
+.sky-change .el-icon:last-child { font-size: 12px; color: #b2dbd1; }
+.weather-report { gap: 6px; flex-shrink: 0; }
+.weather-report svg, .weather-report .el-icon { font-size: 20px; width: 1em; height: 1em; color: #aaeedc; }
+.weather-report strong { font-size: 16px; font-variant-numeric: tabular-nums; font-weight: 550; }
+.form-side {
   display: grid;
   align-items: center;
-  padding: 112px var(--edge) 48px;
-  background: #103f3b;
-  color: #f1fffa;
+  padding: 40px clamp(32px, 4vw, 54px) 32px;
+  background: var(--tp-surface);
+  min-width: 0;
 }
-.brand-content { max-width: 540px; margin: auto; width: 100%; }
-.brand h2 { font-size: clamp(30px, 3vw, 46px); line-height: 1.35; font-weight: 650; margin: 0; }
-.brand p { max-width: 26em; font-size: clamp(15px, 1.14vw, 18px); line-height: 1.85; color: #b8dcd1; margin: 18px 0 0; }
-.paper-graph { display: block; width: 100%; max-height: 44vh; margin: clamp(32px, 6vh, 84px) auto 0; }
-.form-side { display: grid; align-items: center; justify-items: center; padding: 110px var(--edge) 76px; min-width: 0; }
-.form-card { width: min(100%, 388px); min-width: 0; }
-.form-card h1 { margin: 0; font-size: clamp(26px, 2.2vw, 32px); letter-spacing: -.5px; line-height: 1.45; }
-.form-subtitle { color: var(--tp-muted); margin: 9px 0 34px; line-height: 1.65; }
+.form-card { min-width: 0; }
+.form-heading { justify-content: space-between; }
+.form-card h1 { font-size: 28px; font-weight: 650; margin: 0; line-height: 1.4; }
+.theme-btn {
+  width: 38px;
+  height: 38px;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--tp-muted);
+  background: var(--tp-bg-subtle);
+  font-size: 18px;
+}
+.theme-btn:hover { background: var(--tp-tint); color: var(--tp-accent); }
+.form-subtitle { color: var(--tp-muted); margin: 6px 0 27px; line-height: 1.6; }
 .form-card :deep(.el-form-item) { margin-bottom: 25px; }
 .form-card :deep(.el-form-item__label) { font-size: 14px; color: var(--tp-ink); font-weight: 550; }
 .form-card :deep(.el-form-item__error) { padding-top: 5px; }
@@ -502,8 +583,8 @@ async function login() {
 .form-card :deep(.el-input__inner) { font-size: 15px; }
 .password-group { position: relative; }
 .link-btn { color: var(--tp-accent); font-weight: 550; min-height: 32px; }
-.link-btn:hover, .weather-panel button:hover { text-decoration: underline; text-underline-offset: 4px; }
-.forgot { position: absolute; top: -5px; right: -5px; font-size: 13px; }
+.link-btn:hover { text-decoration: underline; text-underline-offset: 4px; }
+.forgot { position: absolute; top: -5px; right: 0; font-size: 13px; }
 .notices { color: var(--el-color-warning); font-size: 13px; line-height: 1.6; }
 .notice { margin: 0 0 8px; }
 .notice.error { color: var(--el-color-danger); }
@@ -518,54 +599,114 @@ async function login() {
 .captcha-body :deep(.cap-fill:not(.ok,.bad)) { background: var(--tp-tint); }
 .captcha-body :deep(.cap-hint), .captcha-body :deep(.cap-foot) { color: var(--tp-muted); }
 .captcha-body :deep(.cap-refresh) { color: var(--tp-accent); min-height: 28px; }
-.sr-weather { position: absolute; clip-path: inset(100%); }
-:global(.weather-view.el-dialog.is-fullscreen) {
-  max-width: none;
-  overflow: hidden;
-  background: #163e3b;
-  margin: 0;
-  border-radius: 0;
-  padding: 0;
-}
-.weather-back, .weather-panel {
-  position: fixed;
-  z-index: 1;
-  right: 24px;
-  background: #0b2c2bd9;
-  color: white;
-  border: 1px solid #ffffff45;
-}
-.weather-back { top: 20px; border-radius: 8px; padding: 10px 14px; gap: 6px; }
-.weather-panel { bottom: 24px; border-radius: 14px; padding: 16px 20px; line-height: 1.8; }
-.weather-panel button { color: #9df4d8; }
-.weather-report { gap: 10px; font-size: 15px; }
-.weather-report strong, .weather-report .el-icon { font-size: 20px; }
-@media (max-width: 780px) {
-  .login-page { --edge: clamp(22px, 6vw, 44px); display: flex; flex-direction: column; }
-  .login-top { position: static; padding-block: 20px; border-bottom: 1px solid var(--tp-line); }
-  .login-top nav { gap: 2px; }
-  .brand-lockup { color: var(--tp-ink); font-size: 20px; gap: 8px; }
-  .brand-lockup :deep(svg) { outline: none; }
-  .brand { display: none; }
-  .form-side { padding-block: clamp(52px, 10vh, 112px) 52px; }
+
+.region-error { color: var(--el-color-warning); margin-bottom: 0; }
+:global(.sky-regions.el-popper) { max-width: calc(100vw - 24px); }
+:global(.sky-regions .el-cascader-panel) { overflow-x: auto; }
+:global(.sky-regions .el-cascader-menu) { min-width: min(140px, 38vw); }
+@media (max-width: 739px) {
+  .login-panel { grid-template-columns: minmax(0, 1fr); max-width: 418px; border-radius: 20px; }
+  .brand { padding: 20px 26px 10px; }
+  .brand-content { display: none; }
+  .brand-lockup { font-size: 19px; }
+  .brand-lockup :deep(svg) { width: 29px; height: 29px; border-radius: 8px; }
+  .sky-card { padding-top: 4px; border: none; }
+  .form-side { padding: 25px 26px 22px; }
+  .form-card h1 { font-size: 24px; }
+  .form-subtitle { margin-bottom: 22px; }
   .form-card :deep(.el-input__inner) { font-size: 16px; }
-  .weather-back { right: 12px; }
-  .weather-panel { bottom: 12px; right: 12px; }
+  .form-footer { margin-top: 17px; }
 }
-@media (max-width: 360px) {
-  .login-page { --edge: 16px; }
-  .login-top button { padding-inline: 7px; }
-  :global(.captcha-dialog.el-dialog) { max-width: 100vw; }
-}
-@media (min-width: 361px) and (max-width: 380px) {
+@media (max-width: 380px) {
+  .login-scroll { padding-inline: 12px; }
+  .brand, .form-side { padding-inline: 20px; }
+  .sky-card { gap: 6px; }
+  .sky-change { gap: 4px; }
+  :global(.region-dialog .el-dialog__footer) { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+  :global(.region-dialog .el-dialog__footer .el-button) { margin-left: 0; }
   :global(.captcha-dialog.el-dialog) { max-width: calc(100vw - 8px); }
 }
-@media (max-height: 580px) {
-  .form-side { padding-block: 85px 30px; }
-  .form-subtitle { margin-bottom: 20px; }
+@media (max-width: 360px) {
+  :global(.captcha-dialog.el-dialog) { max-width: 100vw; }
 }
-@media (max-height: 580px) and (max-width: 780px) {
-  .form-side { padding-block: 24px; }
-  .login-top { padding-block: 10px; }
+@container login (max-height: 650px) {
+  .login-scroll { --headroom: 54px; }
+  .form-side { padding-block: 20px 14px; }
+  .brand { padding-block: 16px 10px; }
+  .brand-content { margin-block: 14px; }
+  .paper-graph { height: clamp(85px, 20vh, 134px); margin-top: 6px; }
+  .form-subtitle { margin-bottom: 16px; }
+  .form-card :deep(.el-form-item) { margin-bottom: 21px; }
+  .form-footer { margin-top: 10px; }
+}
+@container login (max-height: 555px) or ((max-height: 600px) and (max-width: 739px)) {
+  .form-subtitle, .paper-graph { display: none; }
+  .form-heading { margin-bottom: 10px; }
+  .form-card h1 { font-size: 22px; }
+  .form-card :deep(.el-input__wrapper) { min-height: 40px; }
+  .form-card :deep(.el-form-item__label) { margin-bottom: 5px; }
+  .form-card .submit-btn { min-height: 42px; margin-top: 0; }
+}
+/* 手机横屏和高度很小的窗口。标签与输入框并排，保留两种账号帮助。 */
+@container login (max-height: 540px) {
+  .login-scroll { --headroom: 50px; }
+  .login-scroll { padding-bottom: min(8cqh, 38px); }
+  .login-panel { border-radius: 18px; }
+  .form-side { padding: 10px clamp(14px, 3.5vw, 32px) 6px; }
+  .form-heading { margin-bottom: 6px; }
+  .theme-btn { width: 32px; height: 32px; }
+  .form-card { position: relative; }
+  .form-card :deep(.el-form-item) {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr);
+    align-items: center;
+    margin-bottom: 18px;
+  }
+  .form-card :deep(.el-form-item__label) { white-space: nowrap; padding: 0; margin: 0; }
+  .form-card :deep(.el-form-item__error) { padding-top: 3px; }
+  .form-card :deep(.el-input__wrapper) { padding-inline: 10px; }
+  .form-card .submit-btn { min-height: 40px; }
+  .password-group { position: static; }
+  .forgot { inset: auto auto 0 0; }
+  .form-footer { justify-content: flex-end; font-size: 13px; margin-top: 3px; }
+  .form-footer span { display: none; }
+}
+@container login (max-width: 551px) and (max-height: 540px) {
+  .brand { flex-direction: row; align-items: center; gap: 12px; padding: 7px 14px; }
+  .brand-lockup { font-size: 16px; gap: 6px; }
+  .sky-card { flex: 1; min-width: 0; padding-top: 0; }
+  .sky-change .el-icon:first-child { display: none; }
+}
+@container login (max-width: 410px) and (max-height: 540px) {
+  .brand-lockup span { display: none; }
+}
+@container login (min-width: 552px) and (max-height: 540px) {
+  .login-panel { grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); max-width: 780px; border-radius: 18px; }
+  .brand { padding: 16px clamp(14px, 3vw, 28px) 10px; }
+  .brand-content { display: block; margin-block: 12px; }
+  .brand h2 { font-size: clamp(17px, 2.8vw, 22px); }
+  .brand p { font-size: 13px; margin-top: 6px; }
+  .sky-card { display: flex; flex-wrap: wrap; gap: 0 8px; padding-top: 4px; border-top: 1px solid #b1fbe035; }
+  .sky-change { min-height: 28px; }
+  .weather-report { min-height: 24px; }
+}
+@container login (max-height: 340px) {
+  .login-scroll { padding-bottom: 18px; }
+  .form-side { padding-block: 6px 4px; }
+  .form-heading { margin-bottom: 4px; }
+  .form-footer { margin-top: 0; }
+}
+@container login (max-height: 380px) and (max-width: 551px) {
+  .login-scroll { padding-bottom: 18px; }
+  .brand { padding: 4px 56px 4px 14px; }
+  .brand-lockup span { display: none; }
+  .form-heading { height: 0; margin: 0; }
+  .form-heading h1 { position: absolute; clip-path: inset(100%); }
+  .theme-btn { position: absolute; bottom: calc(100% + 16px); right: 0; }
+}
+/* 极小窗口保留可滚动的表单和一条刻意留出的雨雪底边。 */
+@container login (max-height: 310px) {
+  .login-scroll { --ground: min(7cqh, 28px); }
+  .login-panel { box-shadow: 0 0 0 1px #ffffff42; }
 }
 </style>
