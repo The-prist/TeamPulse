@@ -44,6 +44,7 @@ const fullTests=[
   'api/business-flows','api/role-actions','api/local-model-queue','api/model-isolation','large-lists','account-forms','admin-layout','team-overview',
   'punch-identity','api/makeup-concurrency','scope-controls','comment-thread','detail-experience','folder-destination','preview-refresh','attendance-recovery',
   'workspace','assistant','classification-review','related-scope','nested-library',
+  'library-tag-api','library-tag-ui',
   'graph-report','grounded-qa','shared-history','scan-search','library','lifecycle','library-login',
   'persistent-ux','login-weather','library/verify-evaluation','library/category-check',
 ]
