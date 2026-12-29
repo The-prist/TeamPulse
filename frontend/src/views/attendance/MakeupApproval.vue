@@ -215,6 +215,7 @@ onMounted(load)
 <style scoped>
 .approval-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .page-title {
