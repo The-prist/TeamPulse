@@ -19,6 +19,19 @@ export function librarySnapshot(files, ids) {
 
 export class LibraryScopeChanged extends Error {}
 
+// The canvas has little room. Keep full source paths on the node, tooltip and
+// keyboard links; number duplicates using the same document order as split entities.
+export function graphFileLabels(sources) {
+  const files = [...sources].map(([id, path]) => [id, path.split('/').at(-1).trim()])
+  const seen = new Set(), duplicates = new Set()
+  for (const [, name] of files) {
+    if (seen.has(name)) duplicates.add(name)
+    seen.add(name)
+  }
+  return new Map(files.map(([id, name], index) =>
+    [id, duplicates.has(name) ? '〔' + (index + 1) + '〕' + name : name]))
+}
+
 export function requireSameFiles(expected, files, ids) {
   if (expected == null || librarySnapshot(files, ids) !== expected) {
     throw new LibraryScopeChanged('资料范围、版本或目录已变化。请刷新文件列表，重新核对后再操作。')

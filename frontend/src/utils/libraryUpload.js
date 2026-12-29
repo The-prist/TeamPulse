@@ -32,9 +32,10 @@ export function uploadPlan(files, common, useFolder) {
 }
 
 // Supply only the file's original name. Relative directory names are handled separately.
-export function uploadBody(file, tags = [], category = '') {
+export function uploadBody(file, tags = [], category = '', expectedPath) {
   const body = new FormData()
   body.append('file', file, file.name)
+  if (expectedPath !== undefined) body.append('expectedPath', JSON.stringify(expectedPath))
   if (category.trim()) body.append('category', category.trim())
   for (const tag of tags) body.append('tag', tag)
   return body
@@ -60,6 +61,21 @@ export function folderResolver(entries, targetPath, create) {
       parent = item.id
       expectedPath.push({ id: parent, name })
     }
-    return parent
+    return { parent, expectedPath }
+  }
+}
+
+// Resolving a subfolder may involve requests of its own, but the file is still local.
+export async function uploadGuidedFile(row, category, resolveParent, guard, post) {
+  let submitted = false
+  try {
+    const { parent, expectedPath } = await resolveParent(row.parts)
+    guard()
+    const body = uploadBody(row.file, row.tags, category, expectedPath)
+    submitted = true
+    return { id: await post(parent, body) }
+  } catch (e) {
+    const unknown = submitted && (!e.code || e.code === 40800 || e.code >= 50000 || e.code >= 500 && e.code < 600)
+    return { problem: e.message || '导入失败', unknown }
   }
 }

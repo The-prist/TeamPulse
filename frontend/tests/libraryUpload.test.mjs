@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { uploadParts, uploadPlan, uploadBody, folderResolver, validLibraryName } from '../src/utils/libraryUpload.js'
+import { uploadParts, uploadPlan, uploadBody, folderResolver, uploadGuidedFile, validLibraryName } from '../src/utils/libraryUpload.js'
 
 function selected(name, path, content = '示例材料') {
   const file = new File([content], name)
@@ -58,13 +58,50 @@ test('the selected destination chain and created subfolders stay isolated per su
     { id:'known', name:'已存在', parent:'target', kind:'folder' },
     { id:'file', name:'冲突', parent:'known', kind:'pdf' }
   ], target, create)
-  assert.equal(await first(['已存在', '新目录', '末级']), 'created-2')
-  assert.equal(await first(['已存在', '新目录']), 'created-1')
+  const leaf = await first(['已存在', '新目录', '末级'])
+  assert.equal(leaf.parent, 'created-2')
+  assert.deepEqual(leaf.expectedPath, [...calls[1].expectedPath, { id:'created-2', name:'末级' }])
+  assert.deepEqual(await first(['已存在', '新目录']), { parent:'created-1', expectedPath:calls[1].expectedPath })
   assert.deepEqual(calls[1].expectedPath, [...target, { id:'known', name:'已存在' }, { id:'created-1', name:'新目录' }])
   assert.deepEqual(calls[0].expectedPath, [...target, { id:'known', name:'已存在' }])
   await assert.rejects(first(['已存在', '冲突']), /同名/)
   assert.equal(calls.length, 2)
   const next = folderResolver([], [], create)
-  assert.equal(await next(['新目录']), 'created-3')
+  assert.equal((await next(['新目录'])).parent, 'created-3')
   assert.deepEqual(calls[2].expectedPath, [])
+})
+
+test('every guided file carries its full reviewed target including cached and new directories', async () => {
+  const target = [{ id:'top', name:'归档', privateField:'ignored' }]
+  const parentFor = folderResolver([], target, async () => 'leaf')
+  const rows = uploadPlan([selected('a.txt','会议,记录/a.txt'), selected('b.txt','会议,记录/b.txt')], ['项目'], false)
+  const sent = []
+  for (const row of rows) {
+    const saved = await uploadGuidedFile(row, '备忘', parentFor, () => {}, async (parent, body) => {
+      sent.push([parent, JSON.parse(body.get('expectedPath'))])
+      return 'saved'
+    })
+    assert.equal(saved.id, 'saved')
+  }
+  const expected = ['leaf', [{ id:'top', name:'归档' }, { id:'leaf', name:'会议,记录' }]]
+  assert.deepEqual(sent, [expected, expected])
+  assert.equal(uploadBody(rows[0].file, [], '', []).get('expectedPath'), '[]')
+  assert.equal(uploadBody(rows[0].file).has('expectedPath'), false)
+})
+
+test('path failures never count as uncertain file writes, only interrupted upload POSTs do', async () => {
+  const [row] = uploadPlan([selected('a.txt','会议/a.txt')], [], false)
+  const guard = () => {}
+  const conflict = folderResolver([{ id:'f', kind:'txt', parent:'', name:'会议' }], [], async () => 'unused')
+  let submitted = 0
+  const offline = async () => { submitted++; throw Error('断线') }
+  assert.deepEqual(await uploadGuidedFile(row, '', conflict, guard, offline), { problem:'已有同名文件', unknown:false })
+  const badFolder = folderResolver([], [], async () => { throw Error('无法创建目录') })
+  assert.equal((await uploadGuidedFile(row, '', badFolder, guard, offline)).unknown, false)
+  assert.equal(submitted, 0)
+  const good = folderResolver([], [], async () => 'created')
+  assert.equal((await uploadGuidedFile(row, '', good, guard, offline)).unknown, true)
+  assert.equal(submitted, 1)
+  const moved = async () => { throw Object.assign(Error('路径已变化'), { code: 409 }) }
+  assert.equal((await uploadGuidedFile(row, '', good, guard, moved)).unknown, false)
 })

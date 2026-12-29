@@ -77,9 +77,9 @@ export function queryTags(term) {
 // In free-form questions, a space may belong to a label or start the question.
 // Prefer an exact saved label. Only split at explicit command or question wording,
 // never at the first matching prefix. Quoted names and direct lookups are literal.
-function intentLabel(raw, known, quoted, questionMark) {
+function intentLabel(raw, known, questionMark) {
   const full = raw.trim()
-  if (quoted || hasTag(known, full)) return full
+  if (hasTag(known, full)) return full
   const command = full.match(/\s+(?=的(?:资料|文件|文档|.*报告)|生成|并|关于)/u)
   if (command) return full.slice(0, command.index)
   const question = full.match(/\s+(?=\S*(?:什么|哪[里个些天次儿]|如何|是否|何时|多少|谁|几[点日月份]|怎样|怎么|为何|原因|[吗呢])\S*$)/u)
@@ -96,11 +96,18 @@ export function tagIntent(text, known = []) {
   const direct = normalized.match(/^(?:请帮我|帮我|请|给我)?\s*(?:语义搜索|语义检索|查找|搜索|找一下|找)(?:文件)?[:\s]*(#.*)$/u)
   if (direct) return { tags: queryTags(direct[1]), query: normalized.slice(0, -direct[1].length).trim() }
   const tags = []
-  const cleaned = normalized.replace(/(?<![a-zA-Z0-9_])#([^#「」“”",、;。!?\n)]*)/gu,
-    (match, raw, index) => {
-      const quote = { '「': '」', '“': '”', '"': '"' }[normalized[index - 1]]
-      const end = normalized[index + match.length]
-      const tag = intentLabel(raw, known, !!quote && end === quote, end === '?')
+  // Match the *whole* quoted token first. Parentheses and punctuation are legal
+  // inside a label and must never redirect a question to a shorter saved tag.
+  const tokens = /「\s*#([^」]*)」|“\s*#([^”]*)”|"\s*#([^"]*)"|(?<![a-zA-Z0-9_])#([^#「」“”",、;。!?\n]*)/gu
+  const cleaned = normalized.replace(tokens,
+    (match, corner, smart, straight, raw, index) => {
+      const literal = corner ?? smart ?? straight
+      if (literal !== undefined) {
+        tags.push(normalizeTag('#' + literal))
+        return ''
+      }
+      if (/[「“"]\s*$/u.test(normalized.slice(0, index))) throw Error('请补全标签两侧的引号')
+      const tag = intentLabel(raw, known, normalized[index + match.length] === '?')
       if (!tag) throw Error('请在井号后输入完整的标签名')
       tags.push(normalizeTag(tag))
       return raw.trimStart().slice(tag.length)
@@ -111,6 +118,13 @@ export function tagIntent(text, known = []) {
     .replace(/^(总结|概括|文件摘要) ?的(?=资料|文件|文档)/u, '$1这些')
     .replace(/^生成 ?的(?=.*报告)/u, '生成')
   return { tags: distinctTags(tags), query }
+}
+
+export function currentLibraryMatch(previous, current) {
+  if (!current || previous.id !== current.id || previous.revision !== current.revision) return false
+  if (previous.hit?.locator !== '标签') return true
+  return previous.tagVersion === current.tagVersion &&
+    JSON.stringify(previous.tags || []) === JSON.stringify(current.tags || [])
 }
 
 export function tagDelta(before, after) {

@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 const props = defineProps({ title: String, dirty: Boolean, busy: Boolean, dialogClass: String })
 const emit = defineEmits(['close'])
@@ -7,29 +7,68 @@ const visible = ref(true)
 const discard = ref(false)
 const resume = ref()
 const body = ref()
+const waiting = ref(false)
+let decide
+let previousFocus
 
+function ask() {
+  if (!discard.value) previousFocus = document.activeElement
+  discard.value = true
+  nextTick(() => resume.value?.$el.focus())
+}
+function stay() {
+  discard.value = false
+  decide?.(false)
+  decide = null
+  nextTick(() => previousFocus?.focus({ preventScroll: true }))
+}
+function abandon() {
+  decide?.(true)
+  decide = null
+  finish()
+}
 function close() {
   if (props.busy) return
-  if (props.dirty) {
-    discard.value = !discard.value
-    if (discard.value) nextTick(() => resume.value?.$el.focus())
-  } else finish()
+  if (discard.value) stay()
+  else if (props.dirty) ask()
+  else finish()
 }
+// Suspend in-app navigation while the original space, draft and conflict state
+// are still mounted. No file or label content is persisted in browser storage.
+function confirmNavigation() {
+  if (!visible.value) return true
+  if (props.busy) { waiting.value = true; return false }
+  if (!props.dirty) return true
+  if (decide) return false
+  ask()
+  return new Promise(resolve => { decide = resolve })
+}
+function beforeUnload(event) {
+  if (!visible.value || !(props.busy || props.dirty)) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
+  decide?.(false)
+})
 function finish() { visible.value = false }
 function top() { nextTick(() => body.value?.scrollIntoView({ block: 'start' })) }
-defineExpose({ finish, top })
+defineExpose({ finish, top, confirmNavigation })
 </script>
 
 <template>
   <el-dialog v-model="visible" :title="title" :class="['file-tag-dialog', dialogClass]" width="min(620px, 95vw)"
     append-to-body destroy-on-close align-center :close-on-click-modal="false" :show-close="!busy"
     :before-close="close" @closed="emit('close')">
-    <div ref="body" class="tag-body"><slot/></div>
+    <div ref="body" class="tag-body" :inert="discard"><slot/></div>
     <template #footer>
+      <span v-if="busy && waiting" role="status">请等待当前操作完成后再离开。</span>
       <template v-if="discard">
         <span role="alert">放弃未保存的内容？</span>
-        <el-button ref="resume" @click="discard = false">继续编辑</el-button>
-        <el-button type="danger" plain @click="finish">放弃更改</el-button>
+        <el-button ref="resume" @click="stay">继续编辑</el-button>
+        <el-button type="danger" plain @click="abandon">放弃更改</el-button>
       </template>
       <slot v-else name="actions" :close="close"/>
     </template>

@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  addTags, applyTagDelta, distinctTags, draftTags, matchesTags, normalizeTag, queryTags,
+  addTags, applyTagDelta, currentLibraryMatch, distinctTags, draftTags, matchesTags, normalizeTag, queryTags,
   tagChanges, tagDelta, tagIndex, tagIntent
 } from '../src/utils/libraryTags.js'
-import { librarySnapshot, requireSameFiles } from '../src/utils/librarySnapshot.js'
+import { graphFileLabels, librarySnapshot, requireSameFiles } from '../src/utils/librarySnapshot.js'
 
 test('tag validation follows multipart and full replacement limits', () => {
   assert.deepEqual(addTags(['AI'], [' #ＡＩ ', 'ai', '测试 A', '<x>', '🌏'.repeat(24)]),
@@ -57,6 +57,39 @@ test('pending last chip is counted before submission, validated and never silent
   assert.deepEqual(draftTags(['核对'], '验收，#ＡＩ,ai'), { tags: ['核对', '验收', 'AI'], duplicate: true })
   assert.match(draftTags(['核对'], '验收,别#名').error, /井号/)
   assert.match(draftTags(Array.from({length:12}, (_, i) => String(i)), '新标签').error, /12/)
+})
+
+test('quoted labels preserve punctuation even with a shorter valid tag in scope', () => {
+  const files = [{ id:'wrong', tags:['A(B'] }, { id:'right', tags:['A(B)'] }, { id:'both', tags:['A(B)', '版本? 2!'] }]
+  const known = files.flatMap(f => f.tags)
+  for (const q of ['总结「#A(B)」的资料', '总结“#A(B)”的资料', '总结"#A(B)"的资料']) {
+    const { tags, query } = tagIntent(q, known)
+    assert.deepEqual(tags, ['A(B)'])
+    assert.equal(query, '总结这些资料')
+    assert.deepEqual(files.filter(f => matchesTags(f, tags)).map(f=>f.id), ['right','both'])
+  }
+  const pair = tagIntent('总结「#A(B)」和“#版本? 2!”的资料', known)
+  assert.deepEqual(files.filter(f => matchesTags(f, pair.tags)), [files[2]])
+  assert.deepEqual(tagIntent('总结「#A(B) 不存在?」的资料', known).tags, ['A(B) 不存在?'])
+  for (const invalid of ['总结「#A(B)', '总结「##A」', '总结“#a,b”']) assert.throws(() => tagIntent(invalid, known))
+})
+
+test('historical tag matches cannot select replacement contents or newer labels', () => {
+  const prior = { id:'a', revision:2, tagVersion:5, tags:['甲'], hit:{ locator:'标签', excerpt:'#甲' } }
+  assert.equal(currentLibraryMatch(prior, { ...prior }), true)
+  assert.equal(currentLibraryMatch(prior, undefined), false)
+  for (const change of [{id:'b'}, {revision:3}, {tagVersion:6}, {tags:[]}]) {
+    assert.equal(currentLibraryMatch(prior, { ...prior, ...change }), false)
+  }
+})
+
+test('graph labels start with file names or duplicate numbers and leave evidence paths intact', () => {
+  const sources = new Map([
+    ['a','示例 / 交付/需求.docx'], ['b','示例 / 交付/验收.pdf'],
+    ['c','示例 / 交付/附件.md'], ['d','示例 / 测试/附件.md']
+  ])
+  assert.deepEqual([...graphFileLabels(sources).values()], ['需求.docx', '验收.pdf', '〔3〕附件.md', '〔4〕附件.md'])
+  assert.equal(sources.get('b'), '示例 / 交付/验收.pdf')
 })
 
 test('review merges user changes with remote edits and never writes read-only or unchanged files', () => {

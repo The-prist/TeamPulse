@@ -6,7 +6,7 @@ import TagFilter from '@/components/library/TagFilter.vue'
 import TagReview from '@/components/library/TagReview.vue'
 import GuidedUpload from '@/components/library/GuidedUpload.vue'
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '@/api/http'
 import { publishLibraryScope } from '@/stores/libraryScope'
@@ -35,6 +35,7 @@ const route=useRoute(), router=useRouter()
 const spaces=ref([]), key=ref(''), files=ref([]), selected=ref([]), parent=ref(''), search=ref(''), category=ref('')
 const listReady=ref(false), listIssue=ref('')
 const tagFilters=ref([]), tagFilterOpen=ref(false), tagReview=ref(), guided=ref(), metadataIssue=ref(false)
+const reviewDialog=ref(), uploadDialog=ref()
 const model=ref(''), modelPreference=ref(false), busy=ref(false), picker=ref(), replacement=ref()
 const targets=ref([]), linked=ref([]), focus=ref(), pages=ref([]), panel=ref(''), destination=ref('')
 const query=ref(''), result=ref(), graph=ref(true), operation=ref('ask'), scope=ref([]), graphReady=ref(false)
@@ -245,6 +246,7 @@ function clearSelection(){
  fileTable.value?.clearSelection()
 }
 function navigate(id=''){
+ if(tagReview.value||guided.value)return
  parent.value=id;resetFilters();clearSelection()
 }
 function selectRows(rows){
@@ -351,6 +353,15 @@ async function refresh(params={}){
    panel.value='';maintenance.value='';pages.value=[];focus.value=null
   }
  }
+}
+function confirmTagNavigation(){
+ return (reviewDialog.value||uploadDialog.value)?.confirmNavigation()??true
+}
+onBeforeRouteUpdate(confirmTagNavigation)
+onBeforeRouteLeave(confirmTagNavigation)
+async function openLibraryEntry(){
+ const version=entryVersion
+ if(await confirmTagNavigation()&&mounted&&version===entryVersion)requestStart()
 }
 // 入口转换只重放最新的一次导航，不重放任何写操作。
 function requestStart(){
@@ -529,7 +540,7 @@ async function upload(event){
   if(!canUseList())return
   progress.value='正在处理 '+(index+1)+' / '+list.length+'  ·  '+file.name.slice(0,45)
   try{
-   const parentId=await importParent(uploadParts(file))
+   const {parent:parentId}=await importParent(uploadParts(file))
    if(!canUseList())return
    const body=uploadBody(file)
    const id=await http.post(url.value+'/upload',body,{params:{parent:parentId,replace:replacing?.id},headers:{'Content-Type':'multipart/form-data'},timeout:90000})
@@ -738,8 +749,8 @@ function assistantSaved({detail}) {
   if (detail.path === '/u/library' && detail.key === key.value && listReady.value) run(refresh)
 }
 onMounted(() => window.addEventListener('tp:assistant-saved', assistantSaved))
-onMounted(() => window.addEventListener('tp:library-open', requestStart))
-onBeforeUnmount(() => window.removeEventListener('tp:library-open', requestStart))
+onMounted(() => window.addEventListener('tp:library-open', openLibraryEntry))
+onBeforeUnmount(() => window.removeEventListener('tp:library-open', openLibraryEntry))
 onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistantSaved))
 </script>
 
@@ -748,7 +759,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <header class="library-head">
   <div class="heading">
    <h2>文件空间</h2>
-   <el-select class="space-picker" aria-label="当前文件空间" v-model="key" @change="chooseSpace" :disabled="busy">
+   <el-select class="space-picker" aria-label="当前文件空间" v-model="key" @change="chooseSpace" :disabled="busy||!!tagReview||!!guided">
     <template #prefix><el-icon><UserFilled v-if="key.startsWith('t')"/><User v-else/></el-icon></template>
     <el-option v-for="s in spaces" :key="s.key" :label="s.name" :value="s.key"/>
    </el-select>
@@ -762,10 +773,10 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   <input ref="directory" type="file" hidden webkitdirectory multiple @change="e=>run(()=>upload(e))">
   <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg" @change="e=>run(()=>upload(e))">
  </header>
- <GuidedUpload v-if="guided" :space="key" :space-name="spaces.find(s=>s.key===key)?.name" :path="path" :files="files"
+ <GuidedUpload v-if="guided" ref="uploadDialog" :space="key" :space-name="spaces.find(s=>s.key===key)?.name" :path="path" :files="files"
    :model="model" :suggestions="recentTags" :reload="reloadMetadata" :current="guided.current" :unavailable="metadataIssue"
    @close="guided=null" @review="reviewTags" @uncertain="metadataIssue=true"/>
- <TagReview v-if="tagReview" v-bind="tagReview" :space="key" :model="model" :path="fullPath" :suggestions="recentTags"
+ <TagReview v-if="tagReview" ref="reviewDialog" v-bind="tagReview" :space="key" :model="model" :path="fullPath" :suggestions="recentTags"
    :reload="reloadMetadata" @close="tagReview=null" @uncertain="metadataIssue=true"/>
  <TagFilter v-if="tagFilterOpen" :files="candidates" :selected="tagFilters" @close="tagFilterOpen=false" @apply="tagFilters=$event"/>
  <el-dialog :model-value="!!maintenance" @close="maintenance=''" :title="maintenanceLabels[maintenance]" width="min(660px,94vw)" append-to-body destroy-on-close>

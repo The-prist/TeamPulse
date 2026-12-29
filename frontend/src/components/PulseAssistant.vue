@@ -7,7 +7,7 @@ import { useAuthStore } from '@/stores/auth'
 import http, {tokenStorage} from '@/api/http'
 import { libraryScope } from '@/stores/libraryScope'
 import { LibraryScopeChanged, librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
-import { exactTagQuery, hasTag, matchesTags, queryTags, tagIntent } from '@/utils/libraryTags'
+import { currentLibraryMatch, exactTagQuery, hasTag, matchesTags, queryTags, tagIntent } from '@/utils/libraryTags'
 import {command} from './assistantActions'
 
 const auth = useAuthStore(), router = useRouter(), route = useRoute()
@@ -89,8 +89,10 @@ function moveByKey(e){
   moveTo(left+by[0]*step,top+by[1]*step)
   rememberPosition()
 }
-const mode = ref(route.path==='/u/library'?'docs':'chat'), model = ref(''), useModel = ref(true)
+const mode = ref(route.path==='/u/library'?'docs':'chat'), model = ref(''), useModel = ref(false)
 const spaces = ref([]), key = ref(''), files = ref([]), focus = ref('')
+// Approval to send document excerpts applies only to the currently selected space and model.
+watch([key,model],()=>{useModel.value=false},{flush:'sync'})
 const space = computed(()=>spaces.value.find(s=>s.key===key.value))
 const followingPage = ref(true)
 const picked = ref([]), includeSubfolders=ref(true)
@@ -140,7 +142,18 @@ function scopedDocs(entries){
   })
 }
 const docs = computed(()=>scopedDocs(files.value))
+const currentDocs=computed(()=>new Map(docs.value.map(file=>[file.id,file])))
 const intentWithTags = value => tagIntent(value, docs.value.flatMap(file=>file.tags||[]))
+function usableMatch(spaceKey,match){
+  return key.value===spaceKey&&currentLibraryMatch(match,currentDocs.value.get(match.id))
+}
+function selectMatch(spaceKey,match){
+  if(locked.value||scopeBlocked.value||!usableMatch(spaceKey,match))return
+  mode.value='docs'
+  followingPage.value=false
+  focus.value=match.id
+  field.value?.focus()
+}
 
 // 旧页面可能仍显示已移动或已替换的文档。核对前后不改动用户看到的选择。
 async function checkScope(){
@@ -450,7 +463,6 @@ async function show(){
     const data=await http.get('/library',config())
     spaces.value=data.spaces
     model.value=data.model
-    if(!model.value)useModel.value=false
     if(route.path==='/u/library')mode.value='docs'
     await syncScope()
   })
@@ -683,7 +695,12 @@ function send(){
           <small>{{m.reasons?.[j]}}</small><br>{{s.body}}<br>
           <SourceContext :source="s" :space="m.space"/></p>
         </details>
-        <button v-for="f in m.matches" :key="f.id" class="link" :disabled="locked||key!==m.space||!docs.some(doc=>doc.id===f.id)" @click="mode='docs';followingPage=false;focus=f.id;field?.focus()">{{(key===m.space&&pathById.get(f.id))||f.name}} · {{f.hit?.locator||f.category}}{{f.hit?.locator==='标签'?' '+f.hit.excerpt:''}} · 选用</button>
+        <button v-for="f in m.matches" :key="f.id" class="link" :disabled="locked||scopeBlocked||!usableMatch(m.space,f)"
+          @click="selectMatch(m.space,f)">
+          <template v-if="usableMatch(m.space,f)">{{pathById.get(f.id)||f.name}} · {{f.hit?.locator||f.category}}{{f.hit?.locator==='标签'?' '+f.hit.excerpt:''}} · 选用</template>
+          <template v-else-if="key===m.space&&filesById.has(f.id)">{{f.name}} · 文件或标签已变化，请重新查找</template>
+          <template v-else>{{f.name}} · 不在当前范围，请重新查找</template>
+        </button>
         <div v-if="m.engine||m.route||m.download" class="tools">
           <small>{{m.retrieval}} {{m.engine}}</small>
           <button v-if="m.route" @click="openResult(m.route)">前往查看</button>

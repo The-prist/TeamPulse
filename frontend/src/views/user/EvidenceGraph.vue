@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import SourceContext from '@/components/SourceContext.vue'
 import { tagIndex, tagKey } from '@/utils/libraryTags'
+import { graphFileLabels } from '@/utils/librarySnapshot'
 const props=defineProps({pages:Array,space:String,files:{type:Array,default:()=>[]}})
 const emit=defineEmits(['report'])
 const entityCount=ref(0),edgeCount=ref(0),limit=ref(12)
@@ -17,7 +18,7 @@ function reset(){
  split.value.clear();render()
 }
 const host=ref(), hits=ref([]), label=ref(''), truncated=ref(false)
-let chart, observer
+let chart, observer, wide
 const term=ref(''),evidence=ref()
 const canonical=name=>name.normalize('NFKC').toLowerCase().trim()
 const split=ref(new Set()), active=ref('')
@@ -26,6 +27,7 @@ const genericPrefixes=new Set(['以上为','以下为','以上是','以下是','
 const originals=props.pages.map(p=>({...p,entities:[...new Set(p.entities.map(canonical).filter(name=>name&&!genericPrefixes.has(name)))]}))
 const sources=new Map(originals.map(p=>[p.id,p.name]))
 const documents=[...sources.keys()]
+const fileLabels=graphFileLabels(sources)
 // Confirmed labels connect to documents only. They never become entities or passages.
 const tags=tagIndex(props.files.filter(f=>sources.has(f.id))).sort((a,b)=>b.ids.size-a.ids.size||a.tag.localeCompare(b.tag))
 const selectedTag=ref(null), tagTerm=ref(''),tagLimit=ref(30),tagPanel=ref()
@@ -91,6 +93,7 @@ function locate(name){
  chart.dispatchAction({type:'downplay'})
  chart.dispatchAction({type:'highlight',name})
 }
+const hasSideRoom=()=>host.value.clientWidth-host.value.clientHeight>240
 function render(){
  normalized=originals.map(p=>({...p,entities:p.entities.map(n=>bySource(p,n))}))
  const nodes=new Map(), edges=new Map()
@@ -134,11 +137,22 @@ function render(){
  edgeCount.value=edges.size
  chart.off('click')
  const styles=getComputedStyle(host.value)
+ // Place labels outside the circular layout when there is room alongside it.
+ wide=hasSideRoom()
+ const data=[...nodes.values()]
+ data.forEach((item,i)=>{
+  const angle=2*Math.PI*(i+.5)/data.length
+  const side=Math.cos(angle)
+  item.label={position:wide&&Math.abs(side)>.5?(side>0?'right':'left'):(Math.sin(angle)>0?'bottom':'top')}
+  if(item.category===0)item.label.formatter=()=>fileLabels.get(item.id)
+ })
  chart.setOption({color:['--file-node','--entity-node','--tag-node'].map(token=>styles.getPropertyValue(token).trim()),
   animation:!window.matchMedia('(prefers-reduced-motion:reduce)').matches,
-  tooltip:{renderMode:'richText'},series:[{type:'graph',roam:true,layout:'circular',top:36,bottom:36,left:58,right:58,
-  categories:[{name:'文件'},{name:'实体'},{name:'已确认标签'}],data:[...nodes.values()],links:[...edges.values()],
-  circular:{rotateLabel:false},emphasis:{focus:'adjacency'},labelLayout:{hideOverlap:true},label:{show:true,position:'bottom',distance:5,width:120,overflow:'truncate',color:styles.color},
+  tooltip:{renderMode:'richText',confine:true},series:[{type:'graph',roam:true,layout:'circular',top:44,bottom:44,left:58,right:58,
+  categories:[{name:'文件'},{name:'实体'},{name:'已确认标签'}],data,links:[...edges.values()],
+  circular:{rotateLabel:false},emphasis:{focus:'adjacency'},labelLayout:{hideOverlap:true},
+  label:{show:true,distance:5,width:wide?132:104,overflow:'truncate',color:styles.color,
+   backgroundColor:styles.getPropertyValue('--tp-canvas').trim(),padding:[1,3],borderRadius:3},
   lineStyle:{color:'source',opacity:.45,curveness:.08}}]},true)
  chart.on('click',({dataType,data})=>{
   const tagId=dataType==='edge'?data.source:data.id
@@ -158,7 +172,10 @@ function render(){
 onMounted(()=>{
  chart=echarts.init(host.value)
  render()
- observer=new ResizeObserver(()=>chart.resize());observer.observe(host.value)
+ observer=new ResizeObserver(()=>{
+  chart.resize()
+  if(wide!==hasSideRoom())render()
+ });observer.observe(host.value)
 })
 onBeforeUnmount(()=>{observer?.disconnect();chart?.dispose()})
 </script>

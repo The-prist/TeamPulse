@@ -14,6 +14,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'uncertain'])
 const ctrl = new AbortController()
 const dialog = ref()
+defineExpose({ confirmNavigation: () => dialog.value?.confirmNavigation() ?? true })
 const editor = ref()
 const busy = ref(false)
 const extracting = ref(false)

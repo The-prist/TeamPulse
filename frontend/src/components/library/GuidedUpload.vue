@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import http from '@/api/http'
 import { librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
 import { draftTags } from '@/utils/libraryTags'
-import { folderResolver, uploadPlan, uploadBody, validLibraryName } from '@/utils/libraryUpload'
+import { folderResolver, uploadPlan, uploadGuidedFile, validLibraryName } from '@/utils/libraryUpload'
 import TagDialog from './TagDialog.vue'
 import TagEditor from './TagEditor.vue'
 
@@ -20,6 +20,7 @@ const base = '/library/' + props.space
 const ctrl = new AbortController()
 const config = { silent: true, signal: ctrl.signal, timeout: 90000 }
 const dialog = ref()
+defineExpose({ confirmNavigation: () => dialog.value?.confirmNavigation() ?? true })
 const picker = ref()
 const directory = ref()
 const editor = ref()
@@ -94,22 +95,14 @@ async function upload() {
       guard()
       return http.post(base + '/folder', { expectedPath }, { ...config, params: { parent, name } })
     })
+    const send = (parent, body) => http.post(base + '/upload', body, {
+      ...config, params: { parent }, headers: { 'Content-Type': 'multipart/form-data' }
+    })
     for (const [index, row] of plan.entries()) {
       guard()
       const status = { name: name(row.file), problem: row.problem }
       progress.value = '上传 ' + (index + 1) + ' / ' + plan.length
-      if (!row.problem) {
-        try {
-          const parent = await parentFor(row.parts)
-          guard()
-          status.id = await http.post(base + '/upload', uploadBody(row.file, row.tags, primary), {
-            ...config, params: { parent }, headers: { 'Content-Type': 'multipart/form-data' }
-          })
-        } catch (e) {
-          status.problem = e.message || '导入失败'
-          status.unknown = !e.code || e.code === 40800 || e.code >= 50000 || e.code >= 500 && e.code < 600
-        }
-      }
+      if (!row.problem) Object.assign(status, await uploadGuidedFile(row, primary, parentFor, guard, send))
       results.value.push(status)
       if (status.id && analyze) {
         guard()
