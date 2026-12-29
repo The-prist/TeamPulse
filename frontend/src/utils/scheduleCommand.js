@@ -29,7 +29,9 @@ export function scheduleCommand(input, now = new Date()) {
   } else if (spoken) {
     hour = number(spoken[1])
     const tail = spoken[2]
+    // 十五、二十五、零五等常见口语会省略“分”。不把“三点十五开会”写成三点整。
     const part = tail.match(/^(半|一刻|三刻|整|([0-9一二两三四五六七八九十零〇]+)分(?:钟)?)/)
+      || tail.match(/^(([一二三四五六]?十[一二三四五六七八九]?|[零〇][一二三四五六七八九]|[0-5]\d))(?![0-9零〇一二三四五六七八九十百年月日号])/)
     if (part) {
       minute = part[2] ? number(part[2]) : ({半:30, 一刻:15, 三刻:45, 整:0})[part[1]]
     }
@@ -38,6 +40,7 @@ export function scheduleCommand(input, now = new Date()) {
   } else {
     return explicit || (period && /[时点:：]/.test(rest)) ? hint : null
   }
+  if (/^(?:左右|前后|多|差|过)/.test(title)) return hint
   if (!Number.isInteger(hour) || hour > 23 || !Number.isInteger(minute) || minute > 59) return hint
   if (period) {
     if (hour > 12 || (hour === 0 && !['凌晨','早上'].includes(period))) return hint

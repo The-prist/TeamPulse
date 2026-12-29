@@ -166,9 +166,7 @@ public class AttendanceService {
         User user = userMapper.findByEmployeeNo(employeeNo);
 
         // --- 判定签到 / 签退 ---
-        long todayRecords = recordMapper.selectCount(Wrappers.<AttendanceRecord>lambdaQuery()
-                .eq(AttendanceRecord::getEmployeeNo, employeeNo)
-                .eq(AttendanceRecord::getWorkDate, workDate));
+        long todayRecords = punchCount(user, employeeNo, workDate);
         String punchType = AttendanceCalculator.resolvePunchType(message.getPunchType(), todayRecords);
 
         AttendanceRule rule = ruleService.getOrNull();
@@ -261,10 +259,33 @@ public class AttendanceService {
     // 二、手工补卡
     // ==================================================================
 
+    private long punchCount(User user, String employeeNo, LocalDate workDate) {
+        var query = Wrappers.<AttendanceRecord>lambdaQuery().eq(AttendanceRecord::getWorkDate, workDate);
+        if (user != null) {
+            query.eq(AttendanceRecord::getUserId, user.getUserId());
+        } else {
+            query.isNull(AttendanceRecord::getUserId).eq(AttendanceRecord::getEmployeeNo, employeeNo);
+        }
+        return recordMapper.selectCount(query);
+    }
+
     @Transactional
     public AttendanceRecord manualPunch(AttendanceDtos.ManualPunchRequest request) {
+        return manualPunch(request, null);
+    }
+
+    /** 审批保留申请时的身份与工号，工号变更后不能给新持有人补卡。 */
+    @Transactional
+    public AttendanceRecord manualPunch(AttendanceDtos.ManualPunchRequest request, Long applicantId) {
         String employeeNo = request.getEmployeeNo().trim();
-        User user = userMapper.findByEmployeeNo(employeeNo);
+        var target = Wrappers.<User>lambdaQuery().select(User::getUserId, User::getEmployeeNo)
+                .eq(User::getEmployeeNo, employeeNo)
+                .eq(applicantId != null, User::getUserId, applicantId)
+                .last("FOR UPDATE");
+        User user = userMapper.selectOne(target);
+        if (user == null && applicantId != null) {
+            throw BizException.of(ErrorCode.CONFLICT, "申请人的工号已变更或账号已移除。请核对后驳回原申请，由本人重新申请。");
+        }
         if (user == null) {
             throw BizException.of(ErrorCode.EMPLOYEE_NOT_FOUND, "工号不存在: " + employeeNo);
         }
@@ -277,9 +298,7 @@ public class AttendanceService {
         }
         LocalDate workDate = punchTime.toLocalDate();
 
-        long todayRecords = recordMapper.selectCount(Wrappers.<AttendanceRecord>lambdaQuery()
-                .eq(AttendanceRecord::getEmployeeNo, employeeNo)
-                .eq(AttendanceRecord::getWorkDate, workDate));
+        long todayRecords = punchCount(user, employeeNo, workDate);
         String punchType = AttendanceCalculator.resolvePunchType(request.getPunchType(), todayRecords);
 
         AttendanceRule rule = ruleService.currentRule();

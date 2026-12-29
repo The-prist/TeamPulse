@@ -62,7 +62,8 @@
         @current-change="load" />
     </el-card>
 
-    <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(820px, 100vw)">
+    <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(820px, 100vw)" @close="invalidateMembers"
+      :show-close="!saving" :close-on-click-modal="!saving" :close-on-press-escape="!saving">
       <el-tabs v-model="activeTab" type="border-card">
         <el-tab-pane label="基本信息" name="basic">
           <el-form :model="form" label-position="top">
@@ -75,7 +76,10 @@
             <div class="member-toolbar">
               <el-button type="primary" size="small" :disabled="membersLoading" @click="openAddMember" v-if="auth.hasPerm('team:manage')">添加成员</el-button>
             </div>
-            <el-table :data="members" size="small" style="width: 100%; margin-top: 16px" v-loading="membersLoading">
+            <el-alert v-if="memberError" type="error" :closable="false" title="加载成员失败，请重试" show-icon>
+              <el-button link type="primary" @click="loadMembers(form.teamId)">重新加载</el-button>
+            </el-alert>
+            <el-table v-else :data="members" size="small" style="width: 100%; margin-top: 16px" v-loading="membersLoading">
               <template #empty>
                 <el-empty description="暂无成员" />
               </template>
@@ -108,7 +112,7 @@
       </el-tabs>
       <template #footer>
         <div style="flex: 1; text-align: right">
-          <el-button @click="drawer.visible=false">取消</el-button>
+          <el-button :disabled="saving" @click="drawer.visible=false">取消</el-button>
           <el-button type="primary" :loading="saving" @click="submit" v-if="activeTab === 'basic'">保存</el-button>
         </div>
       </template>
@@ -160,7 +164,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teamApi, userApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
@@ -187,6 +191,14 @@ const userMap = ref(new Map())
 // 成员管理相关数据
 const members = ref([])
 const membersLoading = ref(false)
+const memberError = ref(false)
+let memberRequest = 0
+function invalidateMembers() {
+  memberRequest++
+  membersLoading.value = false
+  memberError.value = false
+}
+onBeforeUnmount(invalidateMembers)
 const memberDialog = reactive({ visible: false })
 const memberForm = reactive({ userId: '', role: 'member' })
 const roleDialog = reactive({ visible: false })
@@ -297,6 +309,7 @@ function onSortChange({ prop, order }) {
 }
 
 function openCreate() {
+  invalidateMembers()
   Object.assign(form, { teamId: null, teamName: '', description: '' })
   drawer.title = '新增团队'
   activeTab.value = 'basic'
@@ -305,6 +318,7 @@ function openCreate() {
 }
 
 function openEdit(row) {
+  invalidateMembers()
   Object.assign(form, row)
   members.value = []
   drawer.title = '编辑团队'
@@ -366,17 +380,16 @@ async function remove(row) {
 
 // 成员管理相关方法
 async function loadMembers(teamId) {
+  const request = ++memberRequest
   membersLoading.value = true
+  memberError.value = false
   try {
-    // GET /team/{teamId}/members 直接返回成员数组
-    const list = await teamApi.members(teamId)
-    if (form.teamId !== teamId) return
-    members.value = Array.isArray(list) ? list : []
-  } catch (e) {
-    members.value = []
-    ElMessage.error('加载成员失败：' + (e.message || ''))
+    const list = await teamApi.members(teamId, { silent: true })
+    if (request === memberRequest) members.value = Array.isArray(list) ? list : []
+  } catch {
+    if (request === memberRequest) memberError.value = true
   } finally {
-    membersLoading.value = false
+    if (request === memberRequest) membersLoading.value = false
   }
 }
 

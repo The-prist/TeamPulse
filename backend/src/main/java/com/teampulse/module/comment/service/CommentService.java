@@ -13,6 +13,7 @@ import com.teampulse.module.user.entity.User;
 import com.teampulse.module.user.mapper.UserMapper;
 import com.teampulse.security.LoginUser;
 import com.teampulse.module.rbac.service.DataScopeService;
+import com.teampulse.module.rbac.service.CollaborationAccess;
 import com.teampulse.security.SecurityUtils;
 import com.teampulse.security.Perms;
 import lombok.RequiredArgsConstructor;
@@ -57,6 +58,7 @@ public class CommentService {
     private final SensitiveWordService sensitiveWordService;
     private final UserMapper userMapper;
     private final DataScopeService dataScopeService;
+    private final CollaborationAccess access;
 
     // ==================================================================
     // 一、写入
@@ -71,6 +73,7 @@ public class CommentService {
     @Transactional
     public boolean add(CommentDtos.AddRequest req, Long creatorId) {
         String relatedType = requireRelatedType(req.getRelatedType());
+        access.requireCommentTarget(relatedType, req.getRelatedId());
         String original = req.getContent().trim();
         Long parentId = normalizeParent(req.getReplyTo(), relatedType, req.getRelatedId());
 
@@ -100,6 +103,7 @@ public class CommentService {
         if (!Objects.equals(comment.getCreatorId(), operatorId)) {
             throw BizException.of(ErrorCode.FORBIDDEN, "只有评论作者本人可以编辑该评论");
         }
+        access.requireCommentTarget(comment.getRelatedType(), comment.getRelatedId());
         if (!StringUtils.hasText(content)) {
             throw BizException.of(ErrorCode.BAD_REQUEST, "评论内容不能为空");
         }
@@ -114,19 +118,21 @@ public class CommentService {
     /**
      * 删除评论（逻辑删除），仅作者或有权管理该作者所在范围的人员。
      *
-     * <p>同时逻辑删除它的直接子回复：父评论消失后子回复无处挂载，
-     * 若留着会在树里被当成顶层评论浮上来，表现为「莫名其妙的孤立发言」。
+     * <p>直接回复仅级联删除当前人能管理的部分，范围外的回复由 tree 提升为顶层。
      */
     @Transactional
     public void delete(Long commentId, Long operatorId) {
         Comment comment = getOrThrow(commentId);
+        boolean canManage = SecurityUtils.hasPermission(Perms.COMMENT_MANAGE);
+        var scope = dataScopeService.current();
         if (!Objects.equals(comment.getCreatorId(), operatorId)
-                && !(SecurityUtils.hasPermission(Perms.COMMENT_MANAGE)
-                && dataScopeService.current().includes(comment.getCreatorId()))) {
+                && !(canManage && scope.includes(comment.getCreatorId()))) {
             throw BizException.of(ErrorCode.FORBIDDEN, "只有评论作者或管理员可以删除该评论");
         }
         commentMapper.deleteById(commentId);
-        commentMapper.delete(Wrappers.<Comment>lambdaQuery().eq(Comment::getReplyTo, commentId));
+        var replies = canManage ? dataScopeService.query(scope, Comment::getCreatorId)
+                : Wrappers.<Comment>lambdaQuery().eq(Comment::getCreatorId, operatorId);
+        commentMapper.delete(replies.eq(Comment::getReplyTo, commentId));
         log.info("删除评论: commentId={}, operatorId={}", commentId, operatorId);
     }
 
@@ -145,6 +151,7 @@ public class CommentService {
         if (relatedId == null) {
             throw BizException.of(ErrorCode.BAD_REQUEST, "评论对象ID不能为空");
         }
+        access.requireCommentTarget(type, relatedId);
         long safePage = Math.max(1, page);
         long safeSize = Math.min(Math.max(1, size <= 0 ? DEFAULT_PAGE_SIZE : size), MAX_PAGE_SIZE);
 
@@ -255,6 +262,7 @@ public class CommentService {
         if (relatedId == null) {
             throw BizException.of(ErrorCode.BAD_REQUEST, "评论对象ID不能为空");
         }
+        access.requireCommentTarget(type, relatedId);
         List<Comment> comments = commentMapper.selectList(Wrappers.<Comment>lambdaQuery()
                 .eq(Comment::getRelatedType, type)
                 .eq(Comment::getRelatedId, relatedId)

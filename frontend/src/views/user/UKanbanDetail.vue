@@ -66,8 +66,12 @@
 
     <!-- 内容区域 -->
     <el-card class="content-card" shadow="never">
+      <el-alert v-if="membersError && !loading && !loadError" type="warning" :closable="false"
+        title="团队成员暂时无法加载，任务仍可查看，分配功能已暂停。">
+        <el-button link type="primary" :loading="loadingMembers" @click="loadMembers">重新加载成员</el-button>
+      </el-alert>
       <el-skeleton v-if="loading" :rows="3" animated />
-      <el-alert v-else-if="loadError" title="看板详情加载失败" type="error" :closable="false">
+      <el-alert v-else-if="loadError" :title="loadError" type="error" :closable="false">
         <el-button link type="primary" @click="load">重新加载</el-button>
       </el-alert>
         <!-- 列表模式 -->
@@ -92,7 +96,7 @@
               </div>
               <div class="filter-item">
                 <el-icon class="filter-icon"><UserFilled /></el-icon>
-                <el-select v-model="q.assigneeId" clearable filterable placeholder="选择受让人" class="filter-select">
+                <el-select v-model="q.assigneeId" :disabled="!canPickMember" clearable filterable placeholder="选择受让人" class="filter-select">
                   <el-option v-for="m in members" :key="m.userId" :label="displayName(m.userId)" :value="m.userId" />
                 </el-select>
               </div>
@@ -179,7 +183,7 @@
                       <el-icon><View /></el-icon>
                       详情
                     </el-button>
-                    <el-button v-if="canContribute" size="small" text type="primary" @click="prepAssign(row)">
+                    <el-button v-if="canContribute" :disabled="!canPickMember" size="small" text type="primary" @click="prepAssign(row)">
                       <el-icon><UserFilled /></el-icon>
                       分配
                     </el-button>
@@ -227,8 +231,8 @@
                   <div class="task-card-header">
                     <div class="task-id">#{{ element.itemId }}</div>
                     <div v-if="canContribute" class="task-actions">
-                      <el-dropdown @command="(cmd) => onItemCommand(cmd, element)" trigger="click">
-                        <el-button size="small" text class="action-btn" @click.stop>
+                      <el-dropdown :disabled="!canPickMember" @command="(cmd) => onItemCommand(cmd, element)" trigger="click">
+                        <el-button size="small" text class="action-btn" :disabled="!canPickMember" :aria-label="'分配任务 ' + (element.scheduleTitle || element.itemId)" @click.stop>
                           <el-icon><MoreFilled /></el-icon>
                         </el-button>
                         <template #dropdown>
@@ -323,7 +327,7 @@
 
 <script setup>
 import { reactive, ref, onMounted, computed, watch, onBeforeUnmount } from 'vue'
-import { useBackToList, useListHistory } from '@/utils/listHistory'
+import { detailError, useBackToList, useListHistory } from '@/utils/listHistory'
 import { scheduleStatusText, priorityText } from '@/utils/dict'
 import { useRoute, useRouter } from 'vue-router'
 import { kanbanApi, scheduleApi, teamApi } from '@/api'
@@ -338,7 +342,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const loading = ref(false)
 // 加载失败与「没有数据」是两件事，用独立标志驱动告警与重试
-const loadError = ref(false)
+const loadError = ref('')
 const goBack = useBackToList('/u/kanban')
 const canContribute = computed(() => auth.role !== 'auditor')
 const compact = window.matchMedia('(max-width: 760px)')
@@ -348,6 +352,8 @@ onMounted(() => compact.addEventListener('change', resize))
 onBeforeUnmount(() => compact.removeEventListener('change', resize))
 const detail = reactive({ kanban:null, columns:[], items:[] })
 const members = ref([])
+const membersError = ref(false), loadingMembers = ref(false)
+const canPickMember = computed(() => !membersError.value && !loadingMembers.value)
 const viewMode = ref('list')
 const q = reactive({ keyword:'', columnId: null, assigneeId: null, priority: '' })
 
@@ -374,33 +380,58 @@ function normalizeCard(card) {
   }
 }
 
+let requestId=0
+async function loadMembers(){
+  const teamId = detail.kanban?.teamId
+  if(!teamId)return
+  const request=++requestId
+  loadingMembers.value=true
+  try{
+    const list=await teamApi.members(teamId,{silent:true})
+    if(request!==requestId)return
+    if(!Array.isArray(list))throw Error()
+    members.value=list
+    membersError.value=false
+  }catch{
+    if(request!==requestId)return
+    members.value=[]
+    membersError.value=true
+    q.assigneeId=null
+  }finally{
+    if(request===requestId)loadingMembers.value=false
+  }
+}
 async function load(){
+  const request=++requestId
   loading.value = true
-  loadError.value = false
+  members.value=[]
+  loadingMembers.value=false
+  membersError.value=false
+  loadError.value = ''
   try{
     const id = route.params.id
     // 详情一次返回 kanban / columns / cards
-    const data = await kanbanApi.detail(id)
+    const data = await kanbanApi.detail(id, {silent:true})
+    if(request!==requestId)return
     detail.kanban = data?.kanban || null
     detail.columns = (data?.columns || []).map(c=> ({...c, items: []}))
     detail.items = (data?.cards || []).map(normalizeCard)
     // 划归 items
     const map = new Map(detail.columns.map(c=>[c.columnId, c]))
     detail.items.forEach(it=>{ const c = map.get(it.columnId); if (c) c.items.push(it) })
-    // 拉取团队成员用于分配
-    const teamId = detail.kanban?.teamId
-    if (teamId) {
-      // GET /team/{teamId}/members 直接返回成员数组
-      const list = await teamApi.members(teamId)
-      members.value = Array.isArray(list) ? list : []
-    } else {
-      members.value = []
-    }
+    // 成员读取失败仅暂停分配，保留卡片、状态和原有搜索。
+    loading.value=false
+    void loadMembers()
   }catch(e){
-    loadError.value = true
-  } finally { loading.value=false }
+    if(request!==requestId)return
+    detail.kanban=null
+    detail.columns=[]
+    detail.items=[]
+    loadError.value = detailError(e, '看板详情')
+  } finally { if(request===requestId)loading.value=false }
 }
-onMounted(load)
+watch(()=>route.params.id,(id)=>{if(id&&route.path.startsWith('/u/kanban/'))load()},{immediate:true})
+onBeforeUnmount(()=>{requestId++})
 
 // 打开日程详情（用户域）
 function openSchedule(element){
@@ -511,7 +542,7 @@ const assigning = ref(false)
 const assignTargetItem = ref(null)
 const assignTargetUser = ref()
 function prepAssign(row) {
-  if (!canContribute.value) return
+  if (!canContribute.value || !canPickMember.value) return
   assignTargetItem.value = row
   assignTargetUser.value = undefined
   assignVisible.value = true
@@ -928,8 +959,17 @@ function getActiveTaskCount() {
   transition: all 0.2s;
 }
 
-.task-card:hover .action-btn {
+.task-card:hover .action-btn,
+.task-card:focus-within .action-btn {
   opacity: 1;
+}
+@media (any-pointer: coarse), (hover: none), (max-width: 740px) {
+  .action-btn {
+    opacity: 1;
+    min-width: 36px;
+    min-height: 36px;
+    color: var(--tp-ink) !important;
+  }
 }
 
 .action-btn:hover {

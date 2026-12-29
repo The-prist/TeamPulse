@@ -12,21 +12,13 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PutMapping;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RestController;
@@ -42,7 +34,7 @@ import java.util.Map;
  *   <li>所有接口都需要登录（{@code anyRequest().authenticated()}）</li>
  *   <li>看板改名/换团队/删除由 Service 校验「创建者或 admin」——需要读 JWT 角色，
  *       用 {@code @PreAuthorize("hasRole('ADMIN')")} 会把 admin 之外的创建者也拦掉</li>
- *   <li>拖拽卡片、指派属于团队内的协作动作，登录即可</li>
+ *   <li>拖拽卡片、指派等协作动作由 Service 核对当前可见的看板</li>
  * </ul>
  */
 @Tag(name = "看板")

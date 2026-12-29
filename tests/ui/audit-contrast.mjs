@@ -62,6 +62,7 @@ const auditJs = () => {
   }
 
   const out = []
+  let considered = 0, measured = 0
   for (const el of document.querySelectorAll('body *')) {
     if (el.closest('.is-disabled, [disabled], [aria-disabled=true], [aria-hidden=true], .prev-month, .next-month')) continue
     if (!el.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue
@@ -73,10 +74,12 @@ const auditJs = () => {
     const st = getComputedStyle(el)
     if (st.visibility === 'hidden' || st.display === 'none' || Number(st.opacity) < 0.15) continue
 
+    considered++
     const fg = parse(st.color)
     if (!fg) continue
     const bg = bgOf(el)
     if (!bg) continue // 背景含渐变，无法可靠计算
+    measured++
     const r = ratio(blend(fg, bg), bg)
     const fontSize = parseFloat(st.fontSize)
     const bold = Number(st.fontWeight) >= 600
@@ -96,7 +99,7 @@ const auditJs = () => {
       })
     }
   }
-  return out
+  return {items:out,measured,skipped:considered-measured}
 }
 
 const browser=await chromium.launch({channel:'msedge',headless:true})
@@ -123,8 +126,8 @@ try {
       await p.goto(origin+path,{waitUntil:'networkidle'})
       assert.equal(new URL(p.url()).pathname,path)
       assert.equal(await p.evaluate(()=>document.documentElement.classList.contains('dark')),THEME==='dark')
-      const items=await p.evaluate(auditJs)
-      diagnostics.push({path,items})
+      const result=await p.evaluate(auditJs)
+      diagnostics.push({path,...result})
     }
     await ctx.close()
   }
@@ -132,4 +135,7 @@ try {
 if (process.env.TP_EVIDENCE) writeFileSync(join(process.env.TP_EVIDENCE,'contrast-'+THEME+'.json'),JSON.stringify(diagnostics,null,2))
 const count=diagnostics.reduce((n,d)=>n+d.items.length,0)
 console.log('INSPECT',THEME,diagnostics.length,'pages,',count,'low contrast candidates on solid backgrounds')
-if (process.env.TP_STRICT_CONTRAST==='1') assert.equal(count,0)
+if (process.env.TP_STRICT_CONTRAST==='1') {
+  assert.deepEqual(diagnostics.filter(d=>!d.measured).map(d=>d.path),[], 'No contrast samples on this page')
+  assert.equal(count,0)
+}

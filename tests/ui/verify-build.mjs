@@ -41,10 +41,10 @@ const [distPath,outputPath,...requested]=process.argv.slice(2)
 const full=requested.length===1 && requested[0]==='--full'
 const fullTests=[
   'schedule-command','permissions','phone-nav','responsive-pages','audit-contrast',
-  'api/business-flows','large-lists','account-forms','admin-layout','team-overview',
+  'api/business-flows','api/role-actions','api/local-model-queue','api/model-isolation','large-lists','account-forms','admin-layout','team-overview',
   'workspace','assistant','classification-review','related-scope','nested-library',
-  'graph-report','grounded-qa','scan-search','library','lifecycle','library-login',
-  'persistent-ux','login-weather',
+  'graph-report','grounded-qa','shared-history','scan-search','library','lifecycle','library-login',
+  'persistent-ux','login-weather','library/verify-evaluation','library/category-check',
 ]
 const tasks=full ? fullTests.map(s=>'tests/'+(s.includes('/')?s:'ui/'+s)+'.mjs') : requested
 assert(tasks?.length && outputPath && distPath, 'Usage: node tests/ui/verify-build.mjs <dist> <results> <test.mjs> [...]')

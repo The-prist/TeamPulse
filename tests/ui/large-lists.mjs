@@ -106,6 +106,12 @@ try {
   await page.waitForFunction(t=>document.querySelector('.el-table__row')?.textContent.includes(t),title(0))
   assert.equal(await page.locator('.el-pager .is-active').innerText(),'1')
   const csv=page.getByRole('button',{name:'导出CSV'})
+  await input.fill(tag+'暂未查询')
+  await page.getByText('筛选已更改，请先查询再导出。').waitFor()
+  assert.equal(await csv.isDisabled(),true)
+  assert.ok(!(await page.locator('.result-bar').innerText()).includes('暂未查询'))
+  await input.fill(tag)
+  assert.equal(await csv.isEnabled(),true)
   let simulated=0
   await page.route('**/api/v1/schedule?**',async route=>{
     const qp=new URL(route.request().url()).searchParams

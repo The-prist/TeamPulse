@@ -17,7 +17,7 @@ import com.teampulse.module.kanban.vo.KanbanCardVO;
 import com.teampulse.module.user.entity.User;
 import com.teampulse.module.user.mapper.UserMapper;
 import com.teampulse.security.SecurityUtils;
-import com.teampulse.module.rbac.service.DataScopeService;
+import com.teampulse.module.rbac.service.CollaborationAccess;
 import com.teampulse.security.Perms;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -76,7 +76,7 @@ public class KanbanService {
     private static final String STATUS_DONE = "done";
 
     private final KanbanMapper kanbanMapper;
-    private final DataScopeService dataScopeService;
+    private final CollaborationAccess access;
     private final KanbanColumnMapper columnMapper;
     private final KanbanItemMapper itemMapper;
     private final UserMapper userMapper;
@@ -90,18 +90,7 @@ public class KanbanService {
         long safePage = Math.max(1, page);
         long safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
 
-        var wrapper = Wrappers.<Kanban>lambdaQuery().orderByDesc(Kanban::getKanbanId);
-        var scope = dataScopeService.current();
-        if (!scope.isUnrestricted()) {
-            Long me = SecurityUtils.currentUserId();
-            wrapper.and(q -> {
-                q.eq(Kanban::getCreatorId, me)
-                        .or().apply("team_id IN (SELECT team_id FROM team_member WHERE status = 'active' AND user_id = {0})", me);
-                if (scope.departmentId() != null) {
-                    q.or().apply("team_id IN (SELECT team_id FROM team WHERE deleted = 0 AND department_id = {0})", scope.departmentId());
-                }
-            });
-        }
+        var wrapper = access.visibleBoards().orderByDesc(Kanban::getKanbanId);
         if (teamId != null) {
             wrapper.eq(Kanban::getTeamId, teamId);
         }
@@ -143,9 +132,7 @@ public class KanbanService {
     /** 创建看板，并预置「待办 / 进行中 / 已完成」三列 */
     @Transactional
     public Kanban create(KanbanDtos.CreateRequest req, Long creatorId) {
-        if (kanbanMapper.countTeam(req.getTeamId()) == 0) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "团队不存在: " + req.getTeamId());
-        }
+        access.team(req.getTeamId());
 
         Kanban kanban = new Kanban();
         kanban.setKanbanName(req.getKanbanName().trim());
@@ -184,9 +171,7 @@ public class KanbanService {
         }
         if (req.getTeamId() != null && !req.getTeamId().equals(kanban.getTeamId())) {
             // 换团队会改变整块看板的可见范围，必须校验新团队真实存在，否则看板会「消失」在无人可见的位置
-            if (kanbanMapper.countTeam(req.getTeamId()) == 0) {
-                throw BizException.of(ErrorCode.NOT_FOUND, "团队不存在: " + req.getTeamId());
-            }
+            access.team(req.getTeamId());
             kanban.setTeamId(req.getTeamId());
         }
         kanbanMapper.updateById(kanban);
@@ -219,7 +204,8 @@ public class KanbanService {
     /** 新增列：排位取当前最大值 +1，保证追加在最后 */
     @Transactional
     public KanbanColumn addColumn(Long kanbanId, KanbanDtos.ColumnCreateRequest req) {
-        getById(kanbanId);
+        Kanban board = getById(kanbanId);
+        requireOwnerOrAdmin(board.getCreatorId(), SecurityUtils.currentUserId());
 
         KanbanColumn last = columnMapper.selectOne(Wrappers.<KanbanColumn>lambdaQuery()
                 .eq(KanbanColumn::getKanbanId, kanbanId)
@@ -287,10 +273,8 @@ public class KanbanService {
     /** 新增卡片：columnId 为空时落到第一列，排位取该列最大值 +1（追加到列尾） */
     @Transactional
     public KanbanItem addItem(Long kanbanId, KanbanDtos.ItemCreateRequest req) {
-        getById(kanbanId);
-        if (itemMapper.countSchedule(req.getScheduleId()) == 0) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "关联日程不存在: " + req.getScheduleId());
-        }
+        requireContributor(kanbanId);
+        access.schedule(req.getScheduleId());
         // 卡片是日程的投影：同一日程在同一看板里只留一张卡，
         // 否则同一任务会出现两张卡各自被拖到不同列，反向同步时会互相打架
         if (itemMapper.exists(Wrappers.<KanbanItem>lambdaQuery()
@@ -422,8 +406,15 @@ public class KanbanService {
         Map<Long, KanbanColumn> targetByItemId = new HashMap<>(items.size());
         Set<Long> targetColumnIds = new HashSet<>();
         for (KanbanItem item : items) {
-            KanbanColumn target = resolveTargetColumn(
-                    columnsByKanban.getOrDefault(item.getKanbanId(), List.of()), normalized);
+            List<KanbanColumn> columns = columnsByKanban.getOrDefault(item.getKanbanId(), List.of());
+            // 多列可以表达同一状态。保留用户指定的「验收完成」等列及列内位置。
+            boolean alreadyMatches = columns.stream().anyMatch(column ->
+                    column.getColumnId().equals(item.getColumnId())
+                            && normalized.equals(scheduleStatusOfColumn(column.getColumnName())));
+            if (alreadyMatches) {
+                continue;
+            }
+            KanbanColumn target = resolveTargetColumn(columns, normalized);
             if (target == null || target.getColumnId().equals(item.getColumnId())) {
                 continue;
             }
@@ -475,7 +466,8 @@ public class KanbanService {
             return null;
         }
         String name = columnName.trim().toLowerCase(Locale.ROOT);
-        if (name.contains("待办") || name.contains("todo") || name.contains("to do")) {
+        if (name.contains("待办") || name.contains("todo") || name.contains("to do")
+                || name.contains("未完成") || name.contains("待完成") || name.contains("not done")) {
             return STATUS_TODO;
         }
         if (name.contains("进行中") || name.contains("doing")
@@ -558,7 +550,7 @@ public class KanbanService {
     }
 
     public Kanban getById(Long kanbanId) {
-        Kanban kanban = kanbanMapper.selectById(kanbanId);
+        Kanban kanban = kanbanMapper.selectOne(access.visibleBoards().eq(Kanban::getKanbanId, kanbanId));
         if (kanban == null) {
             throw BizException.of(ErrorCode.NOT_FOUND, "看板不存在: " + kanbanId);
         }
@@ -573,11 +565,19 @@ public class KanbanService {
         return column;
     }
 
+    private void requireContributor(Long id) {
+        getById(id);
+        if ("auditor".equals(SecurityUtils.currentRole()) || !SecurityUtils.hasPermission(Perms.KANBAN_VIEW)) {
+            throw BizException.of(ErrorCode.FORBIDDEN, "当前看板仅可查看");
+        }
+    }
+
     private KanbanItem getItem(Long itemId) {
         KanbanItem item = itemMapper.selectById(itemId);
         if (item == null) {
             throw BizException.of(ErrorCode.NOT_FOUND, "看板卡片不存在: " + itemId);
         }
+        requireContributor(item.getKanbanId());
         return item;
     }
 

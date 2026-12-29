@@ -1,11 +1,12 @@
 <script setup>
 import SourceContext from './SourceContext.vue'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowUp, Document, Folder, Calendar, EditPen, RefreshLeft, Clock, Minus, Download, Check, Search, List, ArrowDown, ArrowRight, Edit, Aim } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import http, {tokenStorage} from '@/api/http'
 import { libraryScope } from '@/stores/libraryScope'
+import { LibraryScopeChanged, librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
 import {command} from './assistantActions'
 
 const auth = useAuthStore(), router = useRouter(), route = useRoute()
@@ -94,7 +95,11 @@ const followingPage = ref(true)
 const picked = ref([]), includeSubfolders=ref(true)
 const selected = computed(()=>focus.value==='selection')
 const target = computed(()=>files.value.find(f=>f.id===focus.value))
-const folder = computed(()=>target.value?.kind==='folder'?target.value:null)
+const folder = computed(()=>{
+  if (target.value?.kind==='folder') return target.value
+  const id=target.value?.parent || (selected.value && followingPage.value ? pageSnapshot.value?.parent : '')
+  return id ? files.value.find(f=>f.kind==='folder' && f.id===id) : null
+})
 const pathById = computed(()=>{
   const filesById=new Map(files.value.map(f=>[f.id,f]))
   const paths=new Map()
@@ -107,19 +112,41 @@ const pathById = computed(()=>{
 })
 const showScope=ref(false)
 const dialog=ref(), planField=ref(), confirmation=ref()
-const planError=ref('')
+const planError=ref(''), stalePlan=ref(false)
 const scopeLabel=computed(()=>selected.value?(picked.value.length?'页面已选文件':'当前范围为空'):pathById.value.get(focus.value)||'全部文件')
 watch([key,focus,mode],()=>{showScope.value=false})
-const docs = computed(()=>{
-  const map = new Map(files.value.map(f=>[f.id,f]))
-  return files.value.filter(f=>{
+function scopedDocs(entries){
+  const map = new Map(entries.map(f=>[f.id,f]))
+  const selection = new Set(picked.value)
+  return entries.filter(f=>{
     if(f.kind==='folder')return false
-    if(selected.value)return picked.value.includes(f.id)
+    if(selected.value)return selection.has(f.id)
     if(!focus.value)return true
     for(let item=f;item;item=map.get(item.parent))if(item.id===focus.value)return true
     return false
   })
-})
+}
+const docs = computed(()=>scopedDocs(files.value))
+
+// 旧页面可能仍显示已移动或已替换的文档。核对前后不改动用户看到的选择。
+async function checkScope(){
+  requireCurrentScope()
+  const spaceKey=key.value
+  const ids=docs.value.map(f=>f.id)
+  const expected=librarySnapshot(files.value,ids)
+  const current=await http.get('/library/'+spaceKey,config())
+  requireCurrentScope()
+  if(spaceKey!==key.value)throw Error('空间已切换，请核对资料。')
+  requireSameFiles(expected,current,scopedDocs(current).map(f=>f.id))
+}
+function resultTarget(){
+  const parent=folder.value?.id||''
+  return {
+    space:key.value, parent,
+    saveAt:space.value.name+' / '+(pathById.value.get(parent)||'根目录'),
+    parentSnapshot:parent?librarySnapshot(files.value,[parent]):null
+  }
+}
 const tips = computed(()=>mode.value==='docs' ? [
   ...(docs.value.length>0 && docs.value.length<=60
     ? [[Document,'总结这些文件'],[EditPen,'生成专题报告'],[Search,'语义搜索 ']] : []),
@@ -161,7 +188,7 @@ const plan=ref(null)
 const preview=ref(null)
 const connecting=computed(()=>['正在连接工作空间','正在更新文件列表'].includes(busy.value))
 const locked=computed(()=>!!busy.value||!!plan.value||!!pending.value)
-watch(plan,()=>{mustPreview.value=false;preview.value=null;planError.value=''})
+watch(plan,()=>{stalePlan.value=false;mustPreview.value=false;preview.value=null;planError.value=''})
 watch([()=>plan.value?.keyword,()=>plan.value?.related],()=>{
   if(preview.value)mustPreview.value=true
   preview.value=null
@@ -202,7 +229,7 @@ async function preparePlan(){
 }
 async function planMatches(p){
   requireCurrentScope()
-  await setFilesAfterWrite()
+  await checkScope()
   requireCurrentScope()
   if(focus.value&&!selected.value&&!target.value)throw Error('目录已改变，请重新选择。')
   if(selected.value&&docs.value.length!==picked.value.length)throw Error('选中的文件有变动，请重新选择。')
@@ -248,8 +275,8 @@ async function executePlan(){
       const lines=await http.post(base+'/activity',ids,config())
       r.text+='\n\n## 本人关联的日程与日志\n'+(lines.join('\n')||'未找到本人在此空间关联的日程或日志。')
     }
-    push({...r,space:key.value,location:space.value.name+' · '+ids.length+' 份资料',saveAt:space.value.name+' / '+(folder.value?.name||'根目录'),
-      parent:folder.value?.id||'',report:p.mode==='report',download:true,savable:p.mode!=='ask'})
+    push({...r,...resultTarget(),location:space.value.name+' · '+ids.length+' 份资料',
+      report:p.mode==='report',download:true,savable:p.mode!=='ask'})
   })
 }
 
@@ -265,8 +292,15 @@ async function run(label,fn){
   try{await fn()}catch(e){
     if(!controller.signal.aborted){
       const text=e.response?.data?.message||e.message||'操作未完成，请稍后再试。'
-      if(plan.value)planError.value=text
-      else push({text,error:true})
+      if(plan.value){
+        if(e instanceof LibraryScopeChanged){
+          stalePlan.value=true
+          mustPreview.value=true
+          preview.value=null
+        }
+        planError.value=text
+      }
+      else push({text,error:true,stale:e instanceof LibraryScopeChanged,space:key.value})
     }
   }finally{
     busy.value=''
@@ -285,14 +319,16 @@ async function loadFiles(){
 }
 // 手动选择固定到指定空间/文件。跟随页面时使用同一份可见文件快照，
 // 新搜索完成前不允许把旧范围或没有筛选的整个目录发给模型。
-const scopeBlocked=computed(()=>mode.value==='docs'&&followingPage.value&&libraryScope.value&&
-  (libraryScope.value.pending||libraryScope.value.unavailable||!space.value||space.value.key!==libraryScope.value.key))
-let pageSnapshot=null
+const pageSnapshot=shallowRef(null)
+const scopeBlocked=computed(()=>mode.value==='docs'&&followingPage.value&&
+  (libraryScope.value
+   ? libraryScope.value.pending||libraryScope.value.unavailable||!space.value||space.value.key!==libraryScope.value.key
+   : Boolean(pageSnapshot.value)))
 function followScope(){
   const context=libraryScope.value
   if(!context||!followingPage.value||mode.value!=='docs')return
-  const changed=pageSnapshot!==context
-  pageSnapshot=context
+  const changed=pageSnapshot.value!==context
+  pageSnapshot.value=context
   key.value=context.key
   files.value=context.files
   includeSubfolders.value=context.deep!==false
@@ -303,12 +339,43 @@ function followScope(){
   if(plan.value){
     mustPreview.value=true
     preview.value=null
-    planError.value='页面资料已变化，请重新预览命中资料。'
+    stalePlan.value=false
+    planError.value=scopeBlocked.value?'正在检查页面资料。若加载失败，请在文件空间重新加载。':'页面资料已变化，请重新预览命中资料。'
+  }
+}
+// Updating a stale plan never executes it. Keep explicit folder/file
+// selections and require a new preview before submission.
+async function refreshScope(message){
+  if(busy.value||scopeBlocked.value)return
+  if(message ? !message.stale||message.space!==key.value : !stalePlan.value)return
+  if(followingPage.value&&libraryScope.value){
+    if(!await libraryScope.value.refreshList())return
+  }else{
+    let updated=false
+    await run('正在更新文件列表',async()=>{
+      files.value=await http.get('/library/'+key.value,config())
+      if(focus.value&&!selected.value&&!target.value){
+        picked.value=[]
+        focus.value='selection'
+      }
+      if(selected.value)picked.value=docs.value.map(f=>f.id)
+      updated=true
+    })
+    if(!updated)return
+  }
+  if(message){
+    message.stale=false
+    push({text:'列表已刷新。请核对上方资料范围，确认后再发送。'})
+  }else if(plan.value){
+    stalePlan.value=false
+    preview.value=null
+    mustPreview.value=true
+    planError.value='资料已刷新，请重新预览命中资料。'
   }
 }
 function requireCurrentScope(){
   if(scopeBlocked.value)throw Error('页面资料暂不可用，请等页面加载完成后重试。')
-  if(followingPage.value&&libraryScope.value&&pageSnapshot!==libraryScope.value){
+  if(followingPage.value&&pageSnapshot.value!==libraryScope.value){
     throw Error('页面资料已变化，请核对范围后重试。')
   }
 }
@@ -317,7 +384,7 @@ function changeFocus(){
   if(followingPage.value)followScope()
 }
 watch([libraryScope,busy,open],()=>{
-  if(open.value&&!busy.value&&pageSnapshot!==libraryScope.value)followScope()
+  if(open.value&&!busy.value&&pageSnapshot.value!==libraryScope.value)followScope()
 })
 async function syncScope(){
   const context=libraryScope.value||{}
@@ -326,6 +393,7 @@ async function syncScope(){
     followScope()
     return
   }
+  pageSnapshot.value=null
   const desired=context.key||key.value
   const prior=focus.value
   const priorKey=key.value
@@ -382,21 +450,36 @@ async function commit(){
   const a=pending.value
   pending.value=null
   await run('正在保存',async()=>{
+    const library=a.route==='/u/library'
+    if(library&&a.checkIds?.length){
+      const current=await http.get('/library/'+a.space,config())
+      requireSameFiles(a.snapshot,current,a.checkIds)
+    }
     const opts={...config(),params:a.params}
     if(a.payload instanceof FormData)opts.headers={'Content-Type':'multipart/form-data'}
     if(a.method==='put')await http.put(a.path,a.payload,opts)
     else await http.post(a.path,a.payload,opts)
     if(!valid())return
-    const library=a.route==='/u/library'
     const savedKey=a.space||key.value
-    const dest=library?{path:a.route,query:{team:savedKey.startsWith('t')?savedKey.slice(1):undefined}}:a.route
+    const parent=a.parent||a.params?.parent
+    const dest=library?{path:a.route,query:{
+      ...(savedKey.startsWith('t')?{team:savedKey.slice(1)}:{space:savedKey}),
+      ...(parent?{folder:parent}:{})
+    }}:a.route
     push({text:a.label+'成功。',route:dest})
     window.dispatchEvent(new CustomEvent('tp:assistant-saved',{detail:{path:a.route,key:savedKey}}))
-    if(library&&savedKey===key.value)await setFilesAfterWrite()
+    if(library&&savedKey===key.value&&!(followingPage.value&&libraryScope.value))await setFilesAfterWrite()
   })
 }
 async function setFilesAfterWrite(){
   files.value=await http.get('/library/'+key.value,config())
+}
+function openResult(destination){
+  // 手动切换空间不会改变浏览器地址，同地址的回跳也需要重新定位。
+  if(destination?.path==='/u/library' && router.resolve(destination).fullPath===route.fullPath){
+    window.dispatchEvent(new CustomEvent('tp:library-open'))
+  }else router.push(destination)
+  close()
 }
 function citedText(m){
   if(!m.sources?.length)return m.text
@@ -408,6 +491,7 @@ function saveResult(m){
   const data=new FormData()
   data.append('file',new Blob([citedText(m)],{type:'text/markdown'}),name)
   suggest({label:'保存到文件空间',text:m.saveAt+' / '+name,path:'/library/'+m.space+'/upload',
+    space:m.space,parent:m.parent,checkIds:m.parent?[m.parent]:[],snapshot:m.parentSnapshot,
     params:{parent:m.parent},payload:data,route:'/u/library'})
 }
 function download(m){
@@ -460,18 +544,19 @@ function send(){
     if(mode.value==='chat'){
       mode.value='docs'
       await syncScope()
-    }else await setFilesAfterWrite()
+    }
+    await checkScope()
     requireCurrentScope()
     if(focus.value&&!selected.value&&!target.value){focus.value='selection';picked.value=[];throw Error('所选资料已变更，请重新选择。')}
     const location=space.value.name+' / '+scopeLabel.value
     if(search){
       const term=search[1].trim().toLowerCase()
-      const matches=await findDocs(term,/^(?:帮我)?语义/.test(q))
+      const matches=await findDocs(term,/^语义/.test(intent))
       push({text:location+'\n找到 '+matches.length+' 份文件'+(matches.length>20?'，仅显示前 20 份':''),
         matches:matches.slice(0,20),space:key.value})
       return
     }
-    const op=/分类建议|给出分类|归类/.test(q)?'classify':/生成.*报告/.test(q)?'report':/^(帮我|请)?(总结|概括|文件摘要)/.test(q)?'summary':'ask'
+    const op=/^(?:分类建议|给出分类|归类)/.test(intent)?'classify':/生成.*报告/.test(intent)?'report':/^(总结|概括|文件摘要)/.test(intent)?'summary':'ask'
     const chosen=docs.value
     if(selected.value&&chosen.length!==picked.value.length)throw Error('选中的文件有变动，请重新选择。')
     if(!chosen.length||chosen.length>60)throw Error('请在「问文件」中选择含 1 至 60 份文档的范围。')
@@ -479,11 +564,13 @@ function send(){
     busy.value='正在阅读 '+chosen.length+' 份文件'
     const req={ids:chosen.map(f=>f.id),mode:op,query:q.slice(0,300),graph:true,hybrid:true,useModel:useModel.value}
     const r=await http.post('/library/'+key.value+'/generate',req,config())
-    push({...r,location,space:key.value,saveAt:space.value.name+' / '+(folder.value?.name||'根目录'),parent:folder.value?.id||'',download:true,report:op==='report',
+    push({...r,location,...resultTarget(),download:true,report:op==='report',
       savable:op==='summary'||op==='report'})
     if(op==='classify'&&chosen[0].editable&&r.text.length<=24){
-      suggest({label:'应用分类',text:chosen[0].name+' → '+r.text,method:'put',
-        path:'/library/'+key.value+'/'+chosen[0].id,payload:{category:r.text},route:'/u/library'})
+      const doc=chosen[0]
+      suggest({label:'应用分类',text:space.value.name+' / '+pathById.value.get(doc.id)+' · v'+doc.revision+' → '+r.text,method:'put',
+        space:key.value,parent:doc.parent,checkIds:[doc.id],snapshot:librarySnapshot(files.value,[doc.id]),
+        path:'/library/'+key.value+'/'+doc.id,payload:{category:r.text},route:'/u/library'})
     }
   })
 }
@@ -547,6 +634,7 @@ function send(){
       <article v-for="(m,i) in messages" :key="i" :class="{me:m.me,error:m.error}">
         <small v-if="m.location">{{m.location}}</small>
         <div class="body">{{m.text}}</div>
+        <button v-if="m.stale&&mode==='docs'&&m.space===key" class="link" :disabled="locked||scopeBlocked" @click="refreshScope(m)">刷新当前文件列表</button>
         <details v-if="m.sources?.length">
           <summary>查看 {{m.sources.length}} 条原文依据</summary>
           <p v-for="(s,j) in m.sources" :key="j"><b>[{{j+1}}] {{s.name}} · {{s.locator}} · v{{s.revision}}</b><br>
@@ -556,7 +644,7 @@ function send(){
         <button v-for="f in m.matches" :key="f.id" class="link" :disabled="locked||key!==m.space" @click="mode='docs';followingPage=false;focus=f.id;field?.focus()">{{(key===m.space&&pathById.get(f.id))||f.name}} · {{f.hit?.locator||f.category}} · 选用</button>
         <div v-if="m.engine||m.route||m.download" class="tools">
           <small>{{m.retrieval}} {{m.engine}}</small>
-          <button v-if="m.route" @click="router.push(m.route);close()">前往查看</button>
+          <button v-if="m.route" @click="openResult(m.route)">前往查看</button>
           <button v-if="m.savable" :disabled="!!pending||!!plan||!!busy||m.space!==key" @click="saveResult(m)">存到文件空间</button>
           <button v-if="m.download" title="下载 Markdown" aria-label="下载回复" @click="download(m)"><el-icon><Download/></el-icon></button>
         </div>
@@ -585,11 +673,12 @@ function send(){
         <label><input type="checkbox" v-model="plan.activity">附上本人关联日程与日志</label>
       </fieldset>
       <p v-if="planError" class="error" role="alert">{{planError}}</p>
+      <button v-if="stalePlan" :disabled="!!busy||scopeBlocked" @click="refreshScope()">刷新列表，重新核对</button>
       <p v-if="busy" role="status">{{busy}}…</p>
       <div class="tools">
         <button :disabled="!!busy" @click="plan=null">取消</button>
-        <button :disabled="!!busy" @click="previewMatches">预览命中</button>
-        <button class="primary" :disabled="!!busy||previewInvalid" @click="executePlan">执行计划</button>
+        <button :disabled="!!busy||scopeBlocked" @click="previewMatches">预览命中</button>
+        <button class="primary" :disabled="!!busy||previewInvalid||scopeBlocked" @click="executePlan">执行计划</button>
       </div>
     </div>
     <div v-else-if="pending" class="confirm">

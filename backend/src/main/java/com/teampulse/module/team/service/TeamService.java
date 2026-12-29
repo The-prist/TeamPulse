@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.teampulse.common.api.PageResult;
 import com.teampulse.module.rbac.service.DataScopeService;
+import com.teampulse.module.rbac.service.CollaborationAccess;
 import com.teampulse.module.rbac.service.DataScope;
 import com.teampulse.common.exception.BizException;
 import com.teampulse.common.exception.ErrorCode;
@@ -58,6 +59,7 @@ public class TeamService {
 
     private final TeamMapper teamMapper;
     private final DataScopeService dataScopeService;
+    private final CollaborationAccess access;
     private final TeamMemberMapper teamMemberMapper;
     private final UserMapper userMapper;
 
@@ -336,11 +338,7 @@ public class TeamService {
 
     /** 团队存在性校验，顺带把实体返回给调用方复用 */
     public Team getById(Long teamId) {
-        Team team = teamMapper.selectById(teamId);
-        if (team == null) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "团队不存在: " + teamId);
-        }
-        return team;
+        return access.team(teamId);
     }
 
     private TeamMember findMember(Long teamId, Long userId) {

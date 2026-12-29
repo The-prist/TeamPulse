@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.teampulse.common.api.PageResult;
 import com.teampulse.module.rbac.service.DataScopeService;
+import com.teampulse.module.rbac.service.CollaborationAccess;
 import com.teampulse.common.exception.BizException;
 import com.teampulse.common.exception.ErrorCode;
 import com.teampulse.module.kanban.service.KanbanService;
@@ -16,7 +17,6 @@ import com.teampulse.module.team.mapper.TeamMapper;
 import com.teampulse.module.user.entity.User;
 import com.teampulse.module.user.mapper.UserMapper;
 import com.teampulse.security.SecurityUtils;
-import com.teampulse.security.Perms;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -59,6 +59,7 @@ public class ScheduleService {
 
     private final ScheduleMapper scheduleMapper;
     private final DataScopeService dataScopeService;
+    private final CollaborationAccess access;
     private final UserMapper userMapper;
     private final TeamMapper teamMapper;
     /**
@@ -158,7 +159,11 @@ public class ScheduleService {
     }
 
     public ScheduleDtos.ScheduleVO detail(Long id) {
-        return toVOs(List.of(getById(id))).get(0);
+        Schedule schedule = getById(id);
+        var view = toVOs(List.of(schedule)).get(0);
+        view.setCanEdit(access.canEdit(schedule));
+        view.setCanChangeStatus(access.canChangeStatus(schedule));
+        return view;
     }
 
     // ==================================================================
@@ -223,14 +228,23 @@ public class ScheduleService {
         if (StringUtils.hasText(req.getPriority())) {
             schedule.setPriority(req.getPriority());
         }
-        if (req.getTeamId() != null) {
+        if (req.getTeamId() != null && !Objects.equals(req.getTeamId(), schedule.getTeamId())) {
             requireTeamExists(req.getTeamId());
             schedule.setTeamId(req.getTeamId());
+        }
+        if (req.isClearRemindTime() && req.getRemindTime() != null) {
+            throw BizException.of(ErrorCode.BAD_REQUEST, "不能同时设置和清空提醒时间");
         }
         if (req.getRemindTime() != null) {
             schedule.setRemindTime(req.getRemindTime());
         }
-        scheduleMapper.updateById(schedule);
+        if (req.isClearRemindTime()) {
+            schedule.setRemindTime(null);
+            scheduleMapper.update(schedule, Wrappers.<Schedule>lambdaUpdate()
+                    .eq(Schedule::getScheduleId, id).set(Schedule::getRemindTime, null));
+        } else {
+            scheduleMapper.updateById(schedule);
+        }
         log.info("更新日程: scheduleId={}, operatorId={}", id, operatorId);
     }
 
@@ -243,6 +257,9 @@ public class ScheduleService {
     @Transactional
     public void updateStatus(Long id, String status) {
         Schedule schedule = getById(id);
+        if (!access.canChangeStatus(schedule)) {
+            throw BizException.of(ErrorCode.FORBIDDEN, "当前日程仅可查看");
+        }
         String targetStatus = validStatus(status);
         int affected = scheduleMapper.updateStatus(schedule.getScheduleId(), targetStatus);
         if (affected == 0) {
@@ -306,19 +323,12 @@ public class ScheduleService {
     // ==================================================================
 
     private Schedule getById(Long id) {
-        Schedule schedule = scheduleMapper.selectById(id);
-        if (schedule == null) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "日程不存在: " + id);
-        }
-        return schedule;
+        return access.schedule(id);
     }
 
     private void requireOwnerOrAdmin(Schedule schedule, Long operatorId) {
-        if (SecurityUtils.hasPermission(Perms.SCHEDULE_MANAGE)) {
-            return;
-        }
-        if (!schedule.getCreatorId().equals(operatorId)) {
-            throw BizException.of(ErrorCode.FORBIDDEN, "只有日程创建人或管理员可以执行该操作");
+        if (!Objects.equals(operatorId, SecurityUtils.currentUserId()) || !access.canEdit(schedule)) {
+            throw BizException.of(ErrorCode.FORBIDDEN, "仅创建人或授权管理人员可以编辑日程");
         }
     }
 
@@ -341,11 +351,8 @@ public class ScheduleService {
         return value;
     }
 
-    /** DDL 没有外键，团队归属的完整性只能由服务层兜住，避免出现指向不存在团队的日程 */
     private void requireTeamExists(Long teamId) {
-        if (teamMapper.selectById(teamId) == null) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "所属团队不存在: " + teamId);
-        }
+        access.team(teamId);
     }
 
     /** 实体 → VO，批量补齐创建人姓名、团队名与看板卡片 ID（3 条附加 SQL，与页大小无关） */

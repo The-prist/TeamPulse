@@ -36,7 +36,7 @@ function client(token){
 const guest=client()
 const login=(username,password)=>guest('auth/login',{username,password})
 const vars={employee:'EMP',leader:'LEAD',hr:'HR',auditor:'AUDIT',manager:'MANAGER',sysadmin:'ADMIN'}
-const people={}
+const people={}, sessions={}
 for (const role of roles){
   const prefix=vars[role]
   const user=process.env[prefix+'_USER'],pass=process.env[prefix+'_PASS']
@@ -50,11 +50,13 @@ for (const role of roles){
   assert.equal(me.employeeNo,session.employeeNo)
   await api('dashboard/me')
   people[role]=api
+  sessions[role]=me
 }
 const {sysadmin:admin,hr,auditor:audit}=people
 assert.ok(await admin('dashboard/admin'))
 assert.ok(await admin('dashboard/trend'))
-assert.ok((await admin('department/options')).length)
+const departments=await admin('department/options')
+assert.ok(departments.length>=2)
 assert.equal((await admin('role/options')).length,6)
 step('六角色登录、会话、部门与角色选项、个人和公司概览')
 
@@ -64,10 +66,10 @@ const create=async (index)=>{
   const employeeNo=username.toUpperCase()
   const {userId}=await admin('user',{username,employeeNo,password,email:username+'@example.invalid',nickname:'验收成员'+index})
   assert.ok(Number.isSafeInteger(userId))
-  await admin('user/'+userId,{departmentId:2,nickname:'验收同事'+index},'PUT')
+  await admin('user/'+userId,{departmentId:sessions.manager.departmentId,nickname:'验收同事'+index},'PUT')
   const profile=await admin('user/'+userId)
   assert.equal(profile.employeeNo,employeeNo)
-  assert.equal(profile.departmentId,2)
+  assert.ok(profile.departmentId && profile.departmentId===sessions.manager.departmentId)
   return {username,password,employeeNo,userId}
 }
 const one=await create(1),two=await create(2)
@@ -108,6 +110,13 @@ const {scheduleId}=await me('schedule',{title:tag,content:'跨月日程',startTi
 const schedule='schedule/'+scheduleId
 await me(schedule,{title:tag+'季度复盘',location:'会议室 A',startTime,endTime},'PUT')
 assert.equal((await me(schedule)).title,tag+'季度复盘')
+const remindTime='2027-03-30T18:30:00'
+await me(schedule,{remindTime},'PUT')
+await me(schedule,{location:'会议室 B'},'PUT')
+assert.equal((await me(schedule)).remindTime.slice(0,16),remindTime.slice(0,16))
+await me(schedule,{clearRemindTime:true,remindTime},'PUT',400)
+await me(schedule,{clearRemindTime:true},'PUT')
+assert.equal((await me(schedule)).remindTime??null,null)
 const range='schedule?keyword='+tag+'&from=2027-04-01&to=2027-04-01'
 assert.equal((await me(range)).total,0)
 assert.equal((await me(range+'&overlap=true')).records[0].scheduleId,scheduleId)
@@ -116,7 +125,7 @@ for (const status of ['doing','canceled','todo']){
   assert.equal((await me(schedule)).status,status)
 }
 assert.equal((await me('schedule/summary?teamId='+teamId)).todo,1)
-step('跨月日程、编辑、列表与日历的日期语义、状态和汇总')
+step('跨月日程、保留与清除提醒、列表和日历的日期范围、状态与汇总')
 
 const logDate='2026-12-15'
 const {worklogId}=await me('worklog',{title:tag+'记录',content:'会议内容',logDate,relatedTeamId:teamId,relatedScheduleId:scheduleId})
@@ -125,8 +134,11 @@ await me(log,{title:tag+'改名'},'PUT')
 const updated=await me(log)
 assert.equal(updated.relatedScheduleId,scheduleId)
 assert.equal(updated.relatedTeamId,teamId)
+assert.equal((await peer(log)).content,'会议内容')
 await me(log,{clearRelatedSchedule:true,clearRelatedTeam:true},'PUT')
 const unlinked=await me(log)
+await peer(log,undefined,'GET',404)
+await peer('comment/tree?relatedType=worklog&relatedId='+worklogId,undefined,'GET',404)
 assert.equal(unlinked.relatedScheduleId??null,null)
 assert.equal(unlinked.relatedTeamId??null,null)
 assert.equal(unlinked.content,'会议内容')
@@ -147,20 +159,22 @@ const board=async suffix=>{
 const a=await board('A'),b=await board('B')
 assert.equal((await me('kanban?teamId='+teamId)).total,2)
 assert.equal((await peer('kanban/my')).filter(k=>k.teamId===teamId).length,2)
-const extra=await me(a.path+'/columns',{columnName:'等待验收'})
+const extra=await me(a.path+'/columns',{columnName:'验收完成'})
 assert.ok((await a.detail()).columns.some(c=>c.columnId===extra.columnId))
-await me('kanban/columns/'+extra.columnId,undefined,'DELETE')
-assert.equal((await a.detail()).columns.length,3)
-const {itemId}=await me(a.path+'/items',{scheduleId,columnId:a.columns[1].columnId})
-assert.equal((await me(schedule)).status,'doing')
+const {itemId}=await me(a.path+'/items',{scheduleId,columnId:extra.columnId})
+assert.equal((await a.detail()).cards[0].columnId,extra.columnId)
+assert.equal((await me(schedule)).status,'done')
 await me(a.path+'/items',{scheduleId},'POST',409)
 await me(b.path+'/items',{scheduleId,columnId:b.columns[1].columnId})
+assert.equal((await me(schedule)).status,'doing')
+assert.equal((await a.detail()).cards[0].columnId,a.columns[1].columnId)
 const item='kanban/items/'+itemId
 await me(item+'/assign?assigneeId='+two.userId,undefined,'PUT')
 assert.equal((await a.detail()).cards[0].assigneeId,two.userId)
 await me(item+'/assign',undefined,'PUT')
 assert.equal((await a.detail()).cards[0].assigneeId??null,null)
-await me(item+'/move',{columnId:a.columns[2].columnId,sortOrder:1},'PUT')
+await me(item+'/move',{columnId:extra.columnId,sortOrder:1},'PUT')
+assert.equal((await a.detail()).cards[0].columnId,extra.columnId)
 assert.equal((await me(schedule)).status,'done')
 assert.equal((await b.detail()).cards[0].columnId,b.columns[2].columnId)
 await me(schedule+'/status',{status:'todo'})
@@ -169,7 +183,9 @@ for(const x of [a,b]){
   assert.equal(card.columnId,x.columns[0].columnId)
   assert.equal(card.scheduleTitle,tag+'季度复盘')
 }
-step('跨看板任务、新增与删除列、重复加卡拦截、分配与取消、状态双向同步')
+await me('kanban/columns/'+extra.columnId,undefined,'DELETE')
+assert.equal((await a.detail()).columns.length,3)
+step('跨看板任务、同状态自定义列保留、删除列、重复加卡拦截、分配与取消、状态双向同步')
 
 const word='测试'+tag
 const {wordId}=await admin('sensitive-word',{word,replacement:'已处理'})
@@ -195,6 +211,23 @@ assert.equal((await admin('comment/admin/page'+query+'&keyword='+encodeURICompon
 await peer(reply,undefined,'DELETE')
 await admin('comment/'+parent.commentId,undefined,'DELETE')
 assert.equal((await me('comment'+query)).total,0)
+const remoteDepartment=departments.find(d=>d.departmentId!==sessions.manager.departmentId)
+assert.ok(remoteDepartment?.departmentId)
+await admin('user/'+two.userId,{departmentId:remoteDepartment.departmentId},'PUT')
+await me('comment',{...related,content:tag+'范围内评论'})
+const localNote=(await me('comment'+query)).records[0]
+const authors='user/options?authorsOnly=true'
+const managerAuthors=await people.manager(authors)
+assert.ok(managerAuthors.some(u=>u.userId===one.userId))
+assert.ok(!managerAuthors.some(u=>u.userId===two.userId))
+assert.deepEqual((await me(authors)).map(u=>u.userId),[userId])
+assert.ok((await admin(authors)).some(u=>u.userId===two.userId))
+await peer('comment',{...related,content:tag+'异部门回复',replyTo:localNote.commentId})
+const externalReply=(await me('comment/tree'+query))[0].children[0]
+await people.manager('comment/'+localNote.commentId,undefined,'DELETE')
+assert.equal((await me('comment/tree'+query))[0].commentId,externalReply.commentId)
+await peer('comment/'+externalReply.commentId,undefined,'DELETE')
+await admin('user/'+two.userId,{departmentId:sessions.manager.departmentId},'PUT')
 await admin(wordPath,undefined,'DELETE')
 assert.equal((await sensitive()).hit,false)
 step('词库增改查删、评论过滤与回复树、本人编辑、管理检索和删除')
@@ -260,13 +293,36 @@ assert.equal((await hr('attendance/employee/'+userId+dated)).records.length,2)
 assert.ok((await hr('attendance/calendar'+dated)).some(r=>r.userId===userId && r.lastCheckOut))
 assert.ok((await hr('attendance/trend'+dated)).length)
 assert.ok((await hr('attendance/overview?date='+workDate)).checkedIn>0)
-assert.ok((await me('attendance/recent')).every(r=>r.userId===userId))
+const recent=await me('attendance/recent')
+assert.ok(recent.some(r=>r.id===ack.recordId) && recent.every(r=>r.userId===userId))
 const rule=await hr('attendance/rule')
 const settings=['workStart','workEnd','workDays','lateGraceMinutes','earlyGraceMinutes']
 const current=Object.fromEntries(settings.map(k=>[k,rule[k]]))
 const saved=await hr('attendance/rule',current,'PUT')
 for(const key of settings)assert.equal(saved[key],current[key])
 step('手工补卡、申请、同意和驳回、明细回写、个人记录、统计、规则原值保存')
+
+const older=past(4), otherDay='?from='+older+'&to='+older
+const first=await hr('attendance/manual',{employeeNo,punchTime:older+' 08:12:00',punchType:'CHECK_IN',remark:'换号前签到'})
+assert.ok(first.id)
+const beforeChange=await me('makeup',{punchTime:older+' 18:22:00',punchType:'CHECK_OUT',reason:'换号前申请'})
+const reassigned='user/'+two.userId
+const newNumber=employeeNo+'A'
+await admin('user/'+userId,{employeeNo:newNumber},'PUT')
+await admin(reassigned,{employeeNo},'PUT')
+const reviewPath='makeup/'+beforeChange.requestId+'/review'
+await hr(reviewPath,{approved:true,remark:'核对申请人'},'POST',409)
+assert.equal((await me('makeup/mine')).records.find(r=>r.requestId===beforeChange.requestId).status,'pending')
+assert.equal((await hr('attendance/employee/'+two.userId+otherDay)).records.length,0)
+await hr(reviewPath,{approved:false,remark:'工号已变更，请重新申请'})
+await hr('attendance/manual',{employeeNo,punchTime:older+' 10:15:00',punchType:'CHECK_IN',remark:'工号新持有人'})
+await hr('attendance/manual',{employeeNo:newNumber,punchTime:older+' 18:24:00',punchType:'CHECK_OUT',remark:'换号后签退'})
+const former=(await me('attendance/my'+otherDay))[0], currentOwner=(await peer('attendance/my'+otherDay))[0]
+assert.ok(former.firstCheckIn.includes('08:12') && former.lastCheckOut.includes('18:24'))
+assert.ok(currentOwner.firstCheckIn.includes('10:15') && !currentOwner.lastCheckOut)
+await admin(reassigned,{employeeNo:two.employeeNo},'PUT')
+await admin('user/'+userId,{employeeNo},'PUT')
+step('工号更换、旧申请保留待审、拒绝错配、两位员工跨工号按账号汇总')
 
 const library='library/p'+userId
 const fileId=await me(library+'/folder?name='+tag,{})
@@ -279,6 +335,7 @@ assert.ok(await audit('audit/options'))
 for(const [action,id] of [
   ['user.create',userId],['team.create',teamId],['team.member.role',teamId],
   ['device.create',deviceId],['attendance.manual',manual.id],['sensitive.create',wordId],
+  ['attendance.rule.update',saved.id],
   ['library.folder',fileId],['library.edit',fileId],['library.delete',fileId],['library.restore',fileId]
 ]){
   const list=await audit('audit?action='+action+'&size=100&result=SUCCESS')
@@ -291,14 +348,50 @@ for(const [action,id] of [
 }
 const failure=(await audit('audit?action=team.member.role&result=FAILURE')).records
 assert.ok(failure.some(x=>x.resourceId===String(teamId)))
-step('按对象核对十类成功审计及失败记录、追踪编号、设备密钥排除')
+step('按对象核对十一类成功审计及失败记录、追踪编号、设备密钥排除')
 
 await admin(devicePath,undefined,'DELETE')
 assert.equal((await admin('devices?keyword='+deviceSn)).total,0)
-for (const path of [a.path,b.path,log,schedule,member])await me(path,undefined,'DELETE')
+assert.equal((await peer(a.path+'/detail')).cards[0].itemId,itemId)
+const history=await peer('worklog',{title:tag+'历史',content:'活动总结',logDate,relatedTeamId:teamId,relatedScheduleId:scheduleId})
+const historyPath='worklog/'+history.worklogId
+assert.equal((await peer(schedule)).canChangeStatus,true)
+assert.equal((await peer(schedule)).canEdit,false)
+const privateTask=await me('schedule',{title:tag+'看板任务',startTime,endTime})
+const privatePath='schedule/'+privateTask.scheduleId
+await me(a.path+'/items',{scheduleId:privateTask.scheduleId})
+assert.equal((await peer(privatePath)).title,tag+'看板任务')
+assert.equal((await peer(privatePath)).canChangeStatus,true)
+await peer(privatePath+'/status',{status:'doing'})
+assert.equal((await me(privatePath)).status,'doing')
+await me(member,undefined,'DELETE')
+for(const path of [team,team+'/members',schedule,privatePath,'comment/tree'+query]){
+  await peer(path,undefined,'GET',404)
+}
+await peer(schedule+'/status',{status:'done'},'POST',404)
+await peer('comment',{...related,content:'已失效'},'POST',404)
+await peer(historyPath,{content:'更新个人日志',relatedTeamId:teamId,relatedScheduleId:scheduleId},'PUT')
+const editedHistory=await peer(historyPath)
+assert.equal(editedHistory.content,'更新个人日志')
+assert.equal(editedHistory.relatedTeamId,teamId)
+assert.equal(editedHistory.relatedScheduleId,scheduleId)
+assert.equal(editedHistory.teamName??null,null)
+assert.equal(editedHistory.scheduleTitle??null,null)
+await peer(historyPath,{clearRelatedSchedule:true,clearRelatedTeam:true},'PUT')
+assert.equal((await peer(historyPath)).relatedTeamId??null,null)
+await peer(historyPath,undefined,'DELETE')
+await me(privatePath,undefined,'DELETE')
+step('个人与共享详情、看板协作、退出后旧链接失效、历史日志保留和解除关联')
+assert.equal((await peer('kanban/my')).filter(k=>k.teamId===teamId).length,0)
+await peer(a.path+'/detail',undefined,'GET',404)
+await peer(item+'/assign?assigneeId='+two.userId,undefined,'PUT',404)
+assert.equal((await a.detail()).cards[0].assigneeId??null,null)
+step('团队成员离开后已打开的看板与操作同步失效，创建人仍可回读')
+for (const path of [a.path,b.path,log,schedule])await me(path,undefined,'DELETE')
 assert.equal((await me(team+'/members')).length,1)
 await me(team,undefined,'DELETE')
 assert.ok(!(await me('team/my')).some(t=>t.teamId===teamId))
+const beforeRemoval=await hr('attendance/overview?date='+workDate)
 for (const id of [two.userId,one.userId])await admin('user/'+id,undefined,'DELETE')
 assert.equal((await admin('user/list?keyword='+tag)).total,0)
 const archived=await hr('attendance/employee/'+userId+dated)
@@ -306,7 +399,9 @@ assert.equal(archived.archived,true)
 assert.equal(archived.userName,'已删除员工')
 assert.equal(archived.employeeNo,employeeNo)
 assert.equal(archived.records.length,2)
-const overview=await hr('attendance/overview')
+const overview=await hr('attendance/overview?date='+workDate)
+assert.equal(overview.checkedIn,beforeRemoval.checkedIn-1)
+assert.equal(overview.totalEmployees,beforeRemoval.totalEmployees-2)
 assert.ok(overview.checkedIn<=overview.totalEmployees)
 step('删除本轮设备、看板、日志、日程、团队关系与临时账号并回查')
 

@@ -28,6 +28,14 @@ export function useListHistory(fields) {
   })
 }
 
+// Only return to a board when it really was the previous history entry in
+// this panel. Direct links and external navigations keep the usual list.
+export function scheduleBoardOrigin(userPanel) {
+  const back = window.history.state?.back?.split(/[?#]/)[0]
+  const board = userPanel ? /^\/u\/kanban\/\d+$/ : /^\/kanban\/\d+$/
+  return board.test(back) ? back : null
+}
+
 export function useBackToList(path) {
   const router = useRouter()
   return () => {
@@ -35,3 +43,8 @@ export function useBackToList(path) {
     else router.push(path)
   }
 }
+
+export const noLongerAvailable = error => [403, 404, 40300, 40400].includes(error?.code)
+export const detailError = (error, title) => noLongerAvailable(error)
+  ? title + '不存在或已无法访问，请返回列表查看最新内容'
+  : title + '加载失败'

@@ -54,8 +54,8 @@ public class UserController {
 
     @Operation(summary = "用户下拉选项", description = "只返回 id/用户名/昵称/工号，替代旧版 size=1000 的全量拉取")
     @GetMapping("/options")
-    public ApiResponse<List<User>> options() {
-        return ApiResponse.ok(userService.listOptions());
+    public ApiResponse<List<User>> options(@RequestParam(defaultValue = "false") boolean authorsOnly) {
+        return ApiResponse.ok(authorsOnly ? userService.authorOptions() : userService.listOptions());
     }
 
     @Operation(summary = "当前登录人资料")

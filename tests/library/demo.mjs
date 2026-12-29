@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import {randomBytes} from 'node:crypto'
 const username='study_'+randomBytes(4).toString('hex')
 const password=randomBytes(10).toString('hex')+'A!'
-const base='http://127.0.0.1:18991/api/v1'
+import {apiBase as base} from '../ui/local-target.mjs'
 let token=''
 async function post(url,data){
  const form=data instanceof FormData

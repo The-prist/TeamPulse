@@ -1,0 +1,26 @@
+// 核对用户实际看到的文档、版本和完整目录链。不把接口返回顺序当成范围变化。
+export function librarySnapshot(files, ids) {
+  const rows = new Map(files.map(f => [f.id, f]))
+  const values = []
+  for (const id of [...new Set(ids)].sort()) {
+    const file = rows.get(id)
+    if (!file) return null
+    const path = []
+    const visited = new Set()
+    for (let item = file; item; item = rows.get(item.parent)) {
+      if (visited.has(item.id) || item.parent && !rows.has(item.parent)) return null
+      visited.add(item.id)
+      path.push([item.id, item.name])
+    }
+    values.push([path, file.revision, file.category, file.kind, file.editable])
+  }
+  return JSON.stringify(values)
+}
+
+export class LibraryScopeChanged extends Error {}
+
+export function requireSameFiles(expected, files, ids) {
+  if (expected == null || librarySnapshot(files, ids) !== expected) {
+    throw new LibraryScopeChanged('资料范围、版本或目录已变化。请刷新文件列表，重新核对后再操作。')
+  }
+}

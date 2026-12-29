@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '@/api/http'
 import { publishLibraryScope } from '@/stores/libraryScope'
+import { librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
 import EvidenceGraph from './EvidenceGraph.vue'
 
 const libraryRoot=ref(), fileTable=ref(), availableWidth=ref(window.innerWidth), showHelp=ref(false), progress=ref('')
@@ -99,7 +100,9 @@ const flattened=computed(()=>canExpand.value && flatView.value)
 const filtered=computed(()=>flattened.value?documents.value:
  results.value.filter(f=>filtering.value||f.parent===parent.value))
 const scopeCount=computed(()=>selected.value.length||count.value)
-const analysisDisabled=computed(()=>searching.value||relatedError.value||!scopeCount.value||scopeCount.value>60)
+const listReady=ref(false), listIssue=ref('')
+const unavailable=computed(()=>!listReady.value||relatedError.value||Boolean(searchError.value))
+const analysisDisabled=computed(()=>searching.value||unavailable.value||!scopeCount.value||scopeCount.value>60)
 const hasSubfolders=computed(()=>folders.value.some(f=>f.parent===parent.value))
 const pickedIds=computed(()=>new Set(selected.value.map(f=>f.id)))
 const rowStyle=({row})=>pickedIds.value.has(row.id)?'is-picked':''
@@ -150,19 +153,27 @@ async function prepareBatch(){
 async function suggestBatch(){
  let failed=0
  const checked=checkedRows.value
+ await checkFiles(checked.map(f=>f.id))
  for(const [i,row] of checked.entries()){
   progress.value='正在核对分类 '+(i+1)+' / '+checked.length
   try{
    const r=await http.post(url.value+'/generate',{ids:[row.id],mode:'classify',useModel:true},{timeout:85000,silent:true})
    const v=r.text.replace(/^分类[：: ]*/,'').replace(/[。.]$/,'').trim()
    if(!v||v.length>24||/[\n\[\]\\/]/.test(v))throw Error()
-   row.label=v
-  }catch{failed++}
+   row.suggestion=v
+   row.suggestionFailed=false
+   if(!row.edited)row.label=v
+  }catch{
+   row.suggestionFailed=true
+   row.suggestion=''
+   failed++
+  }
  }
- if(failed)ElMessage.warning(failed+' 份未获得有效建议，保留原分类')
+ if(failed)ElMessage.warning(failed+' 份未获得有效建议，已保留现有输入')
 }
 async function organize(){
  if(!checkedRows.value.length||invalidRows.value.length)return ElMessage.warning('请勾选文件并核对目标分类')
+ await checkFiles(checkedRows.value.map(f=>f.id))
  const changes=checkedRows.value.map(r=>({id:r.id,parent:r.parent,revision:r.revision,category:r.label.trim()}))
  await http.post(url.value+'/organize',{changes,destination:parent.value,move:moveBatch.value})
  for(const change of changes)pendingLabels.value.delete(change.id)
@@ -199,7 +210,13 @@ async function run(fn){
  if(busy.value)return
  busy.value=true
  try{await fn()}catch(e){if(e!=='cancel'&&e!=='close'&&!e?.response&&!e?.code)ElMessage.error(e.message||'操作未完成')}
- finally{busy.value=false;progress.value=''}
+ finally{
+  busy.value=false;progress.value=''
+  if(queuedStart&&mounted){
+   queuedStart=false
+   void run(start)
+  }
+ }
 }
 function navigate(id=''){
  parent.value=id;category.value='';search.value='';selected.value=[]
@@ -219,45 +236,141 @@ async function loadRelated(){
   if(request===relatedRequest.value)relatedError.value=true
  }
 }
+let mounted=true, entryVersion=0, queuedStart=false, retryEntry=true, cancelToolWait
 async function refresh(){
+ listReady.value=false
+ listIssue.value=''
  selected.value=[]
- files.value=await http.get(url.value)
- await loadRelated()
-}
-let cancelToolWait
-onBeforeUnmount(()=>cancelToolWait?.())
-async function start(){
- const data=await http.get('/library')
- spaces.value=data.spaces;model.value=data.model||''
- const team=route.query.team
- key.value=data.spaces.find(s=>s.key===(team?'t'+team:key.value))?.key||data.spaces[0].key
- await changeSpace()
- if(route.query.preview){
-  const doc=files.value.find(f=>f.id===route.query.preview)
-  if(doc){navigate(doc.parent);await action('preview',doc)}
+ const base=url.value
+ try{
+  const entries=await http.get(base,{silent:true})
+  if(!mounted||base!==url.value||queuedStart)return
+  if(!Array.isArray(entries))throw Error()
+  files.value=entries
+  if(parent.value&&!folders.value.some(f=>f.id===parent.value)){
+   listIssue.value='当前目录已移动或删除，请重新选择目录。'
+   return
+  }
+  await loadRelated()
+  listReady.value=!queuedStart&&mounted
+ }catch{
+  listIssue.value='文件列表加载失败，已暂停分析。请重新加载后核对资料。'
  }
- if(route.query.folder&&folders.value.some(f=>f.id===route.query.folder))navigate(route.query.folder)
- if(route.query.category)category.value=String(route.query.category)
- if(route.query.q)search.value=String(route.query.q).slice(0,120)
- if(['graph','batch','report','ask','related'].includes(route.query.tool)){
-  // 复合入口需等正文索引返回，避免用刚渲染的文件名匹配子集打开工具。
+}
+// 入口转换只重放最新的一次导航，不重放任何写操作。
+function requestStart(){
+ entryVersion++
+ listReady.value=false
+ cancelToolWait?.()
+ if(busy.value){queuedStart=true;return}
+ void run(start)
+}
+onBeforeUnmount(()=>{mounted=false;entryVersion++;cancelToolWait?.()})
+async function start(){
+ const version=entryVersion
+ const params={...route.query}
+ const current=()=>mounted&&version===entryVersion&&route.path==='/u/library'
+ retryEntry=true
+ panel.value='';maintenance.value='';listIssue.value=''
+ listReady.value=false
+ navigate();files.value=[]
+ let data
+ try{data=await http.get('/library',{silent:true})}
+ catch{
+  listIssue.value='文件空间加载失败，已暂停分析。请重新加载。'
+  return
+ }
+ if(!current())return
+ spaces.value=data.spaces;model.value=data.model||''
+ const desired=params.team?'t'+params.team:params.space
+ const selectedSpace=desired?data.spaces.find(s=>s.key===desired):data.spaces[0]
+ if(!selectedSpace){
+  key.value=''
+  listIssue.value='指定的文件空间不可用，请返回个人空间或重新选择。'
+  return
+ }
+ key.value=selectedSpace.key
+ await changeSpace()
+ if(!current()||!listReady.value)return
+ if(params.preview){
+  const doc=files.value.find(f=>f.id===params.preview)
+  if(!doc){
+   listReady.value=false
+   listIssue.value='找不到指定的文件，请重新选择。'
+   return
+  }
+  navigate(doc.parent)
+  await action('preview',doc)
+  if(!current())return
+ }
+ if(params.folder){
+  if(!folders.value.some(f=>f.id===params.folder)){
+   listReady.value=false
+   listIssue.value='指定目录不可用，已暂停分析。请返回个人空间或重新选择。'
+   return
+  }
+  navigate(params.folder)
+ }
+ if(params.category)category.value=String(params.category)
+ if(params.q)search.value=String(params.q).slice(0,120)
+ retryEntry=false
+ if(['graph','batch','report','ask','related'].includes(params.tool)){
   await nextTick()
+  if(!current())return
   if(searching.value)await new Promise(resolve=>{
    const stop=watch(searching,active=>{if(!active){stop();resolve()}})
    cancelToolWait=()=>{stop();resolve()}
   })
   cancelToolWait=null
-  if(route.path!=='/u/library'||searchError.value||relatedError.value)return
-  if(route.query.tool==='batch')await prepareBatch()
-  else await openTool(route.query.tool)
+  if(!current()||unavailable.value)return
+  if(params.tool==='batch')await prepareBatch()
+  else await openTool(params.tool)
  }
 }
 async function changeSpace(){
  navigate();files.value=[];result.value=null;pages.value=[];graphReady.value=false
  await refresh()
 }
-onMounted(()=>run(start))
-watch(()=>route.fullPath,()=>{if(route.path==='/u/library')run(start)})
+function chooseSpace(){
+ retryEntry=false
+ void run(changeSpace)
+}
+let confirmingRefresh=false
+async function refreshList(){
+ if(!listReady.value||busy.value||confirmingRefresh||panel.value||maintenance.value)return
+ const context=entryVersion, target=url.value
+ if(selected.value.length){
+  confirmingRefresh=true
+  try{
+   await ElMessageBox.confirm(
+    '刷新会清除已勾选的 '+selected.value.length+' 份文件。请重新勾选并核对分析范围。','刷新文件列表',
+    {confirmButtonText:'刷新并清除勾选',cancelButtonText:'取消'})
+  }catch{return}
+  finally{confirmingRefresh=false}
+ }
+ if(mounted&&entryVersion===context&&url.value===target&&!queuedStart&&!busy.value){
+  await run(refresh)
+  return listReady.value
+ }
+}
+function retryList(){
+ if(retryEntry)requestStart()
+ else void run(refresh)
+}
+function homeSpace(){
+ if(route.fullPath==='/u/library')requestStart()
+ else router.push('/u/library')
+}
+onMounted(requestStart)
+watch(()=>route.fullPath,()=>{if(route.path==='/u/library')requestStart()})
+
+async function checkFiles(ids,expected=librarySnapshot(files.value,ids)){
+ if(unavailable.value||searching.value||queuedStart)throw Error('请等待资料范围加载完成后再操作。')
+ const base=url.value
+ const current=await http.get(base)
+ if(!mounted||base!==url.value||queuedStart)throw Error('文件空间已切换，请重新核对资料。')
+ requireSameFiles(expected,current,ids)
+}
 async function promptName(title,initial='',isCategory=false){
  const answer=await ElMessageBox.prompt('',title,{inputValue:initial,
   inputValidator:isCategory ? label=>!invalidLabel({label:label||''})||'分类请用 1 至 60 个字符，不能只用点或包含斜杠等文件名禁用字符' : undefined,
@@ -279,7 +392,7 @@ const reviewFiles=computed(()=>documents.value.filter(file=>{
 watch(key,()=>pendingLabels.value.clear())
 function reviewClassification(){
  moveBatch.value=false
- batchRows.value=reviewFiles.value.slice(0,60).map(f=>({...f,label:pendingLabels.value.get(f.id).label,take:false}))
+ batchRows.value=reviewFiles.value.slice(0,60).map(f=>({...f,label:pendingLabels.value.get(f.id).label,suggestion:pendingLabels.value.get(f.id).label,take:false}))
  panel.value='batch'
 }
 async function upload(event){
@@ -406,6 +519,7 @@ const matches=ref(null), phrase=ref('')
 async function rankFiles(){
  const q=phrase.value.trim()
  if(q.length<2)return ElMessage.warning('请至少输入两个字')
+ await checkFiles(scope.value,toolSnapshot)
  const rows=await http.post(url.value+'/semantic',{ids:scope.value,q},{timeout:60000})
  if(panel.value!=='related'||phrase.value.trim()!==q)return
  matches.value=rows.map(hit=>{
@@ -414,9 +528,11 @@ async function rankFiles(){
  })
 }
 const anchors=ref(null)
+let toolSnapshot
 function reportFromGraph(hits,label){
  if(!hits.length||hits.length>512)return
  scope.value=[...new Set(hits.map(p=>p.id))]
+ toolSnapshot=librarySnapshot(files.value,scope.value)
  anchors.value=hits.map(({id,revision,seq})=>({id,revision,seq}))
  result.value=null;operation.value='report';panel.value='ai'
  reportOutline.value='';withActivity.value=false
@@ -427,11 +543,14 @@ async function openTool(op,batch=selectedDocs()){
  if(op==='report'){reportOutline.value='';withActivity.value=false}
  if(!batch.length||batch.length>60)return ElMessage.warning('请选择 1 至 60 份文件')
  scope.value=batch.map(f=>f.id)
+ toolSnapshot=librarySnapshot(files.value,scope.value)
  graphReady.value=panel.value==='related';result.value=null;query.value=''
  if(op==='related'){
   phrase.value=search.value;matches.value=null;panel.value='related';return
  }
- if(op==='graph'){pages.value=await http.post(url.value+'/passages',scope.value)
+ if(op==='graph'){
+ await checkFiles(scope.value,toolSnapshot)
+ pages.value=await http.post(url.value+'/passages',scope.value)
  const paths=new Map(files.value.map(f=>[f.id,[fullPath(f),f.name].filter(Boolean).join('/')]))
  pages.value=pages.value.map(p=>({...p,name:paths.get(p.id)||p.name}))
  panel.value='graph'}
@@ -439,6 +558,7 @@ async function openTool(op,batch=selectedDocs()){
 }
 async function generate(){
  if(operation.value==='ask'&&query.value.trim().length<2)return ElMessage.warning('请输入至少两个字的问题')
+ await checkFiles(scope.value,toolSnapshot)
  const report=operation.value==='report'
  if(!report)result.value=null
  const settings=generationSettings.value
@@ -467,21 +587,24 @@ function exportText(){
 }
 async function applyLabel(){
  const category=await promptName('确认分类',result.value.text.slice(0,60),true)
+ await checkFiles(scope.value,toolSnapshot)
  await http.put(url.value+'/'+scope.value[0],{category});panel.value='';await refresh()
 }
 publishLibraryScope(()=>{
  const restricted=Boolean(term.value||category.value||included.value||!deep.value)
  return {
-   key:key.value,parent:parent.value,deep:deep.value,restricted,
-   pending:searching.value||busy.value,unavailable:relatedError.value||Boolean(searchError.value),
+   key:key.value,parent:parent.value,deep:deep.value,restricted,refreshList,
+   pending:searching.value||busy.value,unavailable:unavailable.value,
    files:files.value,
    ids:(selected.value.length||restricted)?selectedDocs().map(f=>f.id):[]
  }
 })
 function assistantSaved({detail}) {
-  if (detail.path === '/u/library' && detail.key === key.value) run(refresh)
+  if (detail.path === '/u/library' && detail.key === key.value && listReady.value) run(refresh)
 }
 onMounted(() => window.addEventListener('tp:assistant-saved', assistantSaved))
+onMounted(() => window.addEventListener('tp:library-open', requestStart))
+onBeforeUnmount(() => window.removeEventListener('tp:library-open', requestStart))
 onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistantSaved))
 </script>
 
@@ -490,15 +613,15 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <header class="library-head">
   <div class="heading">
    <h2>文件空间</h2>
-   <el-select class="space-picker" aria-label="当前文件空间" v-model="key" @change="()=>run(changeSpace)" :disabled="busy">
+   <el-select class="space-picker" aria-label="当前文件空间" v-model="key" @change="chooseSpace" :disabled="busy">
     <template #prefix><el-icon><UserFilled v-if="key.startsWith('t')"/><User v-else/></el-icon></template>
     <el-option v-for="s in spaces" :key="s.key" :label="s.name" :value="s.key"/>
    </el-select>
   </div>
   <div class="imports">
-   <el-button @click="run(create)" icon="FolderAdd">新建文件夹</el-button>
-   <el-button icon="FolderOpened" @click="directory.click()">上传文件夹</el-button>
-   <el-button type="primary" icon="Upload" @click="choose(null)">上传文件</el-button>
+   <el-button :disabled="!listReady" @click="run(create)" icon="FolderAdd">新建文件夹</el-button>
+   <el-button :disabled="!listReady" icon="FolderOpened" @click="directory.click()">上传文件夹</el-button>
+   <el-button :disabled="!listReady" type="primary" icon="Upload" @click="choose(null)">上传文件</el-button>
   </div>
   <input ref="directory" type="file" hidden webkitdirectory multiple @change="e=>run(()=>upload(e))">
   <input ref="picker" hidden type="file" :multiple="!replacement" accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg" @change="e=>run(()=>upload(e))">
@@ -535,7 +658,11 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-dialog>
 
  <section class="paper">
- <el-alert v-if="reviewFiles.length" :title="'当前范围有 '+reviewFiles.length+' 份文件的模型建议与当前分类不同，已保留原分类。'" type="warning" :closable="false">
+ <el-alert v-if="listIssue" type="error" :title="listIssue" :closable="false" show-icon>
+  <el-button type="primary" link @click="retryList">重新加载文件列表</el-button>
+  <el-button link @click="homeSpace">返回个人空间</el-button>
+ </el-alert>
+ <el-alert v-if="listReady&&reviewFiles.length" :title="'当前范围有 '+reviewFiles.length+' 份文件的模型建议与当前分类不同，已保留原分类。'" type="warning" :closable="false">
   <el-button link type="primary" @click="reviewClassification">核对分类建议</el-button>
   <el-button link @click="reviewFiles.forEach(f=>pendingLabels.delete(f.id))">保留原分类</el-button>
  </el-alert>
@@ -545,8 +672,9 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
    <el-option v-for="c in categories" :key="c" :label="c" :value="c"/>
   </el-select>
   <div class="maintenance">
-   <el-button text icon="CopyDocument" @click="run(()=>inspect('duplicates'))">文件查重</el-button>
-   <el-button text icon="Delete" @click="run(()=>inspect('trash'))">回收站</el-button>
+   <el-button text icon="Refresh" :disabled="!listReady||busy" @click="refreshList">刷新列表</el-button>
+   <el-button text :disabled="!listReady" icon="CopyDocument" @click="run(()=>inspect('duplicates'))">文件查重</el-button>
+   <el-button text :disabled="!listReady" icon="Delete" @click="run(()=>inspect('trash'))">回收站</el-button>
   </div>
  </div>
  <el-alert v-if="searchError" type="warning" :title="searchError"/>
@@ -610,7 +738,8 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <template v-if="f.editable"><el-dropdown-item command="rename">重命名</el-dropdown-item><el-dropdown-item command="move">移动</el-dropdown-item><el-dropdown-item command="delete" divided>移入回收站</el-dropdown-item></template>
  </el-dropdown-menu></template></el-dropdown></template></el-table-column>
  <template #empty>
-  <div v-if="searching" role="status">正在查找正文…</div>
+  <div v-if="!listReady" role="status">{{listIssue?'文件列表暂不可用':'正在加载文件列表…'}}</div>
+  <div v-else-if="searching" role="status">正在查找正文…</div>
   <div v-else-if="relatedError">请先重新加载关联资料</div>
   <div v-else class="empty">
    <el-icon aria-hidden="true"><Search v-if="term||category"/><FolderOpened v-else/></el-icon>
@@ -663,7 +792,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </template>
  <div class="scroll" v-if="panel==='link'"><small>仅列出本空间内你创建的日程和日志</small><p v-for="t in targets" :key="t.kind+t.target"><el-button link type="primary" @click="run(()=>toggle(t))">{{hasLink(t)?'解除':'关联'}}</el-button> {{t.kind==='schedule'?'日程':'日志'}} · {{t.title}}</p><el-empty v-if="!targets.length" description="没有可关联的记录"/></div>
  <template v-if="panel==='batch'">
- <p>只更新勾选的文件。可直接修改目标分类{{model?'，或让模型先给出建议':''}}。</p>
+ <p>只更新勾选的文件。{{model?'手动填写的分类会保留，可逐项查看和采用模型建议。':'可直接修改目标分类。'}}</p>
  <nav class="batch-options"><el-checkbox v-model="moveBatch">按分类移动文件</el-checkbox>
  <HelpTip label="整理位置" text="默认只改分类，文件仍在原位置。开启后，会在当前目录按目标分类创建文件夹，并将勾选的文件移进去。"/>
  <el-button v-if="model" :disabled="!checkedRows.length" @click="run(suggestBatch)">逐份请求模型建议</el-button>
@@ -672,8 +801,15 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <div class="batch-head"><span>已选 {{checkedRows.length}} / {{batchRows.length}} 份</span><span>目标分类</span></div>
  <div class="invalid-note" role="alert" v-if="invalidRows.length">{{invalidRows.length}} 个分类需要修改。请输入 1 至 60 个字，不能全是句点或含有 \ / : * ? " &lt; &gt; | 等符号。</div>
  <div class="scroll"><div class="batchrow" v-for="r in batchRows" :key="r.id">
- <el-checkbox v-model="r.take" :aria-label="'整理 '+r.name"/><div>{{r.name}}<br><small>{{fullPath(r)||'根目录'}} · {{r.category}}</small></div>
- <el-input v-model="r.label" maxlength="60" aria-label="目标分类" :class="{'invalid-label':r.take&&invalidLabel(r)}" :aria-invalid="r.take&&invalidLabel(r)"/></div></div>
+ <el-checkbox v-model="r.take" :aria-label="'整理 '+r.name"/>
+ <div>{{r.name}}<br><small>{{fullPath(r)||'根目录'}} · {{r.category}}</small>
+  <small v-if="r.suggestionFailed" class="batch-failure">未获得建议，已保留当前输入</small>
+  <small v-else-if="r.suggestion" class="batch-suggestion">模型建议「{{r.suggestion}}」
+   <el-button v-if="r.suggestion!==r.label" link type="primary" @click="r.label=r.suggestion;r.edited=false">采用建议</el-button>
+  </small>
+  <el-button v-if="r.category!==r.label" link type="primary" @click="r.label=r.category;r.edited=true">恢复原分类</el-button>
+ </div>
+ <el-input v-model="r.label" @input="r.edited=true" maxlength="60" aria-label="目标分类" :class="{'invalid-label':r.take&&invalidLabel(r)}" :aria-invalid="r.take&&invalidLabel(r)"/></div></div>
  </template>
  <section v-if="panel==='related'" v-loading="busy" class="ranked">
   <p>在当前 {{scope.length}} 份资料中按含义查找。即使不记得原词，也可以描述想找的内容。<HelpTip label="相关度" text="相似度表示问题与该段文字的含义有多接近，只用于排序。点文件名核对原文，或按命中的资料生成摘要。"/></p>
@@ -755,6 +891,10 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
 .invalid-label :deep(.el-input__wrapper){box-shadow:inset 0 0 0 1px var(--el-color-danger)}
 .batchrow{display:grid;grid-template-columns:24px minmax(0,1fr) minmax(88px,32%);gap:8px;align-items:center;border-bottom:1px solid var(--tp-line);padding:9px 0;overflow-wrap:anywhere}
 .batch-options,.move-preview{margin:0 0 10px}
+.batchrow .batch-suggestion,.batchrow .batch-failure{display:block;margin-top:4px;line-height:1.6}
+.batchrow .batch-suggestion{color:var(--tp-ink)}
+.batchrow .batch-failure{color:var(--tp-muted)}
+.batchrow :deep(.el-button.is-link){min-height:28px;font-size:13px}
 .batch-options :deep(.el-checkbox),.analysis-options :deep(.el-checkbox){margin-right:0}
 .move-preview{background:var(--el-color-warning-light-9);padding:9px 12px;border-radius:8px;line-height:1.6;overflow-wrap:anywhere}
 .analysis-options{gap:6px 16px;overflow-wrap:anywhere}
@@ -847,7 +987,8 @@ footer{border-top:1px solid var(--tp-line);padding:10px 20px;justify-content:spa
  .file-search{min-width:0}
  .category-filter{width:105px}
  .maintenance{margin:0;width:100%;justify-content:flex-end}
- .maintenance :deep(.el-button){height:28px;font-size:13px;padding:4px 6px}
+ .maintenance :deep(.el-button){height:32px;font-size:13px;padding:4px 6px}
+ .maintenance{justify-content:space-between;gap:2px}
  .path{padding:3px 12px 8px;gap:5px}
  .folder-view{gap:3px;justify-content:flex-end}
  .folder-view .expand{margin-right:4px}
@@ -876,7 +1017,7 @@ footer{border-top:1px solid var(--tp-line);padding:10px 20px;justify-content:spa
  .paper :deep(.el-table__empty-text){width:86%}
 }
 @media(max-width:360px){
- .imports :deep(.el-icon){display:none}
+ .imports :deep(.el-icon),.maintenance :deep(.el-icon){display:none}
  .analysis-actions :deep(.el-button){font-size:12px}
  .analysis-actions :deep(.el-button .el-icon+span){margin-left:3px}
  .scope .nested-note{font-size:11px}

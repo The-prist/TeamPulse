@@ -70,9 +70,13 @@
     </div>
 
     <!-- 当日全部日志 -->
-    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.title" size="min(620px, 96vw)" append-to-body>
-      <el-empty v-if="!dayDrawer.logs.length" description="这一天没有人提交日志" :image-size="80" />
-      <div v-for="log in dayDrawer.logs" :key="log.worklogId" class="log-item">
+    <el-drawer v-model="dayDrawer.visible" :title="dayTitle" size="min(620px, 96vw)" append-to-body>
+      <p v-if="loading" role="status">正在加载当天记录…</p>
+      <el-alert v-else-if="loadError" title="日历加载失败，请重试。" type="error" :closable="false">
+        <el-button link type="primary" @click="load">重新加载</el-button>
+      </el-alert>
+      <el-empty v-else-if="!dayLogs.length" description="这一天没有人提交日志" :image-size="80" />
+      <div v-for="log in dayLogs" :key="log.worklogId" class="log-item">
         <div class="log-top">
           <span class="avatar sm">{{ surnameOf(log.creatorName) }}</span>
           <strong class="log-author">{{ log.creatorName || ('用户 #' + log.creatorId) }}</strong>
@@ -105,7 +109,7 @@ const logs = ref([])
 const loadError = ref(false)
 let sequence = 0
 const cursor = ref(startOfMonth(new Date()))
-const dayDrawer = reactive({ visible: false, title: '', logs: [] })
+const dayDrawer = reactive({ visible: false, date: '' })
 
 function startOfMonth(d) {
   return new Date(d.getFullYear(), d.getMonth(), 1)
@@ -224,9 +228,14 @@ function goToday() {
   load()
 }
 
+const dayBucket = computed(() => byDay.value.get(dayDrawer.date))
+const dayLogs = computed(() => loading.value || loadError.value ? [] : (dayBucket.value?.logs || []))
+const dayTitle = computed(() => dayDrawer.date + ' 的日志' +
+  (loading.value || loadError.value ? '' :
+    '（' + dayLogs.value.length + ' 篇 / ' + (dayBucket.value?.authors.size || 0) + ' 人）'))
+
 function openDay(cell) {
-  dayDrawer.title = `${cell.date} 的日志（${cell.total} 篇 / ${cell.authors.length} 人）`
-  dayDrawer.logs = cell.logs
+  dayDrawer.date = cell.date
   dayDrawer.visible = true
 }
 

@@ -1,8 +1,8 @@
 <template>
   <el-card>
-    <template #header><div class="heading">日程详情<el-button link @click="goBack">返回我的日程</el-button></div></template>
+    <template #header><div class="heading">日程详情<el-button link @click="goBack">{{ boardOrigin ? '返回看板' : '返回我的日程' }}</el-button></div></template>
     <div v-if="loading">加载中...</div>
-    <el-alert v-else-if="!detail" type="error" title="日程详情加载失败" :closable="false">
+    <el-alert v-else-if="!detail" type="error" :title="issue" :closable="false">
       <el-button type="primary" link @click="load">重新加载</el-button>
     </el-alert>
     <div v-else>
@@ -15,7 +15,7 @@
         <el-descriptions-item label="地点">{{ detail.location || '未设置' }}</el-descriptions-item>
         <el-descriptions-item label="日程内容" :span="2"><div class="body">{{ detail.content || '未填写' }}</div></el-descriptions-item>
       </el-descriptions>
-      <div class="actions">
+      <div v-if="detail.canChangeStatus" class="actions">
         <span class="actions-label">操作：</span>
         <el-button size="small" :loading="updating" @click="setStatus('todo')" :type="detail.status==='todo' ? 'primary' : 'default'">待办</el-button>
         <el-button size="small" :loading="updating" @click="setStatus('doing')" :type="detail.status==='doing' ? 'primary' : 'default'">进行中</el-button>
@@ -35,18 +35,16 @@
   </el-card>
 </template>
 <script setup>
-import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
-import { useBackToList } from '@/utils/listHistory'
-import { useAuthStore } from '@/stores/auth'
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
+import { detailError, scheduleBoardOrigin, useBackToList } from '@/utils/listHistory'
 import { formatDateTime } from '@/utils/attendance'
 import { useRoute } from 'vue-router'
 import { scheduleApi } from '@/api'
 import { scheduleStatusText, priorityText } from '@/utils/dict'
 import CommentsPanel from '@/components/CommentsPanel.vue'
 const route = useRoute()
-const auth = useAuthStore()
-const goBack = useBackToList('/u/schedules')
-const canDelete = computed(() => auth.hasPerm('schedule:manage') || detail.value?.creatorId === auth.userId)
+const boardOrigin = scheduleBoardOrigin(true)
+const goBack = useBackToList(boardOrigin || '/u/schedules')
 const screen = window.matchMedia('(max-width:760px)')
 const narrow = ref(screen.matches)
 function resize(event) { narrow.value = event.matches }
@@ -54,19 +52,27 @@ onMounted(() => screen.addEventListener('change', resize))
 onBeforeUnmount(() => screen.removeEventListener('change', resize))
 const loading = ref(false)
 const detail = ref(null)
+const canDelete = computed(() => detail.value?.canEdit)
+const issue = ref('')
+let sequence = 0
 const updating = ref(false)
 const deleting = ref(false)
 async function load(){
+  const request = ++sequence
   loading.value = true
+  detail.value = null
   try{
     const { id } = route.params
     // 详情直接返回 ScheduleVO
-    detail.value = await scheduleApi.detail(id)
-  } catch { detail.value = null } finally { loading.value = false }
+    const data = await scheduleApi.detail(id, {silent:true})
+    if (request === sequence) detail.value = data
+  } catch (error) {
+    if (request === sequence) issue.value = detailError(error, "日程详情")
+  } finally { if (request === sequence) loading.value = false }
 }
 async function setStatus(status){
   if (!detail.value) return
-  if (updating.value || deleting.value || detail.value.status === status) return
+  if (!detail.value.canChangeStatus || updating.value || deleting.value || detail.value.status === status) return
   updating.value = true
   try{
     const id = detail.value.scheduleId
@@ -90,7 +96,7 @@ async function deleteSchedule(){
     console.error('删除失败', err)
   } finally { deleting.value = false }
 }
-onMounted(load)
+watch(() => route.params.id, id => { if(id) load() }, { immediate:true })
 </script>
 <style scoped>
 .heading { display:flex; align-items:center; justify-content:space-between; gap:8px }

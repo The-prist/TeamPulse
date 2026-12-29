@@ -156,7 +156,9 @@ public class MakeupRequestService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void review(Long requestId, MakeupDtos.ReviewRequest request) {
-        MakeupRequest entity = makeupRequestMapper.selectById(requestId);
+        // 串行处理同一份申请，避免两个审批人同时写入相互冲突的结果。
+        MakeupRequest entity = makeupRequestMapper.selectOne(Wrappers.<MakeupRequest>lambdaQuery()
+                .eq(MakeupRequest::getRequestId, requestId).last("FOR UPDATE"));
         if (entity == null) {
             throw BizException.of(ErrorCode.NOT_FOUND, "补卡申请不存在: " + requestId);
         }
@@ -177,7 +179,7 @@ public class MakeupRequestService {
             punch.setPunchType(entity.getPunchType());
             punch.setRemark("补卡审批通过 #" + requestId
                     + (StringUtils.hasText(request.getRemark()) ? "：" + request.getRemark() : ""));
-            AttendanceRecord record = attendanceService.manualPunch(punch);
+            AttendanceRecord record = attendanceService.manualPunch(punch, entity.getUserId());
             entity.setRecordId(record.getId());
             entity.setStatus(STATUS_APPROVED);
         } else {

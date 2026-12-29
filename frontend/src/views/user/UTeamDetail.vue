@@ -6,7 +6,7 @@
         <el-button link @click="back">返回我的团队</el-button>
       </div>
     </template>
-    <el-alert v-if="loadError" title="团队资料加载失败" type="error" :closable="false">
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false">
       <el-button link type="primary" @click="load">重新加载</el-button>
     </el-alert>
     <template v-else-if="team">
@@ -55,6 +55,7 @@
 </template>
 
 <script setup>
+import { detailError } from '@/utils/listHistory'
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { teamApi, userApi } from '@/api'
@@ -68,7 +69,7 @@ const auth = useAuthStore()
 const teamId = computed(() => Number(route.params.id))
 const loading = ref(false)
 const saving = ref(false)
-const loadError = ref(false)
+const loadError = ref('')
 const team = ref(null)
 const members = ref([])
 const options = ref([])
@@ -93,14 +94,18 @@ async function load() {
   const request = ++sequence
   const id = teamId.value
   loading.value = true
-  loadError.value = false
+  loadError.value = ''
   try {
-    const [detail, people] = await Promise.all([teamApi.detail(id), teamApi.members(id)])
+    const [detail, people] = await Promise.all([teamApi.detail(id,{silent:true}), teamApi.members(id,{silent:true})])
     if (request !== sequence) return
     team.value = detail
     members.value = people
-  } catch {
-    if (request === sequence) loadError.value = true
+  } catch (error) {
+    if (request === sequence) {
+      team.value = null
+      members.value = []
+      loadError.value = detailError(error, '团队资料')
+    }
     return
   } finally {
     if (request === sequence) loading.value = false

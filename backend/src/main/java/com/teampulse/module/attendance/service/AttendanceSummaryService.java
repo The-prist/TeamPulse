@@ -43,7 +43,8 @@ public class AttendanceSummaryService {
     @Transactional
     public AttendanceDaily rebuild(Long userId, String employeeNo, LocalDate workDate) {
         List<AttendanceRecord> records = recordMapper.selectList(Wrappers.<AttendanceRecord>lambdaQuery()
-                .eq(AttendanceRecord::getEmployeeNo, employeeNo)
+                // 工号可调整及重新分配，同一人的历史流水始终以用户 ID 归属。
+                .eq(AttendanceRecord::getUserId, userId)
                 .eq(AttendanceRecord::getWorkDate, workDate)
                 .ne(AttendanceRecord::getStatus, AttendanceCalculator.STATUS_INVALID)
                 .orderByAsc(AttendanceRecord::getPunchTime));

@@ -6,7 +6,7 @@
       </div>
     </template>
     <div v-if="loading">加载中...</div>
-    <el-alert v-else-if="!detail" title="日志详情加载失败" type="error" :closable="false">
+    <el-alert v-else-if="!detail" :title="issue" type="error" :closable="false">
       <el-button type="primary" link @click="load">重新加载</el-button>
     </el-alert>
     <div v-else style="overflow-wrap:anywhere">
@@ -23,7 +23,8 @@
   </el-card>
 </template>
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch } from 'vue'
+import { detailError } from '@/utils/listHistory'
 import { useRoute } from 'vue-router'
 import { worklogApi } from '@/api'
 import CommentsPanel from '@/components/CommentsPanel.vue'
@@ -33,13 +34,20 @@ const goBack = useBackToList('/u/worklogs')
 const route = useRoute()
 const loading = ref(false)
 const detail = ref(null)
+const issue = ref('')
+let sequence = 0
 async function load(){
+  const request = ++sequence
   loading.value = true
+  detail.value = null
   try{
     const { id } = route.params
     // GET /worklog/{id} 直接返回 WorklogVO
-    detail.value = await worklogApi.detail(id)
-  } catch { detail.value = null } finally { loading.value = false }
+    const data = await worklogApi.detail(id, {silent:true})
+    if (request === sequence) detail.value = data
+  } catch (error) {
+    if (request === sequence) issue.value = detailError(error, "日志详情")
+  } finally { if (request === sequence) loading.value = false }
 }
-onMounted(load)
+watch(() => route.params.id, id => { if(id) load() }, { immediate:true })
 </script>

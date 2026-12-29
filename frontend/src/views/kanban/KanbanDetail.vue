@@ -20,7 +20,7 @@
          </div>
        </template>
       <div v-if="loading">加载中...</div>
-      <el-alert v-else-if="error" title="看板详情加载失败" type="error" :closable="false">
+      <el-alert v-else-if="error" :title="error" type="error" :closable="false">
         <el-button link type="primary" @click="loadKanbanDetail">重新加载</el-button>
       </el-alert>
       <div v-else class="kanban-info">
@@ -90,12 +90,20 @@
         </el-form-item>
         <el-form-item label="关联日程" prop="scheduleId" required>
           <el-select v-model="itemForm.scheduleId" placeholder="搜索标题或地点" filterable remote
-                     :remote-method="searchSchedules" :loading="searching" no-data-text="没有匹配的日程">
+                     :remote-method="searchSchedules" :loading="searching && !schedules.length"
+                     :no-data-text="searchError ? '日程加载失败' : '没有匹配的日程'">
             <el-option v-for="s in schedules" :key="s.scheduleId" :value="s.scheduleId"
                        :disabled="linkedIds.has(s.scheduleId)"
                        :label="s.title+' · #'+s.scheduleId+(linkedIds.has(s.scheduleId)?'（已添加）':'')" />
+            <template #footer v-if="schedules.length && schedules.length < scheduleTotal">
+              <el-button link type="primary" :loading="searching" @mousedown.prevent
+                         @click="searchSchedules(searchKeyword, true)">
+                {{searchError ? '重试加载' : '加载更多日程'}}（{{schedules.length}} / {{scheduleTotal}}）
+              </el-button>
+            </template>
           </el-select>
-          <el-button v-if="searchError" link type="primary" @click="searchSchedules()">重新加载日程</el-button>
+          <el-button v-if="searchError && !schedules.length" link type="primary"
+                     @click="searchSchedules(searchKeyword)">重新加载日程</el-button>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -115,7 +123,7 @@ import { onMounted, reactive, ref, computed } from 'vue'
 import { filterSensitiveWords } from '@/utils/sensitive'
 import { useRoute, useRouter } from 'vue-router'
 import { kanbanApi, scheduleApi } from '@/api'
-import { useBackToList } from '@/utils/listHistory'
+import { detailError, useBackToList } from '@/utils/listHistory'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, ArrowLeft, Delete } from '@element-plus/icons-vue'
 
@@ -133,19 +141,36 @@ const searching = ref(false)
 const searchError = ref(false)
 const linkedIds = computed(() => new Set(detail.items.map(item => item.scheduleId)))
 let searchRequest = 0
-
-async function searchSchedules(keyword = '') {
+const searchKeyword = ref('')
+const scheduleTotal = ref(0)
+const schedulePage = ref(0)
+async function searchSchedules(keyword = '', append = false) {
+  if (append && searching.value) return
   const request = ++searchRequest
+  searchKeyword.value = keyword.trim()
+  if (!append) {
+    schedules.value = []
+    schedulePage.value = 0
+    scheduleTotal.value = 0
+  }
   searching.value = true
   searchError.value = false
   try {
-    const result = await scheduleApi.page({ keyword: keyword.trim(), page: 1, size: 50 })
-    if (request === searchRequest) schedules.value = result.records || []
-  } catch {
-    if (request === searchRequest) {
-      searchError.value = true
-      schedules.value = []
+    const page = schedulePage.value + 1
+    const result = await scheduleApi.page({ keyword: searchKeyword.value, page, size: 100 })
+    if (request !== searchRequest) return
+    const rows = result.records || []
+    const combined = schedules.value.concat(rows)
+    if (append && (!rows.length || Number(result.total) !== scheduleTotal.value ||
+        new Set(combined.map(s => s.scheduleId)).size !== combined.length)) {
+      ElMessage.warning('日程列表已变更，已从第一页重新加载。')
+      return searchSchedules(searchKeyword.value)
     }
+    schedules.value = combined
+    scheduleTotal.value = Number(result.total)
+    schedulePage.value = page
+  } catch {
+    if (request === searchRequest) searchError.value = true
   } finally {
     if (request === searchRequest) searching.value = false
   }
@@ -269,7 +294,7 @@ const loadKanbanDetail = async () => {
   try {
     const id = route.params.id
     // 详情一次返回 kanban / columns / cards 三段数据；cards 是拍平后的卡片（字段是 scheduleTitle 等）
-    const data = await kanbanApi.detail(id)
+    const data = await kanbanApi.detail(id,{silent:true})
     detail.kanban = data?.kanban || null
     detail.columns = data?.columns || []
     detail.items = (data?.cards || []).map((card) => ({
@@ -284,7 +309,10 @@ const loadKanbanDetail = async () => {
       }
     }))
   } catch (e) {
-    error.value = String(e)
+    detail.kanban = null
+    detail.columns = []
+    detail.items = []
+    error.value = detailError(e,'看板详情')
   } finally {
     loading.value = false
   }

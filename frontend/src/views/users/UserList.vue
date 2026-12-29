@@ -77,7 +77,7 @@
     </el-card>
   </div>
 
-  <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(490px, 100vw)" destroy-on-close :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving" @closed="form.password = ''">
+  <el-drawer v-model="drawer.visible" :title="drawer.title" size="min(490px, 100vw)" destroy-on-close :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving" @close="cancelEditRequest" @closed="form.password = ''">
       <el-form ref="accountForm" :model="form" :rules="validation" :disabled="saving" label-position="top" scroll-to-error @submit.prevent>
         <el-form-item label="用户名" prop="username"><el-input v-model.trim="form.username" maxlength="50" :disabled="!!form.userId"/></el-form-item>
         <el-form-item v-if="!form.userId" label="密码" prop="password">
@@ -123,7 +123,7 @@
 <script setup>
 import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { departmentApi, roleApi, userApi } from '@/api'
 import { userStatusText } from '@/utils/dict'
@@ -229,7 +229,15 @@ function onSizeChange(val) {
   load()
 }
 
+let formRequest = 0
+function cancelEditRequest() { formRequest++ }
+onBeforeUnmount(() => {
+  formRequest++
+  clearTimeout(timer)
+})
+
 function openCreate() {
+  formRequest++
   resetSaveState()
   Object.assign(original, {employeeNo:'', departmentId:null})
   Object.assign(form, { userId: null, username: '', password: '', employeeNo: '', nickname: '', email: '', phone: '', role: 'employee', departmentId: null, status: 'active' })
@@ -238,15 +246,17 @@ function openCreate() {
 }
 
 async function openEdit(row) {
+  const request = ++formRequest
   try {
-    const userDetail = await userApi.detail(row.userId)
+    const userDetail = await userApi.detail(row.userId, { silent: true })
+    if (formRequest !== request) return
     resetSaveState()
     Object.assign(original, {employeeNo:userDetail.employeeNo, departmentId:userDetail.departmentId})
     Object.assign(form, userDetail, { password: '', employeeNo: userDetail.employeeNo || '' })
     drawer.title = '编辑用户'
     drawer.visible = true
   } catch (e) {
-    ElMessage.error('获取用户详情失败：' + (e.message || ''))
+    if (request === formRequest) ElMessage.error('获取用户详情失败：' + (e.message || ''))
   }
 }
 

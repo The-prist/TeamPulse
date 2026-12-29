@@ -52,8 +52,7 @@ public final class ScheduleDtos {
     /**
      * 更新日程：所有字段可空，null 表示「不修改」。
      *
-     * <p>代价是无法通过本接口把 teamId / remindTime 改回 null（清空）；
-     * 相对于「字段缺省即清空」会误删数据，这里选择更保守的语义。
+     * <p>显式传 clearRemindTime 才清空提醒。保留 teamId 缺省时的原团队。
      */
     @Data
     public static class UpdateRequest {
@@ -76,6 +75,8 @@ public final class ScheduleDtos {
         private Long teamId;
 
         private LocalDateTime remindTime;
+
+        private boolean clearRemindTime;
     }
 
     /** 状态流转（看板拖拽与日程页按钮共用） */
@@ -96,6 +97,9 @@ public final class ScheduleDtos {
      */
     @Data
     public static class ScheduleVO {
+        /** 详情页根据当前协作关系返回可执行操作。 */
+        private Boolean canEdit;
+        private Boolean canChangeStatus;
 
         private Long scheduleId;
         private String title;

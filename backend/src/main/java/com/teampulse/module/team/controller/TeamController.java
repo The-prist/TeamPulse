@@ -135,6 +135,7 @@ public class TeamController {
         // LinkedHashMap 而不是 Map.of：Map.of 不允许 null 值，而「不是成员」必须显式返回 null，
         // 前端据此区分「查不到角色」与「接口失败」两种状态
         Map<String, Object> body = new LinkedHashMap<>();
+        teamService.getById(teamId);
         body.put("teamRole", teamService.memberRole(teamId, userId));
         return ApiResponse.ok(body);
     }

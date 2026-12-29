@@ -46,9 +46,9 @@ final class Evidence {
             double sim=vector==null||!Double.isFinite(vector[i])?0:vector[i];
             boolean lexical=!common.isEmpty()&&(common.size()>=2||words.size()<=4||
                 row.entities().stream().anyMatch(query::contains));
-            if(!lexical&&sim<0.44)continue;
+            if(!lexical&&sim<SemanticSearch.MIN_SIMILARITY)continue;
             String reason=lexical?"关键词匹配":"";
-            if(sim>=0.44)reason+=(lexical?" · ":"")+"语义相似度 "+Math.round(sim*100)+"%";
+            if(sim>=SemanticSearch.MIN_SIMILARITY)reason+=(lexical?" · ":"")+"语义相似度 "+Math.round(sim*100)+"%";
             direct.add(new Hit(row,reason,common.size()+Math.max(0,sim)*3,false));
         }
         direct.sort(Comparator.comparingDouble(Hit::score).reversed());

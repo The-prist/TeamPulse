@@ -41,7 +41,13 @@ try{
   await fixture.pdf({path:path.join(dir,'scan.pdf'),width:'1280px',height:'480px'})
   await fixture.close()
  }
- fs.writeFileSync(path.join(dir,'guide.txt'),'账户口令遗忘后可通过邮箱重新设置。')
+ const phrase='账户口令遗忘后可通过邮箱重新设置。'
+ const meeting='会议纪要。周一研发周会参会人员是李明、王欣。会议议程为交付验收。'
+ const code='青岚项目验收编号为 QAF607。'
+ fs.writeFileSync(path.join(dir,'guide.txt'),phrase)
+ fs.writeFileSync(path.join(dir,'mixed.txt'),meeting+phrase+code)
+ fs.writeFileSync(path.join(dir,'lines.txt'),[meeting,phrase,code].join('\n'))
+ fs.writeFileSync(path.join(dir,'manual.txt'),'墨池项目需要编写培训课程，内部追踪码为 QAF881。')
  fs.writeFileSync(path.join(dir,'weather.txt'),'明天的天气很好。')
  const page=await browser.newPage({viewport:{width:1440,height:960}})
  page.setDefaultTimeout(20000)
@@ -54,15 +60,29 @@ try{
  await page.getByText('三层资料',{exact:true}).first().waitFor()
  const items=await call('')
  const ids=items.filter(f=>f.kind!=='folder').map(f=>f.id)
- assert.equal(ids.length,5)
+ assert.equal(ids.length,8)
  const scans=await call('/search?q=知识图谱')
  assert.equal(scans.length,3)
  assert(scans.every(r=>r.locator.includes('OCR')))
  const passages=await call('/passages',scans.map(x=>x.id))
  assert(passages.every(p=>p.entities.includes('人工智能')))
  const q='如何找回登录密码'
- const related=await call('/semantic',{q,ids})
- assert.equal(related[0].id,items.find(x=>x.name==='guide.txt').id)
+ const byName=name=>items.find(f=>f.name===name).id
+ const related=await call('/semantic',{q,ids:[byName('guide.txt'),byName('weather.txt'),...scans.map(s=>s.id)]})
+ assert.equal(related[0].id,byName('guide.txt'))
+ const hits=['guide.txt','mixed.txt','lines.txt'].map(byName)
+ for(const probe of [q,phrase.slice(0,-1)]){
+  const result=await call('/semantic',{q:probe,ids})
+  assert.deepEqual(result.map(r=>r.id).sort(),[...hits].sort())
+  assert(result.every(r=>r.excerpt.includes(phrase)))
+ }
+ const summary=await call('/generate',{mode:'summary',ids:[byName('lines.txt')],useModel:false})
+ assert(summary.text.includes(phrase))
+ assert(summary.text.includes('[2]'))
+ assert.equal(summary.sources[1].body,phrase)
+ const response=await call('/generate',{mode:'ask',ids:[byName('mixed.txt')],query:q,hybrid:true,useModel:false})
+ assert(response.text.includes(phrase))
+ assert.equal(response.sources[0].id,byName('mixed.txt'))
  assert.equal((await call('/search?q='+q)).length,0)
  const other='scanout'+tag
  await request('auth/register',{username:other,password,email:other+'@example.invalid'})
@@ -75,7 +95,10 @@ try{
  const input=page.getByPlaceholder('例如，忘记登录密码怎么办')
  await input.fill(q)
  await button('查找相关段落').click()
- await page.locator('.ranked article').first().getByText(/附件.*guide.txt/).waitFor()
+ for(const name of ['guide.txt','mixed.txt','lines.txt']){
+  await page.locator('.ranked article').filter({hasText:name}).getByText(/附件/).first().waitFor()
+ }
+ assert.equal(await page.locator('.ranked article').count(),3)
  await input.fill('人工智能与知识图谱')
  await button('查找相关段落').click()
  await page.locator('.ranked article').filter({hasText:'scan.pdf'}).waitFor()

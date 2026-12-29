@@ -99,7 +99,8 @@
         <div class="result-bar">
           <span>共 <b>{{ total }}</b> 篇日志</span>
           <span class="result-range" v-if="rangeText">{{ rangeText }}</span>
-          <span class="logic-hint">多个条件需同时满足，时间段按提交时间筛选。</span>
+          <span v-if="filtersChanged" class="result-range" role="status">筛选已更改，点击查询更新列表。</span>
+        <span v-else class="logic-hint">多个条件需同时满足，时间段按提交时间筛选。</span>
           <span v-if="truncated" class="warn-text">单页最多 200 篇，请缩小日期范围或翻页</span>
         </div>
       </el-card>
@@ -261,13 +262,19 @@ const hasFilter = computed(
 
 const emptyText = computed(() => (hasFilter.value ? '没有符合条件的日志' : '还没有任何日志'))
 
+const filtersChanged = computed(() => appliedFilters.value != null &&
+  JSON.stringify(filters()) !== JSON.stringify(appliedFilters.value))
+
 const rangeText = computed(() => {
+  const active = appliedFilters.value
+  if (!active) return ''
   const parts = []
-  if (query.dateRange?.length === 2) parts.push(`日期 ${query.dateRange[0]} ~ ${query.dateRange[1]}`)
-  if (query.timeRange?.length === 2) parts.push(`提交时间 ${query.timeRange[0]} ~ ${query.timeRange[1]}`)
-  if (query.creatorId) {
-    const u = users.value.find((x) => x.userId === query.creatorId)
-    parts.push(`提交人 ${u ? displayName(u) : '#' + query.creatorId}`)
+  if (active.keyword) parts.push('关键词「' + active.keyword + '」')
+  if (active.from && active.to) parts.push(`日期 ${active.from} ~ ${active.to}`)
+  if (active.timeFrom && active.timeTo) parts.push(`提交时间 ${active.timeFrom} ~ ${active.timeTo}`)
+  if (active.creatorId) {
+    const u = users.value.find((x) => x.userId === active.creatorId)
+    parts.push(`提交人 ${u ? displayName(u) : '#' + active.creatorId}`)
   }
   return parts.join(' · ')
 })
@@ -288,30 +295,24 @@ function formatDateTime(dateTime) {
   return String(dateTime).replace('T', ' ').slice(0, 16)
 }
 
-/** 表格里的作者名回退用：把本页出现的 creatorId 补进映射 */
-async function ensureUserMap() {
-  if (!auth.hasPerm('user:view')) return
-  const ids = [...new Set(list.value.map((x) => x.creatorId).filter(Boolean))]
-  if (!ids.length) return
+async function loadUsers() {
   try {
-    const page = await userApi.page({ page: 1, size: 200 })
-    for (const u of page?.records || []) {
-      userMap.value.set(u.userId, { username: u.username, nickname: u.nickname })
-    }
+    users.value = await userApi.authors()
+    userMap.value = new Map(users.value.map(u => [u.userId, u]))
   } catch {
-    /* 拿不到用户表时表格会退回显示 creatorName / ID，不影响主流程 */
+    users.value = []
+    userMap.value = new Map()
   }
 }
 
-async function loadUsers() {
-  if (!auth.hasPerm('user:view')) return
-  if (auth.dataScope !== 'ALL') return
-  try {
-    const page = await userApi.page({ page: 1, size: 200 })
-    users.value = page?.records || []
-  } catch {
-    users.value = []
-  }
+const appliedFilters = ref(null)
+function filters() {
+  const params = { order: query.order }
+  if (query.creatorId) params.creatorId = query.creatorId
+  if (query.keyword.trim()) params.keyword = query.keyword.trim()
+  if (query.dateRange?.length === 2) [params.from, params.to] = query.dateRange
+  if (query.timeRange?.length === 2) [params.timeFrom, params.timeTo] = query.timeRange
+  return params
 }
 
 let sequence = 0
@@ -320,38 +321,21 @@ async function load() {
   loading.value = true
   loadError.value = false
   try {
-    const params = { order: query.order, page: query.page, size: query.size }
-
-    // 数据范围非全公司时，前端先把条件收窄到本人（后端还有一道 DataScope 兜底）
-    if (auth.dataScope !== 'ALL') {
-      const me = auth.user?.userId
-      if (me) params.creatorId = me
-    } else if (query.creatorId) {
-      params.creatorId = query.creatorId
-    }
-
-    if (query.keyword.trim()) params.keyword = query.keyword.trim()
-    if (query.dateRange?.length === 2) {
-      params.from = query.dateRange[0]
-      params.to = query.dateRange[1]
-    }
-    if (query.timeRange?.length === 2) {
-      params.timeFrom = query.timeRange[0]
-      params.timeTo = query.timeRange[1]
-    }
-
+    const active = filters()
+    const params = { ...active, page: query.page, size: query.size }
     const page = await worklogApi.page(params)
     if (request !== sequence) return
+    appliedFilters.value = active
     list.value = page?.records || []
     total.value = Number(page?.total || 0)
     if (!list.value.length && query.page > 1) {
       query.page = Math.max(1, Math.ceil(total.value / query.size))
       return load()
     }
-    await ensureUserMap()
   } catch (e) {
     if (request !== sequence) return
     loadError.value = true
+    appliedFilters.value = null
     list.value = []
     total.value = 0
   } finally {
@@ -460,8 +444,7 @@ async function remove(row) {
 }
 
 onMounted(async () => {
-  await loadUsers()
-  await load()
+  await Promise.all([loadUsers(), load()])
 })
 </script>
 

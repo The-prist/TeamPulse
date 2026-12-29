@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
 
+import { routes } from '../../frontend/src/router/routes.js'
 import { roles, permissions, verifySession } from './role-contract.mjs'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,10 +14,22 @@ const round = Number(process.env.ROUND || 1)
 const viewport = [{width:1366,height:820},{width:390,height:844},{width:820,height:924}][round-1]
 assert(viewport,'ROUND must be 1, 2 or 3')
 const theme=round===2?'dark':'light'
-const checks={viewport,theme,visits:[],actions:[],permissions:[]}
+// The route inventory comes from Vue. Allowed destinations below are
+// independently specified, so a new page cannot go unnoticed.
+const pages = routes.flatMap(route => {
+ if (route.children) return route.children.map(child => ({
+   path: child.path ? (route.path==='/'?'':route.path)+'/'+child.path : route.path,
+   title: child.meta?.title || '入口跳转',
+   kind: child.redirect?'redirect':'page',
+ }))
+ return [{path:route.name==='notFound'?'/missing-page':route.path,
+   title:route.meta.title,kind:route.name==='notFound'?'notFound':'page'}]
+})
+assert.equal(new Set(pages.map(p=>p.path)).size,pages.length)
+const checks={viewport,theme,pages,visits:[],actions:[],permissions:[]}
 const normalize=path=>path.replace(/\/\d+(?=\/|$)/g,'/:id')
-function saveVisit(role,path,actual,errors=[]){
- checks.visits.push({role,path:normalize(path),actual:normalize(actual),passed:!errors.length})
+function saveVisit(role,path,actual,expected,errors=[]){
+ checks.visits.push({role,path:normalize(path),actual:normalize(actual),expected:normalize(expected),passed:!errors.length})
 }
 const contextOptions={viewport,reducedMotion:'reduce',locale:'zh-CN',hasTouch:round!==1}
 
@@ -69,7 +82,7 @@ async function run(role){
     await guest.locator(expected==='/login'?'.submit-btn':'h2').waitFor()
     const actual = new URL(guest.url()).pathname
     assert.equal(actual,expected)
-    saveVisit('guest',path,actual)
+    saveVisit('guest',path,actual,expected)
     console.log('PASS guest',path,actual)
    }
    await guest.close()
@@ -183,7 +196,7 @@ async function run(role){
    if(overflow>2)errors.push('horizontal overflow '+overflow)
    errors.push(...await page.locator('.el-message--error,.el-notification--error,.el-alert--error:visible,.net-banner:visible').allTextContents())
    if(path==='/u/attendance'&&await page.getByText('申请补卡',{exact:true}).isVisible()!==has('makeup:submit'))errors.push('makeup button')
-   saveVisit(role,path,actual,errors)
+   saveVisit(role,path,actual,expected,errors)
    if(errors.length)failures++
    console.log(errors.length?'FAIL':'PASS',role,path,actual,...errors)
   }
@@ -201,7 +214,11 @@ try{
   const results=await Promise.allSettled(roles.slice(i,i+3).map(run))
   for(const result of results)if(result.status==='rejected'){failures++;console.error(result.reason)}
  }
- if(checks.visits.length!==245) {failures++; console.error('Incomplete route matrix',checks.visits.length)}
+ for (const role of ['guest',...roles]) {
+  const visits=checks.visits.filter(v=>v.role===role)
+  assert.deepEqual(visits.map(v=>v.path).sort(),pages.map(p=>p.path).sort(),'Unverified route for '+role)
+ }
+ assert.equal(checks.permissions.length,roles.length*permissions.length)
 }finally{
  await browser.close()
  if(process.env.TP_EVIDENCE)writeFileSync(join(process.env.TP_EVIDENCE,'permissions.json'),JSON.stringify(checks,null,2))

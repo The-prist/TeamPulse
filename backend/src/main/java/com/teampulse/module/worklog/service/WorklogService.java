@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.teampulse.common.api.PageResult;
 import com.teampulse.module.rbac.service.DataScopeService;
+import com.teampulse.module.rbac.service.CollaborationAccess;
 import com.teampulse.common.exception.BizException;
 import com.teampulse.common.exception.ErrorCode;
 import com.teampulse.module.user.entity.User;
@@ -23,7 +24,6 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +57,7 @@ public class WorklogService {
 
     private final WorklogMapper worklogMapper;
     private final DataScopeService dataScopeService;
+    private final CollaborationAccess access;
     private final UserMapper userMapper;
 
     // ==================================================================
@@ -164,7 +165,7 @@ public class WorklogService {
         return worklog;
     }
 
-    /** 更新日志：仅本人或 admin；关联字段传 null 表示保持原值（不提供「清空关联」语义） */
+    /** 更新日志：仅本人或有权维护的管理员；使用显式标记解除关联 */
     @Transactional
     public void update(Long id, WorklogDtos.UpdateRequest req, Long operatorId) {
         Worklog worklog = getById(id);
@@ -173,7 +174,9 @@ public class WorklogService {
                 || (req.isClearRelatedTeam() && req.getRelatedTeamId() != null)) {
             throw BizException.of(ErrorCode.BAD_REQUEST, "不能同时指定和解除同一项关联");
         }
-        validateRelation(req.getRelatedTeamId(), req.getRelatedScheduleId());
+        // 旧关联可能已归档。只检查新关联，允许本人保留历史引用或主动解除。
+        validateRelation(Objects.equals(worklog.getRelatedTeamId(), req.getRelatedTeamId()) ? null : req.getRelatedTeamId(),
+                Objects.equals(worklog.getRelatedScheduleId(), req.getRelatedScheduleId()) ? null : req.getRelatedScheduleId());
         // 局部更新，只有明确要求解除关联才写 SQL NULL。
         var fields = Wrappers.<Worklog>lambdaUpdate().eq(Worklog::getWorklogId, id);
         if (StringUtils.hasText(req.getTitle())) {
@@ -256,17 +259,13 @@ public class WorklogService {
     // ==================================================================
 
     public Worklog getById(Long id) {
-        Worklog worklog = worklogMapper.selectById(id);
-        if (worklog == null) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "工作日志不存在: " + id);
-        }
-        return worklog;
+        return access.worklog(id);
     }
 
     /**
      * 批量补齐作者名、团队名、日程标题。
      *
-     * <p>三次批量查询（用户 / 团队 / 日程）覆盖整页数据，任何情况下都不在循环里查库。
+     * <p>按可见范围批量查询（用户 / 团队 / 日程）覆盖整页数据，任何情况下都不在循环里查库。
      */
     private List<WorklogDtos.WorklogVO> enrich(List<Worklog> rows) {
         if (rows == null || rows.isEmpty()) {
@@ -285,13 +284,13 @@ public class WorklogService {
                 .map(Worklog::getRelatedTeamId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-        Map<Long, String> teamNames = teamNameMap(teamIds);
+        Map<Long, String> teamNames = access.teamNames(teamIds);
 
         Set<Long> scheduleIds = rows.stream()
                 .map(Worklog::getRelatedScheduleId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-        Map<Long, String> scheduleTitles = scheduleTitleMap(scheduleIds);
+        Map<Long, String> scheduleTitles = access.scheduleTitles(scheduleIds);
 
         List<WorklogDtos.WorklogVO> result = new ArrayList<>(rows.size());
         for (Worklog row : rows) {
@@ -316,36 +315,6 @@ public class WorklogService {
         return result;
     }
 
-    /** team_id → team_name；空集合直接短路，避免拼出 `IN ()` 这种非法 SQL */
-    private Map<Long, String> teamNameMap(Set<Long> teamIds) {
-        if (teamIds == null || teamIds.isEmpty()) {
-            return Map.of();
-        }
-        Map<Long, String> names = new HashMap<>();
-        for (Map<String, Object> row : worklogMapper.selectTeamNames(teamIds)) {
-            Long id = asLong(row.get("teamId"));
-            if (id != null) {
-                names.put(id, asString(row.get("teamName")));
-            }
-        }
-        return names;
-    }
-
-    /** schedule_id → title */
-    private Map<Long, String> scheduleTitleMap(Set<Long> scheduleIds) {
-        if (scheduleIds == null || scheduleIds.isEmpty()) {
-            return Map.of();
-        }
-        Map<Long, String> titles = new HashMap<>();
-        for (Map<String, Object> row : worklogMapper.selectScheduleTitles(scheduleIds)) {
-            Long id = asLong(row.get("scheduleId"));
-            if (id != null) {
-                titles.put(id, asString(row.get("scheduleTitle")));
-            }
-        }
-        return titles;
-    }
-
     /**
      * 关联的团队 / 日程必须存在。
      *
@@ -353,12 +322,8 @@ public class WorklogService {
      * 而且按团队筛选统计时这类日志会永久丢数据，所以在写入前就拦下来。
      */
     private void validateRelation(Long relatedTeamId, Long relatedScheduleId) {
-        if (relatedTeamId != null && teamNameMap(Set.of(relatedTeamId)).isEmpty()) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "关联团队不存在: " + relatedTeamId);
-        }
-        if (relatedScheduleId != null && scheduleTitleMap(Set.of(relatedScheduleId)).isEmpty()) {
-            throw BizException.of(ErrorCode.NOT_FOUND, "关联日程不存在: " + relatedScheduleId);
-        }
+        if (relatedTeamId != null) access.team(relatedTeamId);
+        if (relatedScheduleId != null) access.schedule(relatedScheduleId);
     }
 
     /** 仅日志作者或拥有 worklog:manage 的人可以修改/删除 */
@@ -369,24 +334,5 @@ public class WorklogService {
         if (operatorId == null || !operatorId.equals(creatorId)) {
             throw BizException.of(ErrorCode.FORBIDDEN, "只有日志作者或管理员可以执行该操作");
         }
-    }
-
-    /** JDBC 对 BIGINT 可能返回 Long 也可能返回 BigInteger，统一收敛成 Long */
-    private static Long asLong(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        try {
-            return Long.valueOf(String.valueOf(value));
-        } catch (NumberFormatException ex) {
-            return null;
-        }
-    }
-
-    private static String asString(Object value) {
-        return value == null ? null : String.valueOf(value);
     }
 }

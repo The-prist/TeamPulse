@@ -68,14 +68,15 @@
           <el-button type="primary" @click="reload">查询</el-button>
           <el-button @click="resetQuery">重置</el-button>
           <el-button type="success" @click="openCreateDialog" v-if="auth.hasPerm('schedule:manage')">新增日程</el-button>
-          <el-button @click="exportSchedules" :disabled="loading || loadError || !total" :loading="exporting">导出CSV</el-button>
+          <el-button @click="exportSchedules" :disabled="loading || loadError || !total || filtersChanged" :loading="exporting">导出CSV</el-button>
         </el-form-item>
       </el-form>
 
       <div class="result-bar">
         <span>共 <b>{{ total }}</b> 条日程</span>
         <span class="result-range" v-if="rangeText">{{ rangeText }}</span>
-        <span class="logic-hint">多个条件需同时满足，时间段按日程开始时间筛选。</span>
+        <span v-if="filtersChanged" class="result-range" role="status">筛选已更改，请先查询再导出。</span>
+        <span v-else class="logic-hint">多个条件需同时满足，时间段按日程开始时间筛选。</span>
       </div>
 
       <!-- 加载失败与「没有数据」要能区分，否则用户会误以为真的没有数据 -->
@@ -311,15 +312,21 @@ const hasFilter = computed(
 
 const emptyText = computed(() => (hasFilter.value ? '没有符合条件的日程' : '还没有任何日程'))
 
+const filtersChanged = computed(() => appliedFilters.value != null &&
+  JSON.stringify(filters()) !== JSON.stringify(appliedFilters.value))
+
 const rangeText = computed(() => {
+  const active = appliedFilters.value
+  if (!active) return ''
   const parts = []
-  if (query.dateRange?.length === 2) parts.push(`开始日期 ${query.dateRange[0]} ~ ${query.dateRange[1]}`)
-  if (query.timeRange?.length === 2) parts.push(`时段 ${query.timeRange[0]} ~ ${query.timeRange[1]}`)
-  if (query.creatorId) {
-    const u = users.value.find((x) => x.userId === query.creatorId)
-    parts.push(`创建人 ${u ? displayName(u) : '#' + query.creatorId}`)
+  if (active.keyword) parts.push('关键词「' + active.keyword + '」')
+  if (active.from && active.to) parts.push(`开始日期 ${active.from} ~ ${active.to}`)
+  if (active.timeFrom && active.timeTo) parts.push(`时段 ${active.timeFrom} ~ ${active.timeTo}`)
+  if (active.creatorId) {
+    const u = users.value.find((x) => x.userId === active.creatorId)
+    parts.push(`创建人 ${u ? displayName(u) : '#' + active.creatorId}`)
   }
-  if (query.status) parts.push(`状态 ${scheduleStatusText(query.status)}`)
+  if (active.status) parts.push(`状态 ${scheduleStatusText(active.status)}`)
   return parts.join(' · ')
 })
 
@@ -333,10 +340,8 @@ function formatDateTime(value) {
 }
 
 async function loadUsers() {
-  if (!auth.hasPerm('user:view')) return
   try {
-    const userPage = await userApi.page({ page: 1, size: 200 })
-    users.value = userPage?.records || []
+    users.value = await userApi.authors()
   } catch {
     users.value = []
   }
@@ -382,7 +387,7 @@ function toIsoLocal(date) {
 }
 
 const exporting = ref(false)
-const appliedFilters = ref({})
+const appliedFilters = ref(null)
 let sequence = 0
 function filters() {
   const params = { order: query.order }
@@ -416,12 +421,12 @@ async function load() {
 }
 
 async function exportSchedules() {
-  if (exporting.value) return
+  if (exporting.value || loading.value || loadError.value || filtersChanged.value) return
   exporting.value = true
   try {
     const request = sequence
     const rows = await collectRecords(scheduleApi.page, appliedFilters.value, () => sequence === request)
-    if (request !== sequence || rows.length !== total.value) throw new IncompletePageError()
+    if (request !== sequence || filtersChanged.value || rows.length !== total.value) throw new IncompletePageError()
     exportCSV('schedules.csv', ['scheduleId', 'title', 'status', 'priority'], rows)
   } catch (error) {
     // 网络失败由统一提示条处理。数据总数改变时不下载残缺的文件。
@@ -482,7 +487,8 @@ async function saveSchedule() {
       endTime: toIsoLocal(editForm.value.endTime),
       location: editForm.value.location,
       priority: editForm.value.priority,
-      remindTime: toIsoLocal(editForm.value.remindTime)
+      remindTime: toIsoLocal(editForm.value.remindTime),
+      clearRemindTime: !editForm.value.remindTime
     }
     
     
@@ -570,8 +576,7 @@ async function createSchedule() {
 }
 
 onMounted(async () => {
-  await loadUsers()
-  await load()
+  await Promise.all([loadUsers(), load()])
 })
 </script>
 

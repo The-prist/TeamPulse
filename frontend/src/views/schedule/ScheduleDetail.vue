@@ -54,7 +54,7 @@
 </template>
 
 <script setup>
-import { useBackToList } from '@/utils/listHistory'
+import { detailError, scheduleBoardOrigin, useBackToList } from '@/utils/listHistory'
 import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 import { computed, reactive, ref, onMounted, onBeforeUnmount } from 'vue'
@@ -66,7 +66,7 @@ import { ElMessage } from 'element-plus'
 import CommentsPanel from '@/components/CommentsPanel.vue'
 
 const route = useRoute()
-const goBack = useBackToList('/schedule')
+const goBack = useBackToList(scheduleBoardOrigin(false) || '/schedule')
 const screen = window.matchMedia('(max-width:760px)')
 const narrow = ref(screen.matches)
 function resize(event) { narrow.value=event.matches }
@@ -94,12 +94,11 @@ async function loadScheduleDetail() {
   loading.value = true
   try {
     // 详情直接返回 ScheduleVO（creatorName 已由后端补齐）
-    const data = await scheduleApi.detail(id)
+    const data = await scheduleApi.detail(id, {silent:true})
     Object.assign(d, data || {})
     creatorName.value = data?.creatorName || '未知用户'
   } catch (err) {
-    console.error('获取日程详情失败:', err)
-    error.value = '获取日程详情失败'
+    error.value = detailError(err, '日程详情')
   } finally {
     loading.value = false
   }
@@ -148,7 +147,7 @@ onMounted(async () => {
 })
 /** 与后端一致：日程创建人 或 拥有 schedule:manage 才能删除 */
 const canDelete = computed(() => auth.role !== 'auditor' &&
-  (auth.hasPerm('schedule:manage') || d.creatorId === auth.userId))
+  d.canEdit)
 </script>
 
 <style scoped>

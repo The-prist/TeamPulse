@@ -2,6 +2,7 @@ package com.teampulse.module.audit.aspect;
 
 import com.teampulse.common.api.ApiResponse;
 import com.teampulse.module.attendance.entity.AttendanceRecord;
+import com.teampulse.module.attendance.entity.AttendanceRule;
 import com.teampulse.module.attendance.entity.IotDevice;
 import com.teampulse.module.audit.annotation.Audited;
 import java.util.Map;
@@ -114,6 +115,7 @@ public class AuditLogAspect {
         Map<?, ?> fields = data instanceof Map<?, ?> map ? map : Map.of();
         Object id = switch (action) {
             case "device.create" -> fields.get("device") instanceof IotDevice device ? device.getId() : null;
+            case "attendance.rule.update" -> data instanceof AttendanceRule rule ? rule.getId() : null;
             case "attendance.manual" -> data instanceof AttendanceRecord record ? record.getId() : null;
             case "user.create" -> fields.get("userId");
             case "team.create" -> fields.get("teamId");

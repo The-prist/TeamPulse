@@ -96,11 +96,15 @@
     </div>
 
     <!-- 某一天的完整清单 -->
-    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.title" size="min(420px, 96vw)" append-to-body>
+    <el-drawer v-model="dayDrawer.visible" :title="dayTitle" size="min(420px, 96vw)" append-to-body>
       <el-button v-if="auth.hasPerm('schedule:manage')" type="primary" class="drawer-add" :icon="Plus" @click="dayDrawer.visible=false;onCreate(dayDrawer.date)">在这一天新增日程</el-button>
-      <el-empty v-if="!dayDrawer.items.length" description="这一天没有日程" :image-size="70" />
+      <p v-if="loading" role="status">正在加载当天记录…</p>
+      <el-alert v-else-if="loadError" title="日历加载失败，请重试。" type="error" :closable="false">
+        <el-button link type="primary" @click="load">重新加载</el-button>
+      </el-alert>
+      <el-empty v-else-if="!dayItems.length" description="这一天没有日程" :image-size="70" />
       <div
-        v-for="item in dayDrawer.items"
+        v-for="item in dayItems"
         :key="item.scheduleId"
         class="drawer-item"
         :style="{ borderLeftColor: item.__color, borderLeftWidth: '4px' }"
@@ -177,7 +181,7 @@ let sequence = 0
 /** 当前展示的月份（取该月 1 号） */
 const cursor = ref(startOfMonth(new Date()))
 
-const dayDrawer = reactive({ visible: false, title: '', date: '', items: [] })
+const dayDrawer = reactive({ visible: false, date: '' })
 
 function startOfMonth(d) {
   return new Date(d.getFullYear(), d.getMonth(), 1)
@@ -243,22 +247,25 @@ const monthTitle = computed(() => {
  */
 const itemsByDay = computed(() => {
   const map = new Map()
+  const range = calendarRange(cursor.value)
+  const firstVisible = new Date(range.from + 'T00:00:00')
+  const lastVisible = new Date(range.to + 'T00:00:00')
   for (const item of schedules.value) {
     const start = parseTime(item.startTime)
     if (!start) continue
     const end = parseTime(item.endTime)
-    const lastDay = end && end >= start ? end : start
-
-    const cursorDay = new Date(start.getFullYear(), start.getMonth(), start.getDate())
-    const endDay = new Date(lastDay.getFullYear(), lastDay.getMonth(), lastDay.getDate())
+    // 与后端重叠查询统一为前闭后开，恰好在零点结束时不占用下一天。
+    const lastDay = end && end > start ? new Date(end.getTime() - 1) : start
+    const cursorDay = new Date(Math.max(firstVisible.getTime(),
+      new Date(start.getFullYear(), start.getMonth(), start.getDate()).getTime()))
+    const endDay = new Date(Math.min(lastVisible.getTime(), lastDay.getTime()))
     const startKey = toDateKey(start)
     const endKey = toDateKey(lastDay)
     const color = colorOf(item)
     const tint = tintOf(item)
 
-    // guard 防止脏数据（结束时间远在未来）把循环跑爆
-    let guard = 0
-    while (cursorDay <= endDay && guard++ < 400) {
+    // 只迭代可见的六周，即使日程跨年也能保留当前月的续期。
+    while (cursorDay <= endDay) {
       const key = toDateKey(cursorDay)
       if (!map.has(key)) map.set(key, [])
       map.get(key).push({
@@ -340,16 +347,17 @@ function openDetail(item) {
   router.push(`/schedule/${item.scheduleId}`)
 }
 
+const dayItems = computed(() => {
+  if (loading.value || loadError.value) return []
+  return (itemsByDay.value.get(dayDrawer.date) || []).map(e => ({
+    ...e.item, __color: e.color, __isStart: e.isStart, __isEnd: e.isEnd
+  }))
+})
+const dayTitle = computed(() => dayDrawer.date + ' 的日程' +
+  (loading.value || loadError.value ? '' : '（' + dayItems.value.length + '）'))
+
 function openDay(cell) {
   dayDrawer.date = cell.date
-  // 格子里的元素是包装对象（含颜色/是否起点），抽屉里只要日程本体
-  dayDrawer.title = `${cell.date} 的日程（${cell.items.length}）`
-  dayDrawer.items = cell.items.map((e) => ({
-    ...e.item,
-    __color: e.color,
-    __isStart: e.isStart,
-    __isEnd: e.isEnd,
-  }))
   dayDrawer.visible = true
 }
 

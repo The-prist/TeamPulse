@@ -104,8 +104,9 @@
     </div>
 
     <!-- 当天名单 -->
-    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.date+' 考勤名单（'+dayRows.length+' 人）'" size="560px">
-      <el-alert v-if="loadError" title="日历更新失败，请重新加载。" type="error" :closable="false">
+    <el-drawer v-model="dayDrawer.visible" :title="dayDrawer.date+' 考勤名单'+(loading||loadError?'':'（'+dayRows.length+' 人）')" size="560px">
+      <p v-if="loading" role="status">正在加载当天记录…</p>
+      <el-alert v-else-if="loadError" title="日历更新失败，请重新加载。" type="error" :closable="false">
         <el-button link @click="load">重新加载</el-button>
       </el-alert>
       <el-empty v-else-if="!dayRows.length" description="这一天没有考勤记录" :image-size="70" />
@@ -151,6 +152,7 @@ const auth = useAuthStore()
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ArrowLeft, ArrowRight, Plus } from '@element-plus/icons-vue'
 import { attendanceApi } from '@/api'
+import { calendarRange } from '@/utils/pageRecords'
 
 const emit = defineEmits(['manual'])
 
@@ -309,12 +311,7 @@ async function load() {
   loading.value = true
   loadError.value = false
   try {
-    // 取当前显示月份前后各一周，保证 42 格里的跨月日期也有数据
-    const y = cursor.value.getFullYear()
-    const m = cursor.value.getMonth()
-    const from = toDateKey(new Date(y, m, 1 - 7))
-    const to = toDateKey(new Date(y, m + 1, 7))
-    const data = await attendanceApi.calendar({ from, to })
+    const data = await attendanceApi.calendar(calendarRange(cursor.value))
     if (request !== sequence) return
     rows.value = Array.isArray(data) ? data : []
   } catch {

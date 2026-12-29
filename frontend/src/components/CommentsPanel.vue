@@ -12,9 +12,9 @@
   <div class="comments">
     <div class="comments-header">
       <span>评论</span>
-      <el-tag size="small">{{ totalCommentCount }}</el-tag>
+      <el-tag v-if="!loading && !loadError" size="small">{{ totalCommentCount }}</el-tag>
     </div>
-    <el-alert v-if="loadError" type="error" title="评论加载失败" :closable="false">
+    <el-alert v-if="loadError" type="error" :title="loadError" :closable="false">
       <el-button link type="primary" @click="load">重新加载</el-button>
     </el-alert>
     <el-empty v-else-if="!loading && list.length===0" description="暂无评论" />
@@ -59,12 +59,13 @@
           <div v-if="replyingTo === comment.commentId" class="reply-form">
             <el-input
               v-model="replyContent"
+              :readonly="posting"
               type="textarea"
               :rows="2"
               :placeholder="`回复 ${comment.nickname || comment.creatorId}...`"
             />
             <div class="reply-actions">
-              <el-button size="small" @click="cancelReply">取消</el-button>
+              <el-button size="small" :disabled="posting" @click="cancelReply">取消</el-button>
               <el-button 
                 type="primary" 
                 size="small" 
@@ -109,16 +110,23 @@
       </div>
     </div>
 
+    <el-alert v-if="orphanReply" title="原评论已不可用，回复草稿已保留" type="warning" :closable="false">
+      <p>可以复制草稿，或转到下方编辑框作为新评论。转换后仍需手动发表。</p>
+      <el-button link type="primary" :disabled="!!content" @click="restoreReply">转为新评论草稿</el-button>
+      <el-button link @click="cancelReply">放弃回复</el-button>
+    </el-alert>
+    <el-input v-if="(loadError || orphanReply) && replyContent" :model-value="replyContent" type="textarea" readonly aria-label="未提交的回复草稿" />
     <!-- 新建评论表单 -->
     <div v-if="!readOnly" class="composer">
       <el-input
         v-model="content"
+        :readonly="!!loadError || posting"
         type="textarea"
         :rows="3"
         :placeholder="mode === 'schedule' ? '对此日程发表评论...' : '写下你的评论...'"
       />
       <div style="text-align:right;margin-top:8px">
-        <el-button type="primary" size="small" :loading="posting" @click="submit">发表评论</el-button>
+        <el-button type="primary" size="small" :disabled="loading || !!loadError" :loading="posting" @click="submit">发表评论</el-button>
       </div>
     </div>
   </div>
@@ -128,6 +136,7 @@
 // 组件脚本：定义属性、状态与方法
 import { ref, watch, onMounted, computed } from 'vue'
 import { filterSensitiveWords } from '@/utils/sensitive'
+import { noLongerAvailable } from '@/utils/listHistory'
 import { useAuthStore } from '@/stores/auth'
 import { commentApi } from '@/api'
 import { ElMessage } from 'element-plus'
@@ -144,7 +153,13 @@ const props = defineProps({
 
 const auth = useAuthStore()
 const canDelete = comment => !props.readOnly && (auth.hasPerm('comment:manage') || comment.creatorId === auth.userId)
-const loadError = ref(false)
+const loadError = ref('')
+function failed(error) {
+  if (!noLongerAvailable(error)) return false
+  list.value = []
+  loadError.value = '评论对象已失效或无法访问。请复制需要保留的草稿，返回列表查看最新内容。'
+  return true
+}
 const list = ref([])
 const loading = ref(false)
 const content = ref('')
@@ -152,6 +167,13 @@ const posting = ref(false)
 const replyingTo = ref(null)
 const replyContent = ref('')
 const deleting = ref(null)
+const orphanReply = computed(() => !loading.value && !loadError.value && replyingTo.value != null &&
+  !!replyContent.value && !list.value.some(item => item.commentId === replyingTo.value))
+function restoreReply() {
+  if (!orphanReply.value || content.value) return
+  content.value = replyContent.value
+  cancelReply()
+}
 
 // 计算总评论数（包括回复）
 const totalCommentCount = computed(() => {
@@ -180,18 +202,18 @@ function normalizeComment(c) {
 let sequence = 0
 async function load(){
   const request = ++sequence
-  loadError.value = false
+  loadError.value = ''
   loading.value = true
   try {
     // GET /comment/tree?relatedType=&relatedId= 一次返回两级评论
     const data = await commentApi.tree({
       relatedType: props.mode,
       relatedId: Number(props.relatedId)
-    })
+    }, {silent:true})
     if (request !== sequence) return
     list.value = (Array.isArray(data) ? data : []).map(normalizeComment)
   } catch(e) {
-    if (request === sequence) loadError.value = true
+    if (request === sequence && !failed(e)) loadError.value = '评论加载失败'
   } finally {
     if (request === sequence) loading.value = false
   }
@@ -199,7 +221,7 @@ async function load(){
 
 // 发表新评论
 async function submit(){
-  if (posting.value || props.readOnly) return
+  if (posting.value || props.readOnly || loading.value || loadError.value) return
   if (!content.value.trim()) return ElMessage.warning('请输入内容')
   posting.value = true
   try {
@@ -213,7 +235,7 @@ async function submit(){
     ElMessage.success('已发表')
     await load()
   } catch(e) {
-    // 由拦截器显示原因，留在本页重试。
+    failed(e)
   } finally {
     posting.value = false
   }
@@ -221,6 +243,8 @@ async function submit(){
 
 // 显示回复表单
 function showReplyForm(commentId) {
+  if (posting.value || replyingTo.value === commentId) return
+  if (replyContent.value) return ElMessage.warning('请先处理已有的回复草稿')
   replyingTo.value = commentId
   replyContent.value = ''
 }
@@ -233,7 +257,7 @@ function cancelReply() {
 
 // 提交回复
 async function submitReply(parentCommentId) {
-  if (posting.value || props.readOnly) return
+  if (posting.value || props.readOnly || loading.value || loadError.value) return
   if (!replyContent.value.trim()) return ElMessage.warning('请输入回复内容')
   posting.value = true
   try {
@@ -248,7 +272,7 @@ async function submitReply(parentCommentId) {
     ElMessage.success('回复成功')
     await load()
   } catch(e) {
-    // 由拦截器显示原因，留在本页重试。
+    failed(e)
   } finally {
     posting.value = false
   }

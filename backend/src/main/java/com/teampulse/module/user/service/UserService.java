@@ -65,6 +65,13 @@ public class UserService {
         return user;
     }
 
+    /** 列表的作者筛选使用本人可见的人员范围，也能查找已停用人员的历史记录。 */
+    public List<User> authorOptions() {
+        return userMapper.selectList(dataScopeService.query(User::getUserId)
+                .select(User::getUserId, User::getUsername, User::getNickname)
+                .orderByAsc(User::getUserId));
+    }
+
     public List<User> listOptions() {
         return userMapper.listOptions();
     }

@@ -2,7 +2,8 @@
 import {readFileSync,writeFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
-const base='http://127.0.0.1:18991/api/v1/'
+import {apiBase} from '../ui/local-target.mjs'
+const base=apiBase+'/'
 const sample=JSON.parse(readFileSync(new URL('./acceptance.json',import.meta.url)))
 const username='eval'+randomUUID().slice(0,8),password='Verify!'+randomUUID()
 let token

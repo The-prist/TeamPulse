@@ -149,8 +149,10 @@ if(!process.env.API_ONLY){
    localStorage.setItem('tp_user',JSON.stringify(login))
    localStorage.setItem('preferredPanel','user')
   },login)
-  page.on('console',msg=>{if(msg.type()==='error')console.log('UI ERROR',msg.text().slice(0,300))})
-  page.on('response',r=>{if(r.url().includes('/api/v1/library'))console.log(r.status(),r.url().split('/').pop())})
+  page.on('console',msg=>{if(msg.type()==='error')errors.push('browser: '+msg.text().slice(0,130))})
+  page.on('response',r=>{
+    if(r.url().includes('/api/')&&r.status()>=400)errors.push('HTTP '+r.status()+' '+new URL(r.url()).pathname)
+  })
   await page.goto(origin+'/u/library')
   await page.getByText('需求分析',{exact:true}).first().waitFor()
   await page.getByText('01.docx',{exact:true}).first().click()
@@ -192,8 +194,21 @@ if(!process.env.API_ONLY){
   await page.locator('details[open]').first().waitFor()
   await page.keyboard.press('Escape')
   if(spaces.model)await page.getByText('上传时使用模型归类').click()
+  const suggestion=spaces.model?page.waitForResponse(r=>r.url().endsWith(p+'/generate')&&
+    r.request().postDataJSON()?.mode==='classify',{timeout:85000}):null
   await page.locator('input[type=file]:not([webkitdirectory])').setInputFiles({name:'UI.txt',mimeType:'text/plain',buffer:Buffer.from('会议纪要与会议记录')})
+  if(suggestion){
+    const response=await suggestion
+    check(response.status(),200)
+    const answer=await response.json()
+    check(answer.code,0)
+    check(answer.data.text,'会议纪要')
+    check(answer.data.sources[0].body,'会议纪要与会议记录')
+    check(answer.data.engine,spaces.model)
+  }
   await page.getByText('UI.txt',{exact:true}).first().waitFor()
+  check((await a(p)).find(f=>f.name==='UI.txt').category,'会议纪要')
+  check(await page.locator('.el-message--error, .el-message--warning').count(),0)
   await page.locator('input[placeholder*=查找]').fill('UI.txt')
   check(await page.locator('button.file').count(),1)
   await page.locator('input[placeholder*=查找]').fill('')
