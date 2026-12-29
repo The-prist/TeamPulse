@@ -73,6 +73,7 @@ class TeamPulseIntegrationTest {
         registry.add("spring.datasource.username", MYSQL::getUsername);
         registry.add("spring.datasource.password", MYSQL::getPassword);
         registry.add("teampulse.mqtt.enabled", () -> false);
+        registry.add("LIBRARY_EMBEDDING_PREWARM", () -> false);
         registry.add("teampulse.bootstrap.enabled", () -> true);
         registry.add("teampulse.bootstrap.admin-password", () -> ADMIN_PASSWORD);
         // 测试环境用固定密钥，避免依赖外部环境变量

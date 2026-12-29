@@ -1,10 +1,7 @@
 package com.teampulse.module.library;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
-import java.net.URI;
-import java.net.http.*;
-import java.time.Duration;
+import java.io.IOException;
 import java.util.*;
 import static com.teampulse.module.library.TextIndex.invalid;
 
@@ -14,9 +11,13 @@ final class SemanticSearch {
     private static final int MAX_PASSAGES=512;
     private static final int EXTRA_SENTENCES=128;
     private final Library library;
-    private final ObjectMapper json;
-    private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-    SemanticSearch(Library library,ObjectMapper json){this.library=library;this.json=json;}
+    private final EmbeddingClient client;
+    private final EmbeddingStore store;
+    SemanticSearch(Library library,EmbeddingClient client,EmbeddingStore store){
+        this.library=library;
+        this.client=client;
+        this.store=store;
+    }
 
     record Query(String q,List<String> ids){}
     record Match(String id,String locator,String excerpt,int similarity,List<String> entities){}
@@ -76,17 +77,45 @@ final class SemanticSearch {
     double[] score(String q,List<Library.Row> rows){
         var batch=batch(rows);
         try{
-            var body=json.writeValueAsBytes(Map.of("q",q,"passages",batch.passages()));
-            var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:18994/rank"))
-                .timeout(Duration.ofSeconds(55)).header("Content-Type","application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
-            var response=client.send(request,HttpResponse.BodyHandlers.ofByteArray());
-            if(response.statusCode()!=200)throw new java.io.IOException();
-            return batch.collapse(json.readValue(response.body(),double[].class));
-        }catch(Exception e){
+            EmbeddingClient.Embeddings query;
+            try{query=client.embed(List.of(q));}
+            catch(EmbeddingClient.Unsupported legacy){return batch.collapse(client.rank(q,batch.passages()));}
+            var vector=query.vectors().get(0);
+            var documents=store.load(rows,batch,query.model(),vector.dimensions());
+            var missing=new BitSet(documents.length);
+            for(int i=0;i<documents.length;i++)if(documents[i]==null)missing.set(i);
+            if(!missing.isEmpty()){
+                var texts=missing.stream().mapToObj(batch.passages()::get).toList();
+                var result=client.embed(texts);
+                if(!result.model().equals(query.model())||result.vectors().get(0).dimensions()!=vector.dimensions())
+                    throw new EmbeddingClient.InvalidEmbedding();
+                int next=0;
+                for(int i=missing.nextSetBit(0);i>=0;i=missing.nextSetBit(i+1))documents[i]=result.vectors().get(next++);
+                saveMissing(rows,batch,documents,missing,query.model());
+            }
+            double[] scores=new double[documents.length];
+            for(int i=0;i<documents.length;i++)scores[i]=vector.cosine(documents[i]);
+            return batch.collapse(scores);
+        }catch(IOException|InterruptedException|RuntimeException e){
             if(e instanceof InterruptedException)Thread.currentThread().interrupt();
             throw invalid("本机向量服务暂不可用，请稍后重试或使用普通搜索");
         }
+    }
+    private void saveMissing(List<Library.Row> rows,Batch batch,EmbeddingVector[] vectors,BitSet missing,String model){
+        var writes=new ArrayList<EmbeddingStore.Fragment>();
+        var saved=new HashMap<String,BitSet>();
+        for(int i=0;i<rows.size();i++){
+            var passage=EmbeddingStore.Passage.of(rows.get(i));
+            var seen=saved.computeIfAbsent(passage.id(),id->new BitSet());
+            var parts=batch.positions().get(i);
+            // Keep every complete passage, but just one copy of a shared sentence per file.
+            for(int part:parts){
+                if(!missing.get(part)||(part!=parts.get(0)&&seen.get(part)))continue;
+                writes.add(new EmbeddingStore.Fragment(passage,batch.passages().get(part),vectors[part]));
+                seen.set(part);
+            }
+        }
+        store.save(model,writes);
     }
     static List<Match> matches(List<Library.Row> rows,double[] scores){
         Map<String,Match> best=new LinkedHashMap<>();

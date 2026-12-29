@@ -1,5 +1,6 @@
 package com.teampulse.module.library;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.teampulse.common.exception.*;
 import com.teampulse.security.SecurityUtils;
 import jakarta.validation.Valid;
@@ -25,7 +26,12 @@ public class Library {
     record Edit(String name,String parent,String category){}
     record PathSegment(String id,String name){}
     record FolderRequest(List<PathSegment> expectedPath){}
-    record Row(String id,String name,String category,int revision,int seq,String locator,String body,List<String> entities){}
+    record Row(String id,String name,String category,int revision,int seq,String locator,String body,List<String> entities,
+               @JsonIgnore long embeddingEpoch){
+        Row(String id,String name,String category,int revision,int seq,String locator,String body,List<String> entities){
+            this(id,name,category,revision,seq,locator,body,entities,0);
+        }
+    }
     long uid(){return SecurityUtils.currentUserId();}
     List<Space> spaces(){
         var result=new ArrayList<Space>();
@@ -200,6 +206,12 @@ public class Library {
         find(items,id,true);
         if(items.stream().anyMatch(i->i.parent.equals(id)))throw invalid("请先移出目录中的内容");
         db.update("UPDATE library_item SET trash_at=NOW(),trash_slot=id WHERE id=?",id);
+        // Trash/restore keeps the file revision. Retire even in-flight work from before the trash operation.
+        db.update("""
+            UPDATE library_passage SET embedding_epoch=embedding_epoch+1,prewarm_model=NULL,
+                prewarm_failures=0,prewarm_due=NULL WHERE item_id=?
+            """,id);
+        db.update("DELETE FROM library_embedding WHERE item_id=?",id);
     }
     private void snapshot(String id){
         db.update("""
@@ -252,6 +264,7 @@ public class Library {
         String parent=items.stream().anyMatch(i->i.id.equals(entry.parent))?entry.parent:"";
         try{
             db.update("UPDATE library_item SET trash_at=NULL,trash_slot='',parent_id=? WHERE id=?",parent,id);
+            db.update("UPDATE library_passage SET prewarm_due=NOW(6) WHERE item_id=?",id);
         }catch(DuplicateKeyException e){throw invalid("恢复位置已有同名项目，请先重命名或移走该项目");}
     }
     List<List<String>> duplicates(String key){
@@ -396,12 +409,13 @@ public class Library {
         if(ids==null||ids.isEmpty()||ids.size()>60||ids.stream().anyMatch(Objects::isNull))throw invalid("请选择 1 至 60 份文件");
         var args=new ArrayList<Object>();args.add(key);args.addAll(ids);
         String sql="""
-            SELECT f.id,f.name,f.category,f.revision,p.seq,p.locator,p.body,p.entities
+            SELECT f.id,f.name,f.category,f.revision,p.seq,p.locator,p.body,p.entities,p.embedding_epoch
             FROM library_item f JOIN library_passage p ON f.id=p.item_id
             WHERE f.trash_at IS NULL AND f.space_key=? AND f.id IN (
             """+String.join(",",Collections.nCopies(ids.size(),"?"))+") ORDER BY f.name,f.id,p.seq";
         var rows=db.query(sql,(r,n)->new Row(r.getString(1),r.getString(2),r.getString(3),r.getInt(4),
-            r.getInt(5),r.getString(6),r.getString(7),Arrays.stream(r.getString(8).split("\n")).filter(TextIndex::meaningfulEntity).toList()),args.toArray());
+            r.getInt(5),r.getString(6),r.getString(7),Arrays.stream(r.getString(8).split("\n")).filter(TextIndex::meaningfulEntity).toList(),
+            r.getLong(9)),args.toArray());
         if(rows.stream().map(Row::id).distinct().count()!=new HashSet<>(ids).size())throw BizException.of(ErrorCode.NOT_FOUND);
         return rows;
     }
