@@ -1,0 +1,106 @@
+// Run only against the isolated local verification database.
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { chromium } from 'playwright'
+
+const origin='http://127.0.0.1:18993'
+const api=origin+'/api/v1/'
+const tag=randomUUID().slice(0,8)
+const username='relcheck'+tag
+const credentials={username,password:'Session#'+randomUUID()}
+let token=''
+async function post(path,body){
+ const form=body instanceof FormData
+ const response=await fetch(api+path,{
+  method:'POST',headers:{...(form?{}:{'Content-Type':'application/json'}),...(token?{Authorization:'Bearer '+token}:{})},
+  body:form?body:JSON.stringify(body)
+ })
+ assert.equal(response.status,200,path)
+ const result=await response.json()
+ assert.equal(result.code,0,path)
+ return result.data
+}
+await post('auth/register',{...credentials,email:username+'@example.invalid'})
+const login=await post('auth/login',credentials)
+token=login.token
+const base='library/p'+login.userId
+const scheduleTitle='关联日程'+tag, logTitle='关联日志'+tag
+const {scheduleId}=await post('schedule',{title:scheduleTitle,startTime:'2027-02-01T08:00:00',endTime:'2027-02-01T10:00:00'})
+const {worklogId}=await post('worklog',{title:logTitle,content:'仅用于关联检查',logDate:'2026-12-20'})
+console.log('fixture',JSON.stringify({username,userId:login.userId,scheduleId,worklogId}))
+async function upload(name,body){
+ const form=new FormData()
+ form.append('file',new Blob([body]),name)
+ return post(base+'/upload',form)
+}
+const linked=await upload('linked.txt','验收结论是仅引用已关联文档。')
+await upload('other.txt','不应被引用的无关内容。')
+for(const [kind,id] of [['schedule',scheduleId],['worklog',worklogId]]){
+ await post(base+'/'+linked+'/link?kind='+kind+'&target='+id)
+}
+const browser=await chromium.launch({channel:'msedge',headless:true})
+try{
+ const page=await browser.newPage({viewport:{width:1440,height:960}})
+ page.setDefaultTimeout(13000)
+ const errors=[]
+ page.on('pageerror',err=>errors.push(err.message))
+ await page.addInitScript(u=>{
+  localStorage.setItem('tp_token',u.token)
+  localStorage.setItem('tp_user',JSON.stringify(u))
+  localStorage.setItem('preferredPanel','user')
+ },login)
+ const btn=(name,root=page)=>root.getByRole('button',{name,exact:true})
+ async function expectScope(count){
+  await page.getByText('当前 '+count+' 份',{exact:true}).waitFor()
+  assert.equal(await page.locator('.paper button.file').count(),count)
+  assert.equal(await page.locator('.paper').getByText('other.txt',{exact:true}).count(),0)
+  await btn('打开 AI 助手').click()
+  const panel=page.locator('.assistant')
+  const toggle=panel.locator('.scope-toggle:enabled')
+  await toggle.filter({hasText:new RegExp('^'+count+' 份文件')}).waitFor()
+  assert.equal(await panel.getByLabel('选择资料').inputValue(),'selection')
+  await toggle.click()
+  assert.equal(await panel.locator('.paths button').count(),count)
+  if(count)await panel.locator('.paths').getByText('linked.txt',{exact:true}).waitFor()
+  await btn('收起助手',panel).click()
+ }
+ let simulateFailure=true
+ await page.route('**/api/v1/'+base+'/related?*',route=>{
+  if(!simulateFailure)return route.continue()
+  simulateFailure=false
+  return route.fulfill({status:503,json:{code:503,message:'模拟关联列表加载失败'}})
+ })
+ for(const [path,title] of [['schedules/'+scheduleId,scheduleTitle],['worklogs/'+worklogId,logTitle]]){
+  await page.goto(origin+'/u/'+path,{waitUntil:'networkidle'})
+  await btn('查看关联文件').click()
+  await page.getByText('/ 已关联资料',{exact:true}).waitFor()
+  if(title===scheduleTitle){
+   await btn('重新加载关联资料').waitFor()
+   assert(await btn('专题报告').isDisabled())
+   await expectScope(0)
+   await btn('重新加载关联资料').click()
+  }
+  await expectScope(1)
+  await btn('专题报告').click()
+  const response=page.waitForResponse(r=>r.url().endsWith('/'+base+'/generate'))
+  await btn('提取原文').click()
+  assert.deepEqual((await response).request().postDataJSON().ids,[linked])
+  await page.locator('.report-status').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.el-dialog:visible').waitFor({state:'hidden'})
+  const row=page.locator('tr').filter({hasText:'linked.txt'})
+  await row.locator('.el-checkbox').click()
+  await row.getByText('更多操作').click()
+  await page.getByRole('menuitem',{name:'关联日程与日志'}).click()
+  const target=page.locator('.el-dialog p').filter({hasText:title})
+  await btn('解除',target).click()
+  await btn('关联',target).waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.el-dialog:visible').waitFor({state:'hidden'})
+  await expectScope(0)
+  await btn('全部文件').click()
+  await page.getByText('当前 2 份',{exact:true}).waitFor()
+ }
+ assert.deepEqual(errors,[])
+ console.log('PASS related schedule and worklog, load failure and retry, unlink, assistant scope, report IDs, explicit exit')
+}finally{await browser.close()}

@@ -24,6 +24,15 @@ class ReportPlanTest {
         assertTrue(ReportPlan.sections(rows,"项目验收报告").contains("测试与复核"));
         assertEquals(rows.get(1),ReportPlan.select(rows,1,"测试","专题报告").get(0));
     }
+    @Test void commonTopicsMatchGraphIdentityAndCountEachFileOnce(){
+        var variants=List.of(
+            new Library.Row("a","A","设计",1,1,"1","TeamPulse 项目。",List.of("TeamPulse","TEAMPULSE")),
+            new Library.Row("a","A","设计",1,2,"2","teampulse 计划。",List.of("teampulse")),
+            new Library.Row("b","B","报告",1,1,"1","ＴＥＡＭＰＵＬＳＥ 样例。",List.of(" ＴＥＡＭＰＵＬＳＥ ")));
+        var report=ReportPlan.sections(variants,"专题报告");
+        assertTrue(report.contains("TeamPulse · 2 份资料 [1] [3]"),report);
+        assertEquals(1,report.lines().filter(line->line.contains("份资料")).count());
+    }
     @Test void wordOutline() throws Exception {
         var bytes=ReportWriter.render("# 示例\n## 项目范围\n正文\n## 引用原文\n依据");
         try(var doc=new XWPFDocument(new java.io.ByteArrayInputStream(bytes))){

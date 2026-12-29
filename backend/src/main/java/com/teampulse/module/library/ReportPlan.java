@@ -58,9 +58,15 @@ final class ReportPlan {
     static String sections(List<Row> rows,String layout){
         var out=new StringBuilder();
         Map<String,Map<String,Integer>> topics=new LinkedHashMap<>();
+        Map<String,String> labels=new HashMap<>();
         for(int i=0;i<rows.size();i++){
             var r=rows.get(i);
-            for(var entity:r.entities())topics.computeIfAbsent(entity,k->new LinkedHashMap<>()).putIfAbsent(r.id(),i+1);
+            for(var entity:r.entities()){
+                String key=Evidence.entityKey(entity);
+                if(key.isEmpty())continue;
+                labels.putIfAbsent(key,entity.strip());
+                topics.computeIfAbsent(key,k->new LinkedHashMap<>()).putIfAbsent(r.id(),i+1);
+            }
         }
         var shared=topics.entrySet().stream().filter(e->e.getValue().size()>1)
             .sorted(Comparator.comparingInt((Map.Entry<String,Map<String,Integer>> e)->e.getValue().size()).reversed())
@@ -69,7 +75,7 @@ final class ReportPlan {
             out.append("\n\n## 跨文档共同主题\n");
             for(var e:shared){
                 var refs=e.getValue().values().stream().map(i->"["+i+"]").collect(Collectors.joining(" "));
-                out.append("- ").append(e.getKey()).append(" · ").append(e.getValue().size()).append(" 份资料 ").append(refs).append("\n");
+                out.append("- ").append(labels.get(e.getKey())).append(" · ").append(e.getValue().size()).append(" 份资料 ").append(refs).append("\n");
             }
         }
         var used=new HashSet<String>();

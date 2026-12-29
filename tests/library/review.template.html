@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>TeamPulse · 文件分类人工标注</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6fa;color:#18334a;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+main,header>div{max-width:1100px;margin:auto;padding:0 24px}
+header{background:#102f48;color:white}
+header>div,.row,.buttons{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header>div,.row{justify-content:space-between}
+header>div{padding-block:16px}
+header strong{font-size:19px}
+header span{color:#ace6dd;font-size:13px}
+main{padding-bottom:56px}
+h1{font-size:26px;margin:28px 0 4px}
+h2{margin:0;font-size:19px}
+p{margin:6px 0 14px;color:#52697c}
+button,label{font:inherit;cursor:pointer}
+button{border:1px solid #c2d0db;background:white;color:#16425a;padding:8px 15px;border-radius:8px;min-height:42px}
+button:enabled:hover{background:#e6f6f4;border-color:#147970;color:#105848}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,label:focus-within{outline:3px solid #138397;outline-offset:2px}
+.primary{background:#08766c;border-color:#08766c;color:white;font-weight:600}
+.panel{border-radius:14px;border:1px solid #d9e4ec;background:white;padding:22px;margin-top:18px;min-width:0}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 266px;gap:16px;align-items:start}
+progress{accent-color:#08766c;width:100%;height:10px}
+article{font-size:17px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f7fa;border-left:3px solid #138779;padding:18px;margin:16px 0;min-height:128px;max-height:44vh;overflow:auto}
+fieldset{border:0;margin:0;padding:0}
+legend{font-weight:600;color:#132e46;margin-bottom:10px}
+#choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#choices label{border:1px solid #ccdae4;border-radius:8px;padding:11px 0;display:flex;align-items:center;justify-content:center;gap:7px}
+input{accent-color:#08766c;margin:0;width:16px;height:16px}
+#choices label:has(:checked){background:#e4f6f1;color:#075c52;border-color:#08766c;font-weight:600}
+.foot{margin-top:22px;padding-top:18px;border-top:1px solid #dde5ed}
+#numbers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:15px 0}
+#numbers button{padding:5px 0;font-variant-numeric:tabular-nums}
+#numbers .done{background:#ddf2ec;color:#105e54;border-color:#a2d8cb}
+#numbers .flag{background:#fff0d1;color:#8b4b00;border-color:#f0cd88}
+#numbers [aria-current=true]{outline:2px solid #163953;outline-offset:1px;font-weight:bold}
+small,#state{font-size:13px;color:#52697c}
+#flag[aria-pressed=true]{background:#fff0d1;color:#844400;border-color:#eac175}
+#submit{width:100%;margin-top:12px}
+dialog{max-width:min(420px,94vw);border:0;border-radius:14px;color:#18334a;padding:24px}
+dialog::backdrop{background:#12304365}
+.table{overflow-x:auto;margin:10px 0 16px}
+table{border-collapse:collapse;min-width:100%;font-size:14px}
+th,td{text-align:left;padding:11px 13px;border-bottom:1px solid #dfe7ed;white-space:nowrap}
+th{background:#eef4f8}
+.different{background:#fff1d7;color:#844400}
+details{margin:12px 0}
+summary{cursor:pointer}
+#report{margin-top:20px}
+@media(max-width:860px){.grid{grid-template-columns:1fr;gap:0}#numbers{grid-template-columns:repeat(8,minmax(0,1fr))}}
+@media(max-width:600px){main,header>div{padding-inline:12px}.panel{padding:14px}#choices{grid-template-columns:1fr 1fr}#numbers{grid-template-columns:repeat(5,minmax(0,1fr))}button{padding:7px 11px}h1{font-size:22px}.buttons{gap:6px}article{font-size:16px}}
+</style>
+</head>
+<body>
+<header><div><strong>TeamPulse</strong><span>本机离线评测 · 不上传数据</span></div></header>
+<main>
+<h1>文件分类人工标注</h1>
+<section id="study">
+ <p>请阅读正文，根据主要用途选一个类别。无法归入其他七类时选择“其他资料”。可标记待复查，也可点击编号修改。刷新或关闭页面会丢失本次进度。</p>
+ <div class="grid">
+  <section class="panel">
+   <div class="row"><h2 id="current"></h2><button id="flag" aria-pressed="false">标为待复查</button></div>
+   <article id="passage" tabindex="0" aria-label="文件正文"></article>
+   <fieldset><legend>这份资料主要属于哪一类？</legend><div id="choices"></div></fieldset>
+   <div class="row foot"><div class="buttons"><button id="prev">上一份</button><button id="next">下一份</button></div><button id="pending">下一个未完成项</button></div>
+  </section>
+  <aside class="panel">
+   <h2 id="progress"></h2>
+   <progress id="bar" aria-label="已标注份数"></progress>
+   <small>白色为未标注，绿色为已标注，橙色为待复查。深色框表示当前资料。</small>
+   <nav id="numbers" aria-label="跳转到资料"></nav>
+   <div id="state" role="status"></div>
+   <button class="primary" id="submit" disabled>提交并查看结果</button>
+  </aside>
+ </div>
+</section>
+<dialog id="confirm"><h2>确认提交本次标注？</h2><p>提交后将锁定本次选择并显示评测结果。可以返回继续核对。</p><div class="buttons"><button id="cancel">返回核对</button><button id="finish" class="primary">确认提交</button></div></dialog>
+<section id="report" hidden>
+ <div class="row"><h2 tabindex="-1" id="finished"></h2><button class="primary" id="download">导出人工标注 JSON</button></div>
+ <div class="panel">
+  <h2>分类结果对比</h2>
+  <p>以本次人工选择为参照。补充分支仅在规则判为“其他资料”时采用模型建议，其余保留规则结果。无效建议计为未命中。</p>
+  <div class="table"><table><thead><tr><th>方法</th><th>命中数</th><th>准确率</th><th>宏 F1</th></tr></thead><tbody id="summary"></tbody></table></div>
+  <small>准确率为命中份数除以全部份数。宏 F1 取八类 F1 的算术平均值。某类没有人工样本且没有预测结果时，该类 F1 计 0。</small>
+  <details><summary>查看每类样本量与 F1</summary><div class="table"><table><thead><tr><th>类别</th><th>人工标注份数</th><th>规则</th><th>模型</th><th>补充分支</th></tr></thead><tbody id="classes"></tbody></table></div></details>
+ </div>
+ <div class="panel">
+  <h2>逐份复核</h2>
+  <p>浅橙色表示与人工标注不同。点击资料编号查看原文。导出的 JSON 包含匿名编号、正文指纹、人工标注及三种方法的评测结果。</p>
+  <div class="table"><table><thead><tr><th>编号</th><th>人工标注</th><th>规则</th><th>模型</th><th>补充分支</th></tr></thead><tbody id="comparison"></tbody></table></div>
+  <article id="reviewBody" hidden tabindex="-1"></article>
+ </div>
+</section>
+</main>
+<script>
+'use strict'
+const data=/*EMBED_DATA*/
+const {items,labels}=data
+const el=id=>document.getElementById(id)
+const choices=Array(items.length).fill(-1)
+const flags=new Set()
+const order=items.map((_,i)=>i)
+for(let n=order.length-1;n>0;n--){
+ const j=Math.floor(Math.random()*(n+1))
+ const t=order[n];order[n]=order[j];order[j]=t
+}
+let current=0,output=null
+const code=i=>'D'+String(i+1).padStart(2,'0')
+const pending=i=>flags.has(i)||choices[i]===-1
+const radios=labels.map((label,i)=>{
+ const wrapper=document.createElement('label')
+ const input=document.createElement('input')
+ input.type='radio';input.name='category';input.value=i
+ input.onchange=()=>{choices[current]=i;update()}
+ wrapper.append(input,label);el('choices').append(wrapper)
+ return input
+})
+const buttons=items.map((_,i)=>{
+ const b=document.createElement('button')
+ b.textContent=code(i);b.onclick=()=>show(i)
+ el('numbers').append(b)
+ return b
+})
+function update(){
+ const done=choices.filter(v=>v>=0).length
+ el('progress').textContent='已标注 '+done+' / '+items.length
+ el('bar').max=items.length;el('bar').value=done
+ el('state').textContent='未标注 '+(items.length-done)+' 份 · 待复查 '+flags.size+' 份'
+ el('flag').setAttribute('aria-pressed',String(flags.has(current)))
+ el('flag').textContent=flags.has(current)?'完成复查':'标为待复查'
+ buttons.forEach((b,i)=>{
+  const state=flags.has(i)?'待复查':choices[i]>=0?'已标注':'未标注'
+  b.className=flags.has(i)?'flag':choices[i]>=0?'done':''
+  b.setAttribute('aria-current',String(i===current))
+  b.setAttribute('aria-label',code(i)+' '+state)
+ })
+ el('prev').disabled=current===0
+ el('next').disabled=current===items.length-1
+ el('submit').disabled=done!==items.length||flags.size>0
+ el('pending').disabled=!el('submit').disabled
+}
+function show(i){
+ if(i<0||i>=order.length||output)return
+ current=i
+ el('current').textContent='资料 '+code(i)
+ el('passage').textContent=items[order[i]].body
+ el('passage').scrollTop=0
+ radios.forEach((radio,n)=>{radio.checked=choices[i]===n})
+ update()
+}
+el('prev').onclick=()=>show(current-1)
+el('next').onclick=()=>show(current+1)
+el('flag').onclick=()=>{if(flags.has(current))flags.delete(current);else flags.add(current);update()}
+el('pending').onclick=()=>{
+ for(let n=1;n<=order.length;n++){
+  const i=(current+n)%order.length
+  if(pending(i)){show(i);break}
+ }
+}
+el('submit').onclick=()=>el('confirm').showModal()
+el('cancel').onclick=()=>el('confirm').close()
+function metrics(values){
+ const hits=values.filter((v,i)=>v===choices[i]).length
+ const perClass=labels.map((label,i)=>{
+  const actual=choices.filter(v=>v===i).length
+  const predicted=values.filter(v=>v===i).length
+  const tp=values.filter((v,j)=>v===i&&choices[j]===i).length
+  return {label,actual,predicted,tp,f1:(actual+predicted)?2*tp/(actual+predicted):0}
+ })
+ return {hits,accuracy:hits/values.length,macroF1:perClass.reduce((s,v)=>s+v.f1,0)/labels.length,perClass}
+}
+function row(table,values){
+ const tr=document.createElement('tr')
+ for(const value of values){const td=document.createElement('td');td.append(value);tr.append(td)}
+ el(table).append(tr)
+ return tr
+}
+const pct=n=>(n*100).toFixed(2)+'%'
+el('finish').onclick=()=>{
+ if(output||flags.size||choices.includes(-1))return
+ const raw=JSON.parse(atob(data.scores))
+ const predictions=order.map(i=>{
+  const [r,m]=raw[i]
+  return [r,m,r===labels.indexOf('其他资料')&&m>=0?m:r]
+ })
+ const methods=['rule','model','fallback']
+ const scores=methods.map((_,i)=>metrics(predictions.map(v=>v[i])))
+ const samples=order.map((id,i)=>{
+  const [rule,model,fallback]=predictions[i].map(n=>labels[n]??'无有效建议')
+  return {id:code(i),bodySha256:items[id].fingerprint,human:labels[choices[i]],rule,model,fallback}
+ })
+ output={version:1,submittedAt:new Date().toISOString(),labels,samples,metrics:Object.fromEntries(methods.map((key,i)=>[key,scores[i]]))}
+ el('confirm').close()
+ el('study').hidden=true;el('report').hidden=false
+ el('finished').textContent='已提交 '+samples.length+' 份人工标注'
+ const methodNames=['规则分类','模型分类','规则 + 模型补充']
+ scores.forEach((s,i)=>row('summary',[methodNames[i],s.hits+' / '+samples.length,pct(s.accuracy),pct(s.macroF1)]))
+ labels.forEach((label,i)=>row('classes',[label,scores[0].perClass[i].actual,...scores.map(s=>pct(s.perClass[i].f1))]))
+ samples.forEach((sample,i)=>{
+  const button=document.createElement('button')
+  button.textContent=sample.id
+  button.onclick=()=>{
+   el('reviewBody').textContent='资料 '+sample.id+'\n'+items[order[i]].body
+   el('reviewBody').hidden=false
+   el('reviewBody').focus()
+  }
+  const tr=row('comparison',[button,sample.human,sample.rule,sample.model,sample.fallback])
+  predictions[i].forEach((v,j)=>{if(v!==choices[i])tr.children[j+2].className='different'})
+ })
+ el('finished').focus()
+}
+el('download').onclick=()=>{
+ if(!output)return
+ const a=document.createElement('a')
+ a.download='TeamPulse-人工标注-'+output.submittedAt.replaceAll(':','-')+'.json'
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(output,null,2)],{type:'application/json'}))
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+show(0)
+</script>
+</body>
+</html>

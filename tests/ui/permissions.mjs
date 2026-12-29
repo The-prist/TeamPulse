@@ -79,6 +79,15 @@ async function run(role){
   for(const [path,expected] of Object.entries(paths)){
    errors=[];requests=[]
    await page.goto(origin+path,{waitUntil:'networkidle',timeout:30000})
+   // Vite can become network-idle before Vue Router resolves a lazy route.
+   // Wait for the guarded destination on the original navigation, without a retry.
+   if(path!==expected){
+    await page.waitForURL(url=>url.pathname===expected,{timeout:10000})
+     .catch(()=>errors.push('guard did not reach '+expected+' within 10s'))
+    await page.waitForLoadState('networkidle')
+   }
+   await page.waitForFunction(()=>Boolean(document.querySelector('#app')?.innerText.trim()),null,{timeout:10000})
+    .catch(()=>errors.push('app did not render within 10s'))
    if(path===expected){
     if(path==='/u/attendance'){
      const btn=page.getByRole('button',{name:'申请补卡'})

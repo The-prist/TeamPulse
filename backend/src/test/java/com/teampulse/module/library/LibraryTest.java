@@ -30,6 +30,12 @@ class LibraryTest {
         assertEquals(text,doc.passages().get(0).body()+doc.passages().get(1).body());
         assertEquals("需求分析",doc.category());
     }
+    @Test void blindClassification(){
+        var row=new Library.Row("a","设计文档.docx","会议纪要",2,1,"页1","实验记录正文",List.of());
+        assertEquals("实验记录正文",Synthesis.classifyBody(List.of(row)));
+        assertEquals("学习笔记",Synthesis.classification("分类：学习笔记。"));
+        assertThrows(BizException.class,()->Synthesis.classification("分类：无效的自造类别"));
+    }
     @Test void retrieval(){
         var a=new Library.Row("a","1","计划",1,1,"1","交付批次代号为青岚",List.of("青岚"));
         var b=new Library.Row("b","2","测试",1,1,"1","青岚尚待验收",List.of("青岚"));

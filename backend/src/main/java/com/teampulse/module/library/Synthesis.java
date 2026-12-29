@@ -167,6 +167,19 @@ public class Synthesis {
         }
         return out.toString();
     }
+    static final List<String> LABELS=List.of("需求分析","设计文档","交付记录","测试报告","会议纪要","学习笔记","实验记录","其他资料");
+
+    static String classifyBody(List<Row> rows){
+        // 模型只能看到正文，不能从文件名或已有分类中直接复制预测结果。
+        return rows.stream().map(Row::body).collect(Collectors.joining("\n"));
+    }
+
+    static String classification(String reply){
+        String label=reply.strip().replaceFirst("^分类[：:]\\s*","").replaceFirst("[。.]$","").strip();
+        if(!LABELS.contains(label))throw invalid("模型未给出有效类别，请手动校正分类");
+        return label;
+    }
+
     Answer answer(String key,Request request){
         var rows=library.rows(key,request.ids());
         String query=Objects.toString(request.query(),"").strip();
@@ -176,9 +189,11 @@ public class Synthesis {
             case "ask" -> "请直接摘录答案所在的完整原句。问题："+query;
             case "report" -> "按照类别挑选最能代表主题的原文，形成报告概述。严禁增加资料以外的信息。主题："+query;
             case "summary" -> "按文件归纳主要内容。";
-            case "classify" -> "请根据正文语义只返回一个简短的中文分类名称，不要解释。";
+            case "classify" -> "依据文档正文的主要用途分类。仅从以下类别中选择一个，原样输出类别名，不要解释："+String.join("、",LABELS)+"。";
             default -> throw invalid("请选择任务");
         };
+        boolean classify="classify".equals(request.mode());
+        if(classify&&request.ids().size()!=1)throw invalid("每次请对一份文档提出分类建议");
         boolean report="report".equals(request.mode());
         var scoped=report?ReportPlan.scope(rows,request.anchors()):rows;
         var docs=scoped.stream().collect(Collectors.groupingBy(Row::id,LinkedHashMap::new,Collectors.toList()));
@@ -220,8 +235,10 @@ public class Synthesis {
         }
         String answer=evidence.toString().strip();
         if(request.useModel()){
+            if(classify)answer=classifyBody(selected);
             if(answer.length()>12000)throw invalid("内容超出模型上下文，请减少文件数量");
             answer=clean(complete("资料：\n"+answer+"\n"+task));
+            if(classify)answer=classification(answer);
             if("report".equals(request.mode())||"summary".equals(request.mode()))answer=supported(answer,selected);
         }
         if(ask)answer=Evidence.quote(hits,query,request.useModel()?answer:"");

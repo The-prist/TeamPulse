@@ -1,7 +1,7 @@
 <script setup>
 import FileMark from '@/components/FileMark.vue'
 import SourceContext from '@/components/SourceContext.vue'
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '@/api/http'
@@ -31,7 +31,13 @@ const query=ref(''), result=ref(), graph=ref(true), operation=ref('ask'), scope=
 const url=computed(()=>'/library/'+key.value)
 const folders=computed(()=>files.value.filter(f=>f.kind==='folder'))
 const categories=computed(()=>[...new Set(files.value.map(f=>f.category).filter(Boolean))])
-const included=ref(null)
+// 普通目录不限制 ID。关联入口在请求完成前、失败时都保持空范围。
+const relatedRequest=computed(()=>'target' in route.query
+ ? {space:key.value,kind:route.query.kind,target:route.query.target}:null)
+const relation=shallowRef(null)
+const included=computed(()=>!relatedRequest.value?null:
+ relation.value?.request===relatedRequest.value?relation.value.ids:[])
+const relatedError=ref(false)
 const folderById=computed(()=>new Map(folders.value.map(f=>[f.id,f])))
 const treePath=(id)=>{
   const path=[]
@@ -53,6 +59,13 @@ const path=computed(()=>treePath(parent.value))
 const directory=ref(), hits=ref(new Map()), searching=ref(false), searchError=ref('')
 const deep=ref(true), layout=ref('专题报告'), withActivity=ref(false)
 const batchRows=ref([]), moveBatch=ref(false), reportOutline=ref('')
+const reportSettings=computed(()=>({
+ layout:layout.value,query:query.value.trim(),intro:reportOutline.value.trim(),
+ activity:withActivity.value,model:useModel.value
+}))
+const generatedSettings=ref('')
+const staleReport=computed(()=>operation.value==='report'&&result.value&&
+ generatedSettings.value!==JSON.stringify(reportSettings.value))
 const term=computed(()=>search.value.trim().toLowerCase())
 const fullPath=f=>treePath(f.parent).map(p=>p.name).join(' / ')
 const inScope=f=>f.parent===parent.value||
@@ -122,6 +135,7 @@ async function organize(){
  const changes=batchRows.value.filter(r=>r.take).map(r=>({id:r.id,parent:r.parent,revision:r.revision,category:r.label.trim()}))
  if(!changes.length||changes.some(r=>!r.category))return ElMessage.warning('请勾选文件并补全分类')
  await http.post(url.value+'/organize',{changes,destination:parent.value,move:moveBatch.value})
+ for(const change of changes)pendingLabels.value.delete(change.id)
  panel.value=''
  await refresh()
  ElMessage.success('已整理 '+changes.length+' 份文件')
@@ -158,11 +172,27 @@ async function run(fn){
  finally{busy.value=false;progress.value=''}
 }
 function navigate(id=''){
- parent.value=id;category.value='';search.value='';included.value=null;selected.value=[]
+ parent.value=id;category.value='';search.value='';selected.value=[]
+}
+async function loadRelated(){
+ const request=relatedRequest.value
+ relation.value=null;relatedError.value=false
+ if(!request)return
+ selected.value=[];fileTable.value?.clearSelection()
+ try{
+  const ids=await http.get('/library/'+request.space+'/related',{
+   params:{kind:request.kind,target:request.target},silent:true
+  })
+  if(!Array.isArray(ids))throw Error()
+  if(request===relatedRequest.value)relation.value={request,ids}
+ }catch{
+  if(request===relatedRequest.value)relatedError.value=true
+ }
 }
 async function refresh(){
  selected.value=[]
  files.value=await http.get(url.value)
+ await loadRelated()
 }
 async function start(){
  const data=await http.get('/library')
@@ -185,9 +215,6 @@ async function start(){
 async function changeSpace(){
  navigate();files.value=[];result.value=null;pages.value=[];graphReady.value=false
  await refresh()
- if(route.query.target){
-  included.value=await http.get(url.value+'/related',{params:{kind:route.query.kind,target:route.query.target}})
- }
 }
 onMounted(()=>run(start))
 watch(()=>route.fullPath,()=>{if(route.path==='/u/library')run(start)})
@@ -200,6 +227,17 @@ async function create(){
  await http.post(url.value+'/folder',null,{params:{name,parent:parent.value}});await refresh()
 }
 const semantic=ref(false)
+const pendingLabels=ref(new Map())
+const reviewFiles=computed(()=>documents.value.filter(file=>{
+ const suggestion=pendingLabels.value.get(file.id)
+ return file.editable&&suggestion?.revision===file.revision&&suggestion.category===file.category
+}))
+watch(key,()=>pendingLabels.value.clear())
+function reviewClassification(){
+ moveBatch.value=false
+ batchRows.value=reviewFiles.value.slice(0,60).map(f=>({...f,label:pendingLabels.value.get(f.id).label,take:false}))
+ panel.value='batch'
+}
 async function upload(event){
  const list=Array.from(event.target.files);event.target.value=''
  const failed=[], cache=new Map()
@@ -218,7 +256,13 @@ async function upload(event){
      const suggestion=await http.post(url.value+'/generate',{ids:[id],mode:'classify',useModel:true},{timeout:85000})
      const label=suggestion.text.trim().replace(/^分类[：: ]*/,'').replace(/[。.]$/,'')
      if(!label||label.length>24||/[\n\[\]]/.test(label))throw Error('分类建议过长')
-     await http.put(url.value+'/'+id,{category:label})
+     const source=suggestion.sources[0]
+     if(label!==source.category){
+      if(source.category==='其他资料'){
+       const changes=[{id,parent:parentId,revision:source.revision,category:label}]
+       await http.post(url.value+'/organize',{changes,move:false})
+      }else pendingLabels.value.set(id,{revision:source.revision,category:source.category,label})
+     }
     }catch{ElMessage.warning(file.name+' 已上传，保留本地规则分类')}
    }
   }catch(e){failed.push((file.webkitRelativePath||file.name)+' '+(e.response?.data?.message||e.message))}
@@ -304,6 +348,7 @@ const hasLink=t=>linked.value.some(v=>v.kind===t.kind&&v.target===t.target)
 async function toggle(t){
  const base=url.value+'/'+focus.value.id
  await http.post(base+'/link',null,{params:{kind:t.kind,target:t.target,remove:hasLink(t)}})
+ await loadRelated()
  linked.value=await http.get(base+'/links')
 }
 const matches=ref(null), phrase=ref('')
@@ -342,29 +387,31 @@ async function openTool(op,batch=selectedDocs()){
  else{operation.value=op;panel.value='ai'}
 }
 async function generate(){
- result.value=null
  const report=operation.value==='report'
- const heading=query.value.trim()||layout.value
+ if(!report)result.value=null
+ const settings=reportSettings.value
+ const heading=settings.query||settings.layout
  progress.value=report?'正在整理报告与引用…':'正在分析所选资料…'
- const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,layout:report?layout.value:undefined,anchors:report?anchors.value:undefined,query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:useModel.value},{timeout:140000})
+ const r=await http.post(url.value+'/generate',{ids:scope.value,mode:operation.value,layout:report?settings.layout:undefined,anchors:report?anchors.value:undefined,query:report?heading:query.value,graph:graph.value,hybrid:true,useModel:settings.model},{timeout:140000})
  if(report){
   const headers={'专题报告':'资料范围','项目验收报告':'验收材料与交付范围','课程结课报告':'课程学习范围'}
   const filesUsed=[...new Map(r.sources.map(s=>[s.id,s])).values()]
   const groups=[...new Set(filesUsed.map(f=>f.category))]
   const summary=groups.map(c=>c+' '+filesUsed.filter(f=>f.category===c).length+' 份').join('、')
-  const custom=reportOutline.value.trim()
-  const intro='## '+headers[layout.value]+'\n共 '+filesUsed.length+' 份资料，涵盖 '+summary+'。'
+  const custom=settings.intro
+  const intro='## '+headers[settings.layout]+'\n共 '+filesUsed.length+' 份资料，涵盖 '+summary+'。'
   const coverage='\n本次引用 '+r.sources.length+' 个片段'+(anchors.value?'，从图谱选中的 '+anchors.value.length+' 个片段中提取。':'。')
   r.text='# '+heading+'\n\n'+intro+coverage+(custom?'\n\n'+custom:'')+'\n\n'+r.text.replace(/^# .*\n/,'')
-  if(withActivity.value){
+  if(settings.activity){
    const lines=await http.post(url.value+'/activity',scope.value)
    r.text+='\n\n## 关联日程与工作日志\n'+(lines.join('\n')||'所选文件未关联本人的日程或工作日志。')
   }
+  generatedSettings.value=JSON.stringify(settings)
  }
  result.value=r
 }
 function exportText(){
- save(new Blob([referencedText()],{type:'text/markdown;charset=utf-8'}),labels[operation.value]+'.md')
+ save(new Blob([referencedText()],{type:'text/markdown;charset=utf-8'}),(operation.value==='report'?layout.value:labels[operation.value])+'.md')
 }
 async function applyLabel(){
  const category=await promptName('确认分类',result.value.text.slice(0,60))
@@ -437,6 +484,10 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-dialog>
 
  <section class="paper">
+ <el-alert v-if="reviewFiles.length" :title="'当前范围有 '+reviewFiles.length+' 份文件的模型建议与当前分类不同，已保留原分类。'" type="warning" :closable="false">
+  <el-button link type="primary" @click="reviewClassification">核对分类建议</el-button>
+  <el-button link @click="reviewFiles.forEach(f=>pendingLabels.delete(f.id))">保留原分类</el-button>
+ </el-alert>
  <div class="search-line">
   <el-input class="file-search" maxlength="120" prefix-icon="Search" aria-label="搜索文件" placeholder="查找文件名、分类或正文" clearable v-model="search"/>
   <el-select v-model="category" aria-label="按分类筛选" placeholder="全部分类" clearable class="category-filter">
@@ -448,6 +499,9 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
   </div>
  </div>
  <el-alert v-if="searchError" type="warning" :title="searchError"/>
+ <el-alert v-if="relatedError" type="warning" title="关联资料加载失败，已暂停分析" :closable="false">
+  <el-button link type="primary" @click="run(loadRelated)">重新加载关联资料</el-button>
+ </el-alert>
  <nav class="path" aria-label="文件夹路径">
   <el-button v-if="parent" link icon="Back" aria-label="上一级目录" @click="navigate(path.at(-2)?.id)"/>
   <el-button link @click="included?router.push('/u/library'):navigate()">全部文件</el-button>
@@ -463,8 +517,8 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
    <el-button v-if="selected.length" link @click="fileTable.clearSelection()">清空选择</el-button>
   </div>
   <div class="analysis-actions">
-   <el-button v-for="tool in analysisTools" :key="tool.op" :icon="tool.icon" :disabled="searching" text @click="run(()=>openTool(tool.op))">{{tool.label}}</el-button>
-   <el-button text icon="Collection" :disabled="searching" @click="run(prepareBatch)">批量归类</el-button>
+   <el-button v-for="tool in analysisTools" :key="tool.op" :icon="tool.icon" :disabled="searching||relatedError" text @click="run(()=>openTool(tool.op))">{{tool.label}}</el-button>
+   <el-button text icon="Collection" :disabled="searching||relatedError" @click="run(prepareBatch)">批量归类</el-button>
    <el-button v-if="model && selected.length===1 && selected[0].editable" text icon="PriceTag" @click="useModel=true;run(()=>openTool('classify'))">模型归类</el-button>
   </div>
  </div>
@@ -499,7 +553,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <footer>
   <div class="setting" v-if="model">
    <el-checkbox v-model="semantic">上传时使用模型归类</el-checkbox>
-   <small>{{semantic?'正文片段将发送给 '+model+'，请确认资料已获授权。':'默认按正文关键词归类，可手动校正。'}}</small>
+   <small>{{semantic?'正文片段将发送给 '+model+'，仅自动细分“其他资料”，不同建议请核对。':'默认按正文关键词归类，可手动校正。'}}</small>
   </div>
   <el-button link @click="showHelp=!showHelp" :aria-expanded="showHelp">上传与分析说明</el-button>
   <div class="help" v-if="showHelp">
@@ -520,10 +574,10 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </template>
  <div class="scroll" v-if="panel==='link'"><small>仅列出本空间内你创建的日程和日志</small><p v-for="t in targets" :key="t.kind+t.target"><el-button link type="primary" @click="run(()=>toggle(t))">{{hasLink(t)?'解除':'关联'}}</el-button> {{t.kind==='schedule'?'日程':'日志'}} · {{t.title}}</p><el-empty v-if="!targets.length" description="没有可关联的记录"/></div>
  <template v-if="panel==='batch'">
- <p>已列出可编辑的文件。默认只更新分类，勾选移动后会在当前目录按分类建文件夹。同名冲突时整批取消。</p>
+ <p>只更新已勾选的文件。核对右侧建议后可编辑分类，勾选移动会在当前目录按分类建文件夹。</p>
  <nav><el-checkbox v-model="moveBatch">按分类移动文件</el-checkbox>
  <el-button v-if="model" @click="run(suggestBatch)">逐份请求模型建议</el-button>
- <el-button type="primary" @click="run(organize)">确认整理</el-button></nav>
+ <el-button type="primary" :disabled="!batchRows.some(r=>r.take)" @click="run(organize)">确认整理</el-button></nav>
  <div class="scroll"><div class="batchrow" v-for="r in batchRows" :key="r.id">
  <el-checkbox v-model="r.take"/><div>{{r.name}}<br><small>{{fullPath(r)||'根目录'}} · {{r.category}}</small></div>
  <el-input v-model="r.label" maxlength="60" aria-label="目标分类"/></div></div>
@@ -559,10 +613,11 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </template>
  <el-input v-if="['ask','report'].includes(operation)" v-model="query" :placeholder="operation==='ask'?'输入问题，例如 交付批次的测试结果如何？':'报告主题（可选）'" maxlength="300" @keyup.enter="run(generate)"/>
  <p><el-button type="primary" @click="run(generate)">{{useModel?'生成':'提取原文'}}</el-button>
- <el-button v-if="result" @click="run(exportWord)">导出 Word</el-button>
- <el-button v-if="result&&operation==='report'" @click="run(archive)">保存到当前目录</el-button>
- <el-button v-if="result" @click="exportText">导出 Markdown</el-button>
+ <el-button v-if="result" :disabled="staleReport||busy" @click="run(exportWord)">导出 Word</el-button>
+ <el-button v-if="result&&operation==='report'" :disabled="staleReport||busy" @click="run(archive)">保存到当前目录</el-button>
+ <el-button v-if="result" :disabled="staleReport||busy" @click="exportText">导出 Markdown</el-button>
  <el-button v-if="result&&operation==='classify'" @click="run(applyLabel)">校正并应用分类</el-button></p>
+ <el-alert v-if="staleReport" type="warning" :closable="false" title="报告设置已变更。请重新生成或还原设置后再导出，当前草稿仍保留。"/>
  <template v-if="result"><small>{{result.retrieval}} {{result.engine}} · 内容可直接编辑</small>
  <div v-if="operation==='report'" class="report-status">
   <span>{{new Set(result.sources.map(s=>s.id)).size}} 份来源文件</span>
