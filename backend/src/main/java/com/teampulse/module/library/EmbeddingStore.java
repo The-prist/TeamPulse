@@ -1,5 +1,7 @@
 package com.teampulse.module.library;
 
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Component;
@@ -142,7 +144,18 @@ final class EmbeddingStore {
             stale?new Object[]{model,limit}:new Object[]{limit});
     }
 
-    // Bad inputs/responses have a per-passage budget. An adapter outage never spends it.
+    // JDBC may report MySQL trigger rejections as uncategorized batch exceptions.
+    // Only data errors, constraints and explicit row rejections spend a passage's budget.
+    static boolean rowRejected(DataAccessException error){
+        if(error instanceof DataIntegrityViolationException)return true;
+        if(error.getMostSpecificCause() instanceof SQLException sql){
+            var state=Objects.toString(sql.getSQLState(),"");
+            return state.startsWith("22")||state.startsWith("23")||state.equals("45000");
+        }
+        return false;
+    }
+
+    // A fresh transaction records the attempt even after the vector upsert rolled back.
     void failed(String model,Candidate candidate){
         var row=candidate.passage();
         int failures=candidate.failures()+1;

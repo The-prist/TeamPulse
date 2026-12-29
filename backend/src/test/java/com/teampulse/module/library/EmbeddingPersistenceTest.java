@@ -6,6 +6,9 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.*;
 import org.springframework.mock.env.MockEnvironment;
@@ -218,6 +221,43 @@ class EmbeddingPersistenceTest {
                 assertEquals(18,db.queryForObject("SELECT COUNT(*) FROM library_embedding WHERE model_id=?",Integer.class,server.model));
             }finally{worker.stop();}
         }
+    }
+
+    @Test @ExtendWith(OutputCaptureExtension.class)
+    void rejectedWriteRetiresOneRowWhileTheRestOfItsBatchProgresses(CapturedOutput output) throws Exception {
+        String id=upload("private-rejected\nprivate-success",null);
+        db.update("UPDATE library_passage SET prewarm_due=NOW(6)-INTERVAL 1 DAY WHERE item_id=? AND seq=2",id);
+        db.execute("""
+            CREATE TRIGGER reject_one_vector BEFORE INSERT ON library_embedding FOR EACH ROW
+            BEGIN
+              IF NEW.seq=1 THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='private-trigger-message';
+              END IF;
+            END
+            """);
+        try(var server=new TestEmbeddingServer()){
+            var worker=new EmbeddingPrewarm(server.client(),new EmbeddingStore(db,manager));
+            try{
+                assertEquals(100,worker.nextDelayMillis());
+                assertEquals(List.of(List.of(),List.of("private-rejected"),List.of("private-success")),server.requests);
+                assertEquals(2,db.queryForObject("SELECT seq FROM library_embedding WHERE item_id=?",Integer.class,id));
+                for(int i=0;i<2;i++){
+                    db.update("UPDATE library_passage SET prewarm_due=NOW(6) WHERE item_id=? AND seq=1",id);
+                    assertEquals(100,worker.nextDelayMillis());
+                }
+                db.update("UPDATE library_passage SET prewarm_due=NOW(6) WHERE item_id=? AND seq=1",id);
+                assertEquals(3000,worker.nextDelayMillis());
+                assertEquals(List.of(3,0),db.queryForList(
+                    "SELECT prewarm_failures FROM library_passage WHERE item_id=? ORDER BY seq",Integer.class,id));
+                assertEquals(3,server.requests.stream().filter(t->t.contains("private-rejected")).count());
+                var failure=assertThrows(SemanticSearch.CacheFailure.class,
+                    ()->search(server).search(SPACE,new SemanticSearch.Query(QUESTION,List.of(id))));
+                assertTrue(failure.getMessage().contains("向量缓存读写失败"));
+                assertTrue(output.getAll().contains("rejected cache write"));
+                assertFalse(output.getAll().contains("private-"));
+                assertFalse(output.getAll().contains(id));
+            }finally{worker.stop();}
+        }finally{db.execute("DROP TRIGGER reject_one_vector");}
     }
 
     @Test void distinguishesInterruptedServiceFromOneFailingDocument() throws Exception {

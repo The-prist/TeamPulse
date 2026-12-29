@@ -1,10 +1,16 @@
 package com.teampulse.module.library;
 
+import com.teampulse.common.exception.BizException;
+import com.teampulse.common.exception.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
 import java.io.IOException;
 import java.util.*;
 import static com.teampulse.module.library.TextIndex.invalid;
 
+@Slf4j
 @Service
 final class SemanticSearch {
     static final double MIN_SIMILARITY=0.44;
@@ -21,6 +27,9 @@ final class SemanticSearch {
 
     record Query(String q,List<String> ids){}
     record Match(String id,String locator,String excerpt,int similarity,List<String> entities){}
+    static final class CacheFailure extends BizException {
+        CacheFailure(){super(ErrorCode.INTERNAL_ERROR,"本机向量缓存读写失败，请稍后重试或使用普通搜索");}
+    }
     List<Match> search(String key,Query input){
         String q=Objects.toString(input.q(),"").strip();
         if(q.length()<2||q.length()>120)throw invalid("请输入 2 至 120 字的检索内容");
@@ -96,6 +105,9 @@ final class SemanticSearch {
             double[] scores=new double[documents.length];
             for(int i=0;i<documents.length;i++)scores[i]=vector.cosine(documents[i]);
             return batch.collapse(scores);
+        }catch(DataAccessException|TransactionException failure){
+            log.warn("Library semantic search could not read or write its embedding cache");
+            throw new CacheFailure();
         }catch(IOException|InterruptedException|RuntimeException e){
             if(e instanceof InterruptedException)Thread.currentThread().interrupt();
             throw invalid("本机向量服务暂不可用，请稍后重试或使用普通搜索");

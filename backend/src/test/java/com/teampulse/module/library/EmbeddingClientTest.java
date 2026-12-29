@@ -2,9 +2,16 @@ package com.teampulse.module.library;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.teampulse.common.exception.BizException;
+import com.teampulse.common.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 import java.nio.ByteBuffer;
 import java.util.*;
@@ -80,6 +87,53 @@ class EmbeddingClientTest {
         }
     }
 
+    @Test @ExtendWith(OutputCaptureExtension.class)
+    void storageOutageBacksOffWithoutRetiringAnyPassage(CapturedOutput output) throws Exception {
+        try(var server=new TestEmbeddingServer()){
+            var store=mock(EmbeddingStore.class);
+            var task=new EmbeddingStore.Candidate(new EmbeddingStore.Passage("private-id",1,1,0,"private-body"),0);
+            when(store.pending(eq(MODEL),any(),eq(8))).thenReturn(List.of(task));
+            doThrow(new DataAccessResourceFailureException("private-connection"))
+                .doThrow(new QueryTimeoutException("private-timeout"))
+                .doThrow(new CannotCreateTransactionException("private-transaction"))
+                .doNothing().when(store).save(eq(MODEL),anyList());
+            var worker=new EmbeddingPrewarm(server.client(),store);
+            try{
+                assertEquals(2000,worker.nextDelayMillis());
+                assertEquals(4000,worker.nextDelayMillis());
+                assertEquals(8000,worker.nextDelayMillis());
+                assertEquals(100,worker.nextDelayMillis());
+                verify(store,times(4)).save(eq(MODEL),anyList());
+                verify(store,never()).failed(anyString(),any());
+                assertEquals(1,output.getAll().lines().filter(line->line.contains("cache storage unavailable")).count());
+                assertFalse(output.getAll().contains("private-"));
+            }finally{worker.stop();}
+        }
+    }
+
+    @Test @ExtendWith(OutputCaptureExtension.class)
+    void cacheReadFailureHasItsOwnSearchErrorAndHybridFallback(CapturedOutput output) throws Exception {
+        try(var server=new TestEmbeddingServer()){
+            var library=mock(Library.class);
+            var store=mock(EmbeddingStore.class);
+            var rows=List.of(SemanticSearchTest.row("a",1,"账户口令遗忘后可通过邮箱重新设置。"));
+            var ids=List.of("a");
+            when(library.rows("p1",ids)).thenReturn(rows);
+            when(store.load(eq(rows),any(),eq(MODEL),eq(2))).thenThrow(new DataAccessResourceFailureException("private-sql"));
+            var semantic=new SemanticSearch(library,server.client(),store);
+            var ex=assertThrows(SemanticSearch.CacheFailure.class,
+                ()->semantic.search("p1",new SemanticSearch.Query("账户口令",ids)));
+            assertEquals(ErrorCode.INTERNAL_ERROR,ex.getErrorCode());
+            assertEquals("本机向量缓存读写失败，请稍后重试或使用普通搜索",ex.getMessage());
+            var synthesis=new Synthesis(new ObjectMapper(),library,new MockEnvironment(),semantic);
+            var answer=synthesis.answer("p1",new Synthesis.Request(ids,"ask","账户口令",false,false,true,null,null));
+            assertEquals("向量缓存读写失败，已按关键词检索",answer.retrieval());
+            assertEquals(rows,answer.sources());
+            assertTrue(output.getAll().contains("could not read or write its embedding cache"));
+            assertFalse(output.getAll().contains("private-sql"));
+        }
+    }
+
     @Test void offlineServiceReportsErrorButHybridAskKeepsLexicalEvidence() throws Exception {
         try(var server=new TestEmbeddingServer()){
             server.embed=texts->new Reply(503,"");
@@ -95,7 +149,7 @@ class EmbeddingClientTest {
             var synthesis=new Synthesis(new ObjectMapper(),library,new MockEnvironment(),semantic);
             var answer=synthesis.answer("p1",new Synthesis.Request(ids,"ask","账户口令",false,false,true,null,null));
             assertEquals(rows,answer.sources());
-            assertTrue(answer.retrieval().contains("已按关键词"));
+            assertEquals("向量服务不可用，已按关键词检索",answer.retrieval());
             assertTrue(answer.text().contains("邮箱"));
             assertNull(server.ranked);
             var worker=new EmbeddingPrewarm(client,store);

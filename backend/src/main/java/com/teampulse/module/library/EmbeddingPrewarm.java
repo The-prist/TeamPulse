@@ -1,10 +1,13 @@
 package com.teampulse.module.library;
 
 import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionException;
 
 import java.io.IOException;
 import java.util.List;
@@ -12,6 +15,7 @@ import java.util.concurrent.*;
 
 import static com.teampulse.module.library.EmbeddingStore.*;
 
+@Slf4j
 @Component
 @ConditionalOnProperty(name="LIBRARY_EMBEDDING_PREWARM",havingValue="true",matchIfMissing=true)
 final class EmbeddingPrewarm {
@@ -25,6 +29,7 @@ final class EmbeddingPrewarm {
     });
     private int round;
     private long backoff=1000;
+    private String pausedFor;
 
     EmbeddingPrewarm(EmbeddingClient client,EmbeddingStore store){
         this.client=client;
@@ -56,6 +61,10 @@ final class EmbeddingPrewarm {
                     store.save(model,List.of(new Fragment(passage,passage.body(),result.vectors().get(0))));
                 }catch(EmbeddingClient.InvalidEmbedding rejected){
                     store.failed(model,task);
+                }catch(DataAccessException failure){
+                    if(!rowRejected(failure))throw failure;
+                    store.failed(model,task);
+                    log.warn("Library embedding prewarm recorded a rejected cache write");
                 }catch(IOException unavailable){
                     // A timeout/5xx for one input must not pin the queue. Spend its budget
                     // only if the same adapter can still answer a text-free health probe.
@@ -64,15 +73,28 @@ final class EmbeddingPrewarm {
                 }
             }
             backoff=1000;
+            pausedFor=null;
             return tasks.isEmpty()?3000:100;
         }catch(InterruptedException interrupted){
             Thread.currentThread().interrupt();
             return 1000;
-        }catch(IOException|RuntimeException unavailable){
-            // Never log adapter payloads, SQL parameters, or user text.
-            backoff=Math.min(60000,backoff*2);
-            return backoff;
+        }catch(DataAccessException|TransactionException unavailable){
+            return retry("cache storage unavailable");
+        }catch(IOException unavailable){
+            return retry("adapter unavailable");
+        }catch(RuntimeException unexpected){
+            return retry("unexpected worker failure");
         }
+    }
+
+    private long retry(String reason){
+        // Only fixed categories are safe here. SQL exceptions can include document content.
+        backoff=Math.min(60000,backoff*2);
+        if(!reason.equals(pausedFor)){
+            log.warn("Library embedding prewarm paused ({}), retry in {} ms",reason,backoff);
+            pausedFor=reason;
+        }
+        return backoff;
     }
 
     private List<Candidate> work(String model){

@@ -227,6 +227,7 @@ public class Synthesis {
                 retrieval="关键词与语义联合检索";
                 if(query.length()>120||rows.size()>512)retrieval="超出向量范围，已按关键词检索";
                 else try{vector=semantic.score(query,rows);}
+                catch(SemanticSearch.CacheFailure e){retrieval="向量缓存读写失败，已按关键词检索";}
                 catch(com.teampulse.common.exception.BizException e){retrieval="向量服务不可用，已按关键词检索";}
                 hits=Evidence.retrieve(rows,query,vector,request.graph());
                 selected=hits.stream().map(Evidence.Hit::row).toList();
