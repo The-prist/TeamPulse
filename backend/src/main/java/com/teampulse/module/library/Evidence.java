@@ -4,7 +4,6 @@ import java.text.Normalizer;
 import java.util.*;
 import java.util.stream.Collectors;
 import static com.teampulse.module.library.Library.Row;
-import static com.teampulse.module.library.Synthesis.terms;
 
 final class Evidence {
     record Hit(Row row,String reason,double score,boolean linked,boolean continuation){
@@ -17,6 +16,10 @@ final class Evidence {
     // 与图谱的 canonical 保持一致。仅用于匹配，显示名和引用原文不变。
     static String entityKey(String name){
         return Normalizer.normalize(name,Normalizer.Form.NFKC).strip().toLowerCase(Locale.ROOT);
+    }
+
+    private static Set<String> matchTerms(String text){
+        return Synthesis.terms(entityKey(text));
     }
 
     // 先保留各文件的最高分片段，再按原排序补足。不同文件共享原句时仍保留出处。
@@ -37,14 +40,14 @@ final class Evidence {
 
     static List<Hit> retrieve(List<Row> rows,String query,double[] vector,boolean graph){
         String question=entityKey(query);
-        var words=terms(question);
+        var words=matchTerms(question);
         words.removeAll(FILLER);
         List<Hit> direct=new ArrayList<>();
         List<Hit> partial=new ArrayList<>();
         Set<Row> paraphrases=new HashSet<>();
         for(int i=0;i<rows.size();i++){
             var row=rows.get(i);
-            var common=terms(entityKey(row.body()));
+            var common=matchTerms(row.body());
             common.retainAll(words);
             double sim=vector==null||!Double.isFinite(vector[i])?0:vector[i];
             boolean lexical=!common.isEmpty()&&(common.size()>=2||words.size()<=4||
@@ -88,14 +91,16 @@ final class Evidence {
             if(question.contains(e))detail=detail.replace(e," ");
             else connectors.put(e,new HashSet<>());
         }
-        if(!detail.equals(question)){
-            var focus=terms(detail.replaceAll("项目|平台|系统"," "));
-            focus.retainAll(words);
-            if(!Collections.disjoint(focus,terms(entityKey(lead.body())))){
-                direct.subList(1,direct.size()).removeIf(h->!lead.id().equals(h.row.id())&&!paraphrases.contains(h.row)
-                    && Collections.disjoint(focus,terms(entityKey(h.row.body())))
-                    && h.row.entities().stream().map(Evidence::entityKey).anyMatch(e->entities.contains(e)&&question.contains(e)));
-            }
+        // 先分段再取词，避免把“项目的”末尾两字误作“目的”，也不跨已删除的名称组词。
+        var focus=new HashSet<String>();
+        for(String part:detail.split("项目|平台|系统|文件|相关|情况|有关|资料|文档|[^\\p{L}\\p{N}]+"))
+            focus.addAll(matchTerms(part));
+        focus.retainAll(words);
+        var leadTerms=matchTerms(lead.body());
+        if(!detail.equals(question)&&!Collections.disjoint(focus,leadTerms)){
+            direct.subList(1,direct.size()).removeIf(h->!lead.id().equals(h.row.id())&&!paraphrases.contains(h.row)
+                && Collections.disjoint(focus,matchTerms(h.row.body()))
+                && h.row.entities().stream().map(Evidence::entityKey).anyMatch(e->entities.contains(e)&&question.contains(e)));
         }
         if(connectors.isEmpty())return List.of();
         // 用不同文件数衡量区分度，避免同一文件中的多次提及冲淡专有编号。
@@ -106,9 +111,8 @@ final class Evidence {
                 if(docs!=null)docs.add(row.id());
             }
         }
-        var extra=new HashSet<>(words);
-        extra.removeAll(terms(entityKey(lead.body())));
-        extra.removeAll(Set.of("项目","系统","平台","文件","相关","情况","有关","资料","文档"));
+        var extra=new HashSet<>(focus);
+        extra.removeAll(leadTerms);
         for(int i=1;i<direct.size();i++){
             var hit=direct.get(i);
             if(lead.id().equals(hit.row.id()))continue;
@@ -120,7 +124,7 @@ final class Evidence {
             if(lead.id().equals(hit.row.id()))continue;
             String name=bridge(hit.row,connectors);
             if(name!=null&&connectors.get(entityKey(name)).size()==1
-                    &&!Collections.disjoint(extra,terms(entityKey(hit.row.body()))))
+                    &&!Collections.disjoint(extra,matchTerms(hit.row.body())))
                 direct.add(boost(hit,name,1));
         }
         direct.subList(1,direct.size()).sort(Comparator.comparingDouble(Hit::score).reversed());
@@ -148,14 +152,14 @@ final class Evidence {
         var first=result.get(0);
         var lead=first.row;
         if(first.score<2 || lead.body().length()>120)return;
-        var anchors=terms(lead.body());
+        var anchors=matchTerms(lead.body());
         anchors.removeAll(words);
         anchors.removeAll(FILLER);
         if(anchors.isEmpty())return;
         for(var row:rows){
             if(!lead.id().equals(row.id()) || lead.revision()!=row.revision() || row.seq()!=lead.seq()+1)continue;
             int size=row.body().strip().length();
-            if(size<8 || size>120 || Collections.disjoint(anchors,terms(row.body())))return;
+            if(size<8 || size>120 || Collections.disjoint(anchors,matchTerms(row.body())))return;
             if(result.stream().anyMatch(h->lead.id().equals(h.row.id()) && row.body().strip().equals(h.row.body().strip())))return;
             if(result.size()==limit)result.remove(limit-1);
             result.add(Math.min(3,result.size()),new Hit(row,"与 [1] 同一版本的后续段落",0,false,true));
@@ -165,8 +169,8 @@ final class Evidence {
 
     // Only original sentences may enter the answer. The draft influences ordering, never wording.
     static String quote(List<Hit> hits,String query,String draft){
-        var wanted=terms(query);
-        var suggested=terms(draft);
+        var wanted=matchTerms(query);
+        var suggested=matchTerms(draft);
         var quotes=new ArrayList<String>();
         var context=new ArrayList<String>();
         for(int i=0;i<hits.size()&&quotes.size()<4;i++){
@@ -175,7 +179,7 @@ final class Evidence {
             if(h.linked)continue;
             if(i>0&&!h.continuation){
                 if(h.score<1.8 || h.row.body().strip().length()<6)continue;
-                var shared=terms(h.row.body());
+                var shared=matchTerms(h.row.body());
                 shared.retainAll(wanted);
                 shared.removeAll(FILLER);
                 if(i>1 && shared.size()<2 && h.score<hits.get(0).score*0.5)continue;
@@ -185,7 +189,7 @@ final class Evidence {
             for(String part:h.row.body().split("(?<=[。！？])|\\R")){
                 var sentence=part.strip();
                 if(sentence.isEmpty())continue;
-                var tokens=terms(sentence);
+                var tokens=matchTerms(sentence);
                 int score=0;
                 for(String token:tokens)score+=(wanted.contains(token)?3:0)+(suggested.contains(token)?1:0);
                 if(score>high){best=sentence;high=score;}

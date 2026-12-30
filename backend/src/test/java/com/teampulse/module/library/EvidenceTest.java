@@ -1,10 +1,50 @@
 package com.teampulse.module.library;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EvidenceTest {
+    private static Library.Row parsed(String id,String text){
+        var doc=TextIndex.parse("txt",text.getBytes(StandardCharsets.UTF_8));
+        var p=doc.passages().get(0);
+        return new Library.Row(id,id+".txt",doc.category(),1,1,p.locator(),p.body(),p.entities());
+    }
+    @Test void aBigramAcrossAGenericWordBoundaryIsNotAnAdditionalFact(){
+        var rows=List.of(parsed("a","石湾开工日期见“红枫”。"),parsed("b","“红枫”活动目的是筹款。"));
+        String q="石湾项目的开工日期";
+        var hits=Evidence.retrieve(rows,q,null,true);
+        assertTrue(hits.get(1).linked());
+        assertEquals("石湾开工日期见“红枫”。 [1]",Evidence.quote(hits,q,"筹款"));
+    }
+    @Test void quoteRanksNormalizedSentencesButRetainsOriginalWidthAndCitation(){
+        String first="ＺＥＴＡ 定于三月六日发布。";
+        var rows=List.of(parsed("a",first+"其他事项另行安排。".repeat(15)+"另有交付材料待签收。"));
+        String q="zeta交付日期";
+        var hits=Evidence.retrieve(rows,q,null,true);
+        assertEquals(first+" [1]",Evidence.quote(hits,q,""));
+    }
+    @Test void adjacentContextCanMixCharacterWidths(){
+        var lead=parsed("a","北塘测量使用ＺＥＴＡ。");
+        var next=new Library.Row("a","a.txt","资料",1,2,"第2行","ZETA 读数为三毫米。",List.of("ZETA"));
+        var hits=Evidence.retrieve(List.of(lead,next),"北塘测量",null,true);
+        assertEquals(2,hits.size());
+        assertTrue(hits.get(1).continuation());
+        assertTrue(Evidence.quote(hits,"北塘测量","").contains("ZETA 读数为三毫米。 [2]"));
+    }
+    @Test void normalizedDraftCanDisambiguateTwoEquallyRelevantSentences(){
+        var row=parsed("a","会场入口在北门。"+"其他事项另行安排。".repeat(15)+"会场入口在 C3 区。");
+        var hits=Evidence.retrieve(List.of(row),"会场入口",null,false);
+        assertEquals("会场入口在 C3 区。 [1]",Evidence.quote(hits,"会场入口","Ｃ３"));
+    }
+    @Test void laterSourcesUseTheSameNormalizationWhenCheckingOverlap(){
+        var rows=List.of(parsed("a","KITE 服务开通流程及时间安排。"),
+            parsed("b","服务开通流程已更新。"),parsed("c","ＫＩＴＥ 周五启用。"));
+        String q="KITE 服务开通流程及时间安排";
+        var hits=Evidence.retrieve(rows,q,null,false);
+        assertTrue(Evidence.quote(hits,q,"").contains("ＫＩＴＥ 周五启用。 [3]"));
+    }
     @Test void aGenericWordPlusABridgeIsStillReferenceOnly(){
         var rows=List.of(
             new Library.Row("a","A","资料",1,1,"1","石湾开工日期见红枫。",List.of("红枫")),
@@ -24,15 +64,15 @@ class EvidenceTest {
     }
     @Test void aRareBridgeCanConfirmOneAdditionalKeywordButCannotSupplyAnAnswerByItself(){
         var rows=List.of(
-            new Library.Row("a","A","记录",1,1,"1","南岸货单代号为黑松。",List.of("南岸","黑松")),
-            new Library.Row("b","B","记录",1,1,"1","南岸旧址迁入新园。",List.of("南岸")),
-            new Library.Row("c","C","记录",1,1,"1","黑松的运费已经结清。",List.of("黑松")));
+            parsed("a","“南岸”货单代号为“黑松”。"),
+            parsed("b","“南岸”旧址迁入新园。"),
+            parsed("c","“黑松”的运费已经结清。"));
         String q="南岸货单代号和运费";
         assertFalse(Evidence.quote(Evidence.retrieve(rows,q,null,false),q,"").contains("结清"));
         var hits=Evidence.retrieve(rows,q,null,true);
         assertEquals(List.of("a","c"),hits.stream().map(h->h.row().id()).toList());
         assertTrue(hits.get(1).reason().contains("黑松"));
-        assertTrue(Evidence.quote(hits,q,"").contains("黑松的运费已经结清。 [2]"));
+        assertTrue(Evidence.quote(hits,q,"").contains("“黑松”的运费已经结清。 [2]"));
         var related=Evidence.retrieve(rows,"南岸货单代号",null,true);
         assertTrue(related.get(1).linked());
         assertFalse(Evidence.quote(related,"南岸货单代号","运费已结清").contains("结清"));
