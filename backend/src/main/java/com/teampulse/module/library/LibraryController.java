@@ -32,7 +32,9 @@ public class LibraryController {
     }
     @GetMapping public ApiResponse<?> spaces(){return ok(Map.of("spaces",lib.spaces(),"model",ai.endpoint.isBlank()?"":ai.model));}
     @PostMapping("/chat")
-    public ApiResponse<?> chat(@RequestBody Synthesis.Chat request) {
+    public ApiResponse<?> chat(@RequestBody Synthesis.Chat request,
+            @RequestHeader(value="X-TeamPulse-Model",required=false) String displayedModel) {
+        ai.checkProvider(displayedModel);
         return ok(ai.chat(request));
     }
 
@@ -46,7 +48,9 @@ public class LibraryController {
     @PostMapping("/{key}/{id}/insights")
     @Audited(module="library",action="library.insights")
     public ApiResponse<FileInsights.Result> generateInsights(@PathVariable String key,@PathVariable String id,
-            @Valid @RequestBody FileInsights.Request request){
+            @Valid @RequestBody FileInsights.Request request,
+            @RequestHeader(value="X-TeamPulse-Model",required=false) String displayedModel){
+        if(Boolean.TRUE.equals(request.useModel()))ai.checkProvider(displayedModel);
         return ok(insights.generate(key,id,request));
     }
     @GetMapping("/{key}/duplicates")
@@ -163,10 +167,18 @@ public class LibraryController {
     }
 
     @PostMapping("/plan")
-    public ApiResponse<?> plan(@RequestBody Synthesis.Chat request){return ok(ai.plan(request));}
+    public ApiResponse<?> plan(@RequestBody Synthesis.Chat request,
+            @RequestHeader(value="X-TeamPulse-Model",required=false) String displayedModel){
+        ai.checkProvider(displayedModel);
+        return ok(ai.plan(request));
+    }
 
     @PostMapping("/{key}/passages")
     public ApiResponse<?> passages(@PathVariable String key,@RequestBody List<String> ids){return ok(lib.rows(key,ids));}
     @PostMapping("/{key}/generate")
-    public ApiResponse<?> generate(@PathVariable String key,@RequestBody Synthesis.Request request){return ok(ai.answer(key,request));}
+    public ApiResponse<?> generate(@PathVariable String key,@RequestBody Synthesis.Request request,
+            @RequestHeader(value="X-TeamPulse-Model",required=false) String displayedModel){
+        if(request.useModel())ai.checkProvider(displayedModel);
+        return ok(ai.answer(key,request));
+    }
 }

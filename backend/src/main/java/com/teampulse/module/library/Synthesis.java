@@ -19,14 +19,20 @@ public class Synthesis {
     private final ObjectMapper json;
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
     private final Library library;
-    final String endpoint, token, model;
+    final String endpoint, model;
+    private final String token;
+    private final boolean deepSeek;
     private final SemanticSearch semantic;
     Synthesis(ObjectMapper json,Library library,Environment env,SemanticSearch semantic){
         this.semantic=semantic;
         this.json=json;this.library=library;
-        endpoint=env.getProperty("LIBRARY_LLM_URL","");
-        token=env.getProperty("LIBRARY_LLM_KEY","");
-        model=env.getProperty("LIBRARY_LLM_MODEL","qwen2.5");
+        // The cloud credential must never be forwarded to a configurable or loopback URL.
+        deepSeek="deepseek".equalsIgnoreCase(env.getProperty("LIBRARY_LLM_PROVIDER","").strip());
+        token=env.getProperty(deepSeek?"DEEPSEEK_API_KEY":"LIBRARY_LLM_KEY","").strip();
+        if(deepSeek && (token.isBlank() || token.chars().anyMatch(c->c<33||c>126)))
+            throw new IllegalStateException("DeepSeek 模式需要有效的 DEEPSEEK_API_KEY");
+        endpoint=deepSeek?"https://api.deepseek.com/chat/completions":env.getProperty("LIBRARY_LLM_URL","");
+        model=deepSeek?"deepseek-flash":env.getProperty("LIBRARY_LLM_MODEL","qwen2.5");
     }
     record Request(List<String> ids,String mode,String query,boolean graph,boolean useModel,boolean hybrid,
                    String layout,List<ReportPlan.Anchor> anchors,JsonNode expected){
@@ -82,6 +88,12 @@ public class Synthesis {
     }
     record Chat(String question, String context) {}
 
+    // A tab opened before a provider change must not silently send local work to the cloud.
+    void checkProvider(String displayedModel){
+        if(deepSeek && !model.equals(displayedModel))
+            throw invalid("当前服务已切换到 DeepSeek，请刷新页面，核对模型及发送范围后再试");
+    }
+
     static String chatPrompt(Chat chat) {
         if (chat == null || chat.question() == null || chat.question().isBlank()
                 || chat.question().length() > 1000 || Objects.toString(chat.context(), "").length() > 1600) {
@@ -91,7 +103,8 @@ public class Synthesis {
     }
 
     Map<String,String> chat(Chat chat) {
-        String system = "你是 TeamPulse 中文助手，简明回答问题或起草文本。你不能查询系统数据或执行操作，不得声称已操作。";
+        String system = "你是 TeamPulse 中文助手，简明回答问题或起草文本。你不能查询系统数据或执行操作，不得声称已操作。"
+            +"不要猜测用户的文件、会议或项目事实。缺少依据时请用户切换到「问文件」并选择资料。先前助手的回复不是证据。";
         return Map.of("text", clean(complete(system, chatPrompt(chat))), "engine", model);
     }
 
@@ -125,7 +138,7 @@ public class Synthesis {
         return complete(system,prompt,false);
     }
 
-    private HttpRequest request(String system,String prompt,boolean classify,int maxTokens) throws IOException {
+    HttpRequest request(String system,String prompt,boolean classify,int maxTokens) throws IOException {
         var messages=List.of(Map.of("role","system","content",system),Map.of("role","user","content",prompt));
         URI uri=URI.create(endpoint);
         var b=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(75)).header("Content-Type","application/json");
@@ -133,8 +146,22 @@ public class Synthesis {
         // Other providers keep their normal request and strict reply validation.
         if(classify && "127.0.0.1".equals(uri.getHost()))b.header("X-TeamPulse-Task","classify");
         if(!token.isBlank())b.header("Authorization","Bearer "+token);
-        return b.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
-            Map.of("model",model,"temperature",0,"max_tokens",maxTokens,"messages",messages)))).build();
+        var payload=new LinkedHashMap<String,Object>();
+        payload.put("model",model);
+        payload.put("temperature",0);
+        payload.put("max_tokens",maxTokens);
+        payload.put("messages",messages);
+        // Short structured responses need the entire output budget for the visible answer.
+        if(deepSeek)payload.put("thinking",Map.of("type","disabled"));
+        return b.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build();
+    }
+
+    void checkStatus(int status){
+        if(status==200)return;
+        if(deepSeek && status==401)throw invalid("DeepSeek 身份验证失败，请检查后端密钥");
+        if(deepSeek && status==402)throw invalid("DeepSeek 账户余额不足，可改用原文摘录");
+        if(status==503||status==429)throw invalid("模型服务繁忙，请稍后重试，或使用原文摘录");
+        throw invalid("模型服务请求失败，请稍后重试或使用原文摘录");
     }
 
     String suggestTags(String system,String prompt){
@@ -148,12 +175,14 @@ public class Synthesis {
                     bytes.writeBytes(part);
                 })));
             try{
-                if(pending.get(75,TimeUnit.SECONDS).statusCode()!=200)throw new IllegalStateException();
+                checkStatus(pending.get(75,TimeUnit.SECONDS).statusCode());
                 var content=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .readTree(bytes.toByteArray()).at("/choices/0/message/content");
                 if(!content.isTextual()||content.textValue().isBlank())throw new IllegalStateException();
                 return content.textValue().strip();
             }finally{pending.cancel(true);}
+        }catch(BizException e){
+            throw e;
         }catch(Exception ex){
             if(ex instanceof InterruptedException)Thread.currentThread().interrupt();
             throw invalid("模型服务不可用或返回无效，请稍后重试或改用本地提取");
@@ -164,10 +193,9 @@ public class Synthesis {
         if(endpoint.isBlank())throw invalid("模型尚未配置，请关闭大模型选项或配置服务");
         try{
             var response=http.send(request(system,prompt,classify,900),HttpResponse.BodyHandlers.ofString());
-            if(response.statusCode()==503||response.statusCode()==429)
-                throw invalid("模型服务繁忙，请稍后重试，或使用原文摘录");
+            checkStatus(response.statusCode());
             String content=json.readTree(response.body()).at("/choices/0/message/content").asText("").strip();
-            if(response.statusCode()!=200||content.isEmpty())throw new IllegalStateException();
+            if(content.isEmpty())throw new IllegalStateException();
             return content;
         }catch(BizException e){
             throw e;

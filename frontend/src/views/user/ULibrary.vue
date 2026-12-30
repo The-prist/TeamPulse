@@ -19,7 +19,7 @@ import EvidenceGraph from './EvidenceGraph.vue'
 
 const sessionIssue=ref('')
 const session=librarySession(useAuthStore(),tokenStorage,message=>{sessionIssue.value=message})
-const http=libraryClient(client,session)
+const http=libraryClient(client,session,()=>model.value)
 provide(libraryClientKey,http)
 const libraryRoot=ref(), fileTable=ref(), availableWidth=ref(window.innerWidth), showHelp=ref(false), progress=ref('')
 const narrow=computed(()=>availableWidth.value<690)
@@ -952,6 +952,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <footer>
   <div class="setting" v-if="model">
    <el-checkbox v-model="semantic">上传时使用模型归类</el-checkbox>
+   <small v-if="model==='deepseek-flash'">勾选后将发送文件片段至 DeepSeek 云端</small>
    <HelpTip label="自动归类" text="仅用于快速上传。开启后仅自动细分“其他资料”。若模型与已有分类意见不同，先核对建议，再决定是否更新。带标签上传会单独询问是否使用模型推荐标签。"/>
    <small>{{semantic?'正文片段将发送给 '+model+'，仅自动细分“其他资料”。':'默认按正文关键词归类，可手动校正。'}}</small>
   </div>
@@ -988,6 +989,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </template>
  <div class="scroll" v-if="panel==='link'"><small>仅列出本空间内你创建的日程和日志</small><p v-for="t in targets" :key="t.kind+t.target"><el-button link type="primary" @click="run(()=>toggle(t))">{{hasLink(t)?'解除':'关联'}}</el-button> {{t.kind==='schedule'?'日程':'日志'}} · {{t.title}}</p><el-empty v-if="!targets.length" description="没有可关联的记录"/></div>
  <template v-if="panel==='batch'">
+ <small v-if="model==='deepseek-flash'">请求模型建议会把勾选文件的正文片段逐份发送至 DeepSeek 云端。</small>
  <p>只更新勾选的文件。{{model?'手动填写的分类会保留，可逐项查看和采用模型建议。':'可直接修改目标分类。'}}</p>
  <nav class="batch-options"><el-checkbox v-model="moveBatch">按分类移动文件</el-checkbox>
  <HelpTip label="整理位置" text="默认只改分类，文件仍在原位置。开启后，会在当前目录按目标分类创建文件夹，并将勾选的文件移进去。"/>

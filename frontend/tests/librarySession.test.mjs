@@ -3,6 +3,15 @@ import assert from 'node:assert/strict'
 import { libraryClient, librarySession, LibrarySessionChanged } from '../src/utils/librarySession.js'
 import { folderResolver, uploadGuidedFile, uploadPlan } from '../src/utils/libraryUpload.js'
 
+test('model requests identify the displayed cloud model without sending a credential', () => {
+  let model = 'local'
+  const client = libraryClient({ post: (url,data,opts) => opts.headers }, () => {}, () => model)
+  assert.deepEqual(client.post('/generate',{useModel:true}), {})
+  model = 'deepseek-flash'
+  assert.equal(client.post('/generate',{useModel:false}), undefined)
+  assert.deepEqual(client.post('/insights',{useModel:true}), {'X-TeamPulse-Model':'deepseek-flash'})
+})
+
 function fixture() {
   const auth = { userId:7, token:'synthetic-old' }
   const stored = { ...auth }

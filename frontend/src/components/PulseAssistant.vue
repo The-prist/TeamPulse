@@ -8,7 +8,7 @@ import http, {tokenStorage} from '@/api/http'
 import { libraryScope } from '@/stores/libraryScope'
 import { generationScope, isVersionConflict, LibraryScopeChanged, librarySnapshot, requireSameFiles } from '@/utils/librarySnapshot'
 import { confirmedTagMatches, currentLibraryMatch, exactTagQuery, queryTags, tagIntent } from '@/utils/libraryTags'
-import { libraryClient, libraryClientKey, librarySession } from '@/utils/librarySession'
+import { cloudHeaders, libraryClient, libraryClientKey, librarySession } from '@/utils/librarySession'
 import {command} from './assistantActions'
 import {asksForEvidence, meetingSubject, meetingCandidates, locationEvidence} from '@/utils/assistantEvidence'
 
@@ -208,7 +208,7 @@ provide(libraryClientKey,libraryClient(http,guardSession))
 function valid(){
   try{guardSession();return true}catch{return false}
 }
-const config = ()=>({silent:true,signal:controller.signal,timeout:140000,guardSession})
+const config = ()=>({silent:true,signal:controller.signal,timeout:140000,guardSession,headers:cloudHeaders(model.value)})
 function scroll(){nextTick(()=>{if(feed.value) feed.value.scrollTop=feed.value.scrollHeight})}
 function push(message){
   // 引用记录生成时的路径，确保不同目录的同名文件在导出和归档后仍可区分。
@@ -472,6 +472,7 @@ async function show(){
   if(!plan.value&&!pending.value&&!busy.value)await run('正在连接工作空间',async()=>{
     const data=await http.get('/library',config())
     spaces.value=data.spaces
+    if(model.value!==data.model)reset()
     model.value=data.model
     if(route.path==='/u/library')mode.value='docs'
     await syncScope()
@@ -712,6 +713,9 @@ function send(){
       <button v-for="item in [['chat','对话'],['docs','问文件']]" :key="item[0]" :aria-pressed="mode===item[0]" :disabled="locked" @click="setMode(item[0])">{{item[1]}}</button>
       <small :title="modelLabel">{{modelLabel}}</small>
     </nav>
+    <small v-if="model==='deepseek-flash' && (mode==='chat'||useModel)" class="cloud-note">
+      {{mode==='chat'?'普通对话会将问题和近期对话发给 DeepSeek 云端。':'模型请求会把问题及相关资料片段发给 DeepSeek 云端。'}}
+    </small>
     <div v-if="mode==='docs'&&!plan&&!connecting" class="scope">
       <select v-model="key" aria-label="选择空间" :title="space?.name" :disabled="locked" @change="followingPage=false;run('正在更新文件列表',loadFiles)">
         <option v-for="s in spaces" :key="s.key" :value="s.key">{{s.name}}</option>
@@ -897,6 +901,7 @@ select,.confirm input:not([type=checkbox]){
 label{display:flex;align-items:center;gap:5px;cursor:pointer}
 input[type=checkbox]{margin:0;width:15px;height:15px;accent-color:#087869}
 .feed{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;padding:14px 18px;overflow-wrap:anywhere;background:var(--wash)}
+.cloud-note{padding:6px 14px;color:var(--ink);background:var(--tint);line-height:1.55}
 .intro{padding:5px 3px}
 h2{font-size:18px;line-height:1.5;margin:0;color:var(--ink)}
 p{margin:8px 0 12px;color:var(--tp-text-muted)}
