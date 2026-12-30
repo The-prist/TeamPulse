@@ -2,7 +2,7 @@ import {strict as assert} from 'node:assert'
 import {readFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 const base='http://127.0.0.1:18086',pwd=process.env.STAGE_ADMIN_PASSWORD
-assert(pwd&&pwd.length===64)
+assert(pwd?.trim(),'Missing STAGE_ADMIN_PASSWORD')
 let token,step='start'
 async function api(url,data){
  step=url.split('?')[0]

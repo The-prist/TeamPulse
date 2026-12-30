@@ -4,12 +4,13 @@
 
 ## 首次启动
 
-建议使用 x86-64 Linux 或 Docker Desktop Linux 容器，至少 4 个逻辑 CPU，Docker 可用内存建议超过 4 GiB。使用 Compose V2、Bash、OpenSSL、sha256sum。Windows 可用 Git Bash。检查脚本另需 Node.js 22.12 及以上。操作前进入本目录。
+建议使用 x86-64 Linux 或 Docker Desktop Linux 容器，至少 4 个逻辑 CPU，Docker 可用内存建议超过 4 GiB。使用 Compose V2、Bash、OpenSSL、sha256sum。Windows 使用 Git Bash，Node 检查脚本默认使用 Program Files 下的 Git。检查脚本另需 Node.js 22.12 及以上。操作前进入本目录。
 
 1. 若使用编译包，确认 app.jar 与 dist/index.html 存在。使用源码时先装 JDK 17、Maven 以及 Node.js，在 Docker 正常运行时执行 `bash prepare.sh`，脚本会运行后端测试并构建前端。
 2. 本机已使用以下镜像时无需再下载或生成。在新机器首次准备镜像需要联网，运行以下命令。
 
 ```bash
+source ./local-docker.sh || exit 1
 docker pull mysql:8.0
 docker pull redis:7-alpine
 docker pull nginx:1.27-alpine
@@ -25,6 +26,7 @@ docker build -t teampulse-ai-stage/inference:3.22.5 ./inference
 只允许在可丢弃的独立测试栈操作。下面的测试会写入合成台账与文件。每次切换模式前先停止该项目以免模型进程继续共享旧网络命名空间。停止命令不删除卷。不要附加 -v。
 
 ```bash
+source ./local-docker.sh || exit 1
 docker compose -p teampulse-graduation -f compose.yaml -f models.yaml down
 bash start.sh fallback
 node --env-file=.env check.mjs
@@ -45,3 +47,5 @@ check.mjs 校验单页路由、匿名拒绝、二级目录、上传、标签、�
 ## 资源假设和限制
 
 所有进程绑定同一组逻辑 CPU 0–3，Qwen 配额 2 核，语义服务 1 核。MySQL、Redis、Java、Nginx、Qwen、BGE 各限 768、96、768、64、816、272 MiB，合计 2784 MiB，容器不额外使用交换区。相对 3716 MiB 参考主机保留 932 MiB 给系统及其他进程。Docker Desktop 在另一台主机内核上运行，不能模拟云盘、带宽、历史数据量和其他租户负载。该配置只验证小样本串行演示，不能推出生产并发能力。
+
+OCR 同时最多启动两个识别子进程。PDF 页面渲染和编码发生在申请该许可之前，未验证多用户并发扫描的内存上限。
