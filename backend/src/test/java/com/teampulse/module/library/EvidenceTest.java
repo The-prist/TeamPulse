@@ -6,6 +6,37 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EvidenceTest {
+    @Test void briefDetailIsRetainedEvenWhenSeveralLongerLinesPrecedeIt(){
+        var r=new Library.Row("a","A","记录",1,1,"第1页",
+            "枫浦项目公开汇报会。\n请提前做好准备。\n现场人员请签到。\n提前半小时入场。\n结束后有茶歇。\n地点在东厅。",List.of("枫浦"));
+        String q="枫浦项目公开汇报会地点";
+        assertTrue(Evidence.quote(Evidence.retrieve(List.of(r),q,null,true),q,"").contains("地点在东厅。 [1]"));
+    }
+    @Test void unrelatedBudgetsAndHeadingsRemainInspectableWithoutReplacingTheVenue(){
+        var rows=List.of(
+            new Library.Row("a","A","记录",1,1,"第1页","周会记录\n清河下周举办项目宣讲。\n地点在北楼三层，宣讲时间待定。",List.of()),
+            new Library.Row("b","B","记录",1,1,"第1页","另一部门的项目纪要\n清河同名活动的经费为四百元。",List.of()),
+            parsed("c","清河项目需求讨论"),parsed("d","清河的交付日期为六月。"));
+        String q="清河的项目宣讲地点在哪里";
+        for(boolean graph:new boolean[]{true,false}){
+            var hits=Evidence.retrieve(rows,q,new double[]{.82,.64,.79,.58},graph);
+            assertEquals(4,hits.size());
+            var answer=Evidence.quote(hits,q,"清河同名活动的经费为四百元。");
+            assertTrue(answer.contains("地点在北楼三层，宣讲时间待定。 [1]"));
+            assertFalse(answer.contains("经费")||answer.contains("讨论")||answer.contains("交付")||answer.contains("纪要"));
+        }
+    }
+    @Test void aSharedProjectNameAloneCannotAnswerAMultipartQuestion(){
+        var rows=List.of(parsed("a","风荷项目库管员可按月份查找借阅单。"),
+            parsed("b","风荷项目借阅单由值班员核实。"),
+            parsed("c","风荷项目架构使用分层服务，独立执行写入。"));
+        String q="风荷项目中库管员如何查找借阅单及由谁核实";
+        var hits=Evidence.retrieve(rows,q,new double[]{.84,.80,.61},true);
+        assertEquals(3,hits.size());
+        var answer=Evidence.quote(hits,q,"分层服务");
+        assertTrue(answer.contains("月份")&&answer.contains("值班员"));
+        assertFalse(answer.contains("架构"));
+    }
     private static Library.Row parsed(String id,String text){
         var doc=TextIndex.parse("txt",text.getBytes(StandardCharsets.UTF_8));
         var p=doc.passages().get(0);
@@ -61,6 +92,7 @@ class EvidenceTest {
             new Library.Row("c","C","资料",1,1,"1","西埠项目预算三万元。",List.of("西埠")));
         var hits=Evidence.retrieve(rows,"西埠项目开放时间",new double[]{.88,.74,.12},true);
         assertEquals(List.of("a","b"),hits.stream().map(h->h.row().id()).toList());
+        assertTrue(Evidence.quote(hits,"西埠项目开放时间","").contains("九点"));
     }
     @Test void aRareBridgeCanConfirmOneAdditionalKeywordButCannotSupplyAnAnswerByItself(){
         var rows=List.of(

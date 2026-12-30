@@ -6,9 +6,9 @@ import java.util.stream.Collectors;
 import static com.teampulse.module.library.Library.Row;
 
 final class Evidence {
-    record Hit(Row row,String reason,double score,boolean linked,boolean continuation){
+    record Hit(Row row,String reason,double score,boolean linked,boolean continuation,double similarity){
         Hit(Row row,String reason,double score,boolean linked){
-            this(row,reason,score,linked,false);
+            this(row,reason,score,linked,false,0);
         }
     }
     private static final Set<String> FILLER=Set.of("什么","如何","怎么","哪些","请问","是否","可以","是什","的是","一下","在哪","时候","多少","为何");
@@ -60,7 +60,7 @@ final class Evidence {
             if(sim>=SemanticSearch.MIN_SIMILARITY)reason+=(lexical?" · ":"")+"语义相似度 "+Math.round(sim*100)+"%";
             // 与 SemanticSearch.matches 保留近义候选的最高门槛一致。
             if(graph&&sim>=0.52)paraphrases.add(row);
-            direct.add(new Hit(row,reason,common.size()+Math.max(0,sim)*3,false));
+            direct.add(new Hit(row,reason,common.size()+Math.max(0,sim)*3,false,false,sim));
         }
         direct.sort(Comparator.comparingDouble(Hit::score).reversed());
         if(direct.isEmpty())return direct;
@@ -139,7 +139,7 @@ final class Evidence {
     }
 
     private static Hit boost(Hit hit,String name,int degree){
-        return new Hit(hit.row,hit.reason+" · 与 [1] 共享「"+name+"」",hit.score+1.5/degree,false);
+        return new Hit(hit.row,hit.reason+" · 与 [1] 共享「"+name+"」",hit.score+1.5/degree,false,false,hit.similarity);
     }
 
     private static String bridge(Row row,Map<String,Set<String>> connectors){
@@ -162,16 +162,41 @@ final class Evidence {
             if(size<8 || size>120 || Collections.disjoint(anchors,matchTerms(row.body())))return;
             if(result.stream().anyMatch(h->lead.id().equals(h.row.id()) && row.body().strip().equals(h.row.body().strip())))return;
             if(result.size()==limit)result.remove(limit-1);
-            result.add(Math.min(3,result.size()),new Hit(row,"与 [1] 同一版本的后续段落",0,false,true));
+            result.add(Math.min(3,result.size()),new Hit(row,"与 [1] 同一版本的后续段落",0,false,true,0));
             return;
         }
+    }
+
+    // 项目名只限定范围。概念本身可能是定义和实验的共同依据，不能一并剔除。
+    private static Set<String> answerFocus(List<Hit> hits,String query){
+        if(hits.isEmpty())return Set.of();
+        String q=entityKey(query);
+        String detail=q.replaceFirst("^[\\p{IsHan}]{2,6}?的?(?:项目|系统|平台)","");
+        if(detail.equals(q)){
+            var concepts=List.of(TextIndex.TERMS.split(" "));
+            String subject=hits.stream().filter(h->!h.linked).flatMap(h->h.row.entities().stream())
+                .map(Evidence::entityKey).filter(e->e.matches("[\\p{IsHan}]{2,8}")&&!concepts.contains(e)&&q.startsWith(e))
+                .max(Comparator.comparingInt(String::length)).orElse("");
+            if(subject.isEmpty())return Set.of();
+            detail=q.substring(subject.length());
+        }
+        var focus=matchTerms(detail.replaceFirst("^[的中]",""));
+        focus.removeAll(FILLER);
+        if(Collections.disjoint(focus,matchTerms(hits.get(0).row.body())))return Set.of();
+        return focus;
+    }
+
+    private static boolean heading(String text){
+        return text.strip().matches("[^。！？：，、\\r\\n]{1,24}(?:纪要|笔记|讨论|报告|记录|议程|目录|文档)");
     }
 
     // Only original sentences may enter the answer. The draft influences ordering, never wording.
     static String quote(List<Hit> hits,String query,String draft){
         var wanted=matchTerms(query);
+        var focus=answerFocus(hits,query);
         var suggested=matchTerms(draft);
         var quotes=new ArrayList<String>();
+        var details=new LinkedHashSet<String>();
         var context=new ArrayList<String>();
         for(int i=0;i<hits.size()&&quotes.size()<4;i++){
             var h=hits.get(i);
@@ -182,6 +207,8 @@ final class Evidence {
                 var shared=matchTerms(h.row.body());
                 shared.retainAll(wanted);
                 shared.removeAll(FILLER);
+                // 仅同名的片段仍可查阅。较强的语义命中可以用不同措辞回答。
+                if(heading(h.row.body())||!focus.isEmpty()&&Collections.disjoint(shared,focus)&&h.similarity<0.70)continue;
                 if(i>1 && shared.size()<2 && h.score<hits.get(0).score*0.5)continue;
             }
             String best="";
@@ -189,27 +216,29 @@ final class Evidence {
             for(String part:h.row.body().split("(?<=[。！？])|\\R")){
                 var sentence=part.strip();
                 if(sentence.isEmpty())continue;
+                if(heading(sentence)&&!sentence.equals(h.row.body().strip()))continue;
                 var tokens=matchTerms(sentence);
                 int score=0;
-                for(String token:tokens)score+=(wanted.contains(token)?3:0)+(suggested.contains(token)?1:0);
+                for(String token:tokens)score+=(focus.contains(token)?6:wanted.contains(token)?3:0)+(suggested.contains(token)?1:0);
                 if(score>high){best=sentence;high=score;}
             }
             // 短段落保留上下文。PDF 内换行拆成逐行引用，便于逐字回查。
             if(h.row.body().length()<=120){
                 for(String line:h.row.body().split("\\R")){
-                    if(context.size()>=4&&!line.contains(best))continue;
                     var text=line.strip();
-                    if(text.isEmpty())continue;
+                    if(text.isEmpty()||heading(text)&&!text.equals(h.row.body().strip()))continue;
                     var citation=text+" ["+(i+1)+"]";
                     if(text.contains(best)&&!quotes.contains(citation))quotes.add(citation);
-                    else if(text.length()>=7&&!context.contains(citation))context.add(citation);
+                    else if(text.length()>=4&&!Collections.disjoint(focus,matchTerms(text)))details.add(citation);
+                    else if(context.size()<4&&text.length()>=7&&!context.contains(citation))context.add(citation);
                 }
                 continue;
             }
             if(high==0)best=h.row.body();
             if(!best.isBlank())quotes.add(best+" ["+(i+1)+"]");
         }
-        // 先让每篇直接命中的资料有机会提供依据，再补同段的原文。
+        // 先补充回答问题的细节，再附其他上下文。短地点、日期等也可单独成行。
+        for(var line:details)if(quotes.size()<6&&!quotes.contains(line))quotes.add(line);
         for(var line:context)if(quotes.size()<6&&!quotes.contains(line))quotes.add(line);
         return String.join("\n",quotes);
     }
