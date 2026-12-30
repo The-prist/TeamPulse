@@ -240,6 +240,12 @@ final class Evidence {
         // 先补充回答问题的细节，再附其他上下文。短地点、日期等也可单独成行。
         for(var line:details)if(quotes.size()<6&&!quotes.contains(line))quotes.add(line);
         for(var line:context)if(quotes.size()<6&&!quotes.contains(line))quotes.add(line);
+        // 扫描件中的短指令也可能以“报告”“记录”结尾。仅当没有其他可引用内容时保留首个直接命中的原文行。
+        if(quotes.isEmpty()&&!hits.isEmpty()&&!hits.get(0).linked&&!hits.get(0).continuation){
+            hits.get(0).row.body().lines().map(String::strip).filter(line->!line.isEmpty())
+                .max(Comparator.comparingLong(line->matchTerms(line).stream().filter(wanted::contains).count()))
+                .ifPresent(line->quotes.add(line+" [1]"));
+        }
         return String.join("\n",quotes);
     }
 }

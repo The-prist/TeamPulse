@@ -6,6 +6,16 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EvidenceTest {
+    @Test void headingLikeInstructionsKeepTheMatchingSourceLineWhenNoOtherQuoteSurvives(){
+        String q="请提交测试报告";
+        for(String body:List.of(q+"\n附上验收记录","附上验收记录\n"+q)){
+            var row=new Library.Row("a","A","资料",1,1,"第1页",body,List.of());
+            for(boolean graph:List.of(true,false)){
+                var hits=Evidence.retrieve(List.of(row),q,null,graph);
+                assertEquals(q+" [1]",Evidence.quote(hits,q,"附上验收记录"));
+            }
+        }
+    }
     @Test void briefDetailIsRetainedEvenWhenSeveralLongerLinesPrecedeIt(){
         var r=new Library.Row("a","A","记录",1,1,"第1页",
             "枫浦项目公开汇报会。\n请提前做好准备。\n现场人员请签到。\n提前半小时入场。\n结束后有茶歇。\n地点在东厅。",List.of("枫浦"));

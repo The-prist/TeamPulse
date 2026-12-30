@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
+source ./local-docker.sh
 [[ -s app.jar && -s dist/index.html ]] || { echo '缺少 app.jar 或 dist/index.html，请先编译或解压编译包。' >&2; exit 1; }
 bash init.sh
 files=(-p teampulse-graduation -f compose.yaml)

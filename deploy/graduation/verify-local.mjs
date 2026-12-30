@@ -1,6 +1,7 @@
 // Requires a disposable local-only stack, tests/ui dependencies and Edge.
 import {mkdirSync,existsSync,writeFileSync} from 'node:fs'
 import {spawnSync} from 'node:child_process'
+import {containerId,run} from './local-docker.mjs'
 import {fileURLToPath} from 'node:url'
 import {join,resolve} from 'node:path'
 import assert from 'node:assert/strict'
@@ -11,8 +12,9 @@ const tests=['library/verify-evaluation','library/category-check',
   'ui/grounded-qa','ui/graph-report','ui/classification-review','ui/nested-library',
   'ui/scan-search']
 assert(tests.every(t=>existsSync(join(root,'tests',t+'.mjs'))),'Run from a source checkout')
-const guard=spawnSync('docker',['compose','-p','teampulse-graduation','-f',fileURLToPath(new URL('compose.yaml',import.meta.url)),
- 'exec','-T','backend','sh','-ec',
+const port=run('port',containerId('frontend'),'80/tcp')
+assert.equal(port,'127.0.0.1:18086','Expected the graduation frontend on local port 18086')
+const guard=spawnSync('docker',['exec',containerId('backend'),'sh','-ec',
  'test "$DB_NAME" = tp_qa_graduation && test -z "$LIBRARY_LLM_PROVIDER" && test -z "$DEEPSEEK_API_KEY" && test "$LIBRARY_LLM_URL" = http://127.0.0.1:18992/v1/chat/completions'],
  {windowsHide:true})
 assert.equal(guard.status,0,'Start the local-only stack with models and no cloud provider')
