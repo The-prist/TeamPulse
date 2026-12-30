@@ -68,7 +68,7 @@ public class Synthesis {
         catch(Unavailable failure){
             if(local==null||Thread.currentThread().isInterrupted())throw failure;
             try{return task.apply(local);}
-            catch(Unavailable offline){throw invalid("DeepSeek 和本地模型均不可用，请稍后重试或使用原文摘录");}
+            catch(Unavailable offline){throw invalid("DeepSeek 和本地模型均不可用，请稍后重试或使用本地提取、原文摘录");}
         }
     }
     record Request(List<String> ids,String mode,String query,boolean graph,boolean useModel,boolean hybrid,
@@ -206,7 +206,11 @@ public class Synthesis {
     private int timeout(){return local!=null?20:75;}
 
     String suggestTags(String system,String prompt){
-        return infer(system,prompt,false,160);
+        try{return infer(system,prompt,false,160);}
+        catch(Unavailable offline){
+            // Keep the transport signal so route() can still retry with a local model.
+            throw new Unavailable("模型标签建议暂不可用，请稍后重试或改用本地提取");
+        }
     }
 
     private String complete(String system,String prompt,boolean classify){

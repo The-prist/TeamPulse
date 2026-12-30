@@ -42,10 +42,14 @@ for(const [label,texts] of Object.entries(labels))for(const text of texts){
     assert.deepEqual(answer.sources,[part])
     assert(Object.hasOwn(labels,answer.text))
   }
-  rows.push({expected:label,predicted:answer?.text??'未给出有效类别'})
+  assert(Object.hasOwn(labels,part.category))
+  rows.push({expected:label,rule:part.category,predicted:answer?.text??'未给出有效类别'})
 }
 assert.equal(rows.length,32)
 const matched=rows.filter(r=>r.expected===r.predicted).length
+const ruleMatched=rows.filter(r=>r.expected===r.rule).length
+const assistedMatched=rows.filter(r=>r.expected===(r.rule==='其他资料'&&Object.hasOwn(labels,r.predicted)?r.predicted:r.rule)).length
 if(process.env.TP_EVIDENCE)writeFileSync(join(process.env.TP_EVIDENCE,'category-check.json'),
-  JSON.stringify({matched,n:rows.length,rows},null,2))
+  JSON.stringify({matched,ruleMatched,assistedMatched,n:rows.length,rows},null,2))
 console.log('PASS',rows.length,'revisions with original passages,',matched,'synthetic label matches')
+console.log('Rule hits',ruleMatched,'assisted policy hits',assistedMatched)
