@@ -14,16 +14,42 @@ final class TextIndex {
     record Document(String category, List<Passage> passages) {}
     static BizException invalid(String message) { return BizException.of(ErrorCode.BAD_REQUEST,message); }
 
+    // 文体短语可独立判断用途。一般性线索至少要出现两种，重复用词不累加。
+    private record Purpose(String label,String markers,String clues){
+        int score(String body,String opening){
+            int score=0;
+            for(String marker:(label+" "+markers).split(" ")){
+                if(opening.endsWith(marker))return 8;
+                if(body.contains(marker))score+=3;
+            }
+            for(String clue:clues.split(" "))if(body.contains(clue))score++;
+            return Math.min(7,score);
+        }
+    }
+    private static final List<Purpose> PURPOSES=List.of(
+        new Purpose("测试报告","回归测试 回归记录 测试用例 复测 通过率 冒烟测试 兼容性验证 缺陷单",
+            "测试 用例 预期 实际 失败 通过 缺陷 遗留问题 复现 截断"),
+        new Purpose("会议纪要","周会 例会 会议记录 评审会 沟通纪要 参会人员 出席人",
+            "会议 参会 议题 议程 会上 纪要 主持人 经讨论 决定 召开"),
+        new Purpose("实验记录","实验笔记 实验步骤 实验目的 实验结果 实验报告 对照组 观察到",
+            "实验 试验 测量 对照 记录 读数 分别 不变 平均值 变量"),
+        new Purpose("需求分析","需求 用户希望 希望能 用户故事 业务要求 用例图 验收条件",
+            "业务流程 希望 以便 访谈 需要 反映 作为 我想"),
+        new Purpose("交付记录","交付 上线 发布说明 交接清单 版本发布 已部署 已移交",
+            "迭代 发布 里程碑 移交 接收 签收 签字 部署 安装包"),
+        new Purpose("设计文档","架构 接口设计 数据库设计 系统设计 模块设计 存储方案 技术方案",
+            "模块 队列 线程 缓冲 服务端 控制器 请求 响应 数据表 存储"),
+        new Purpose("学习笔记","课堂 知识点 指的是 是指 复习 学习小结 读书笔记",
+            "笔记 定义 概念 学习 课程 例题"));
+
     static String classify(String s) {
-        String best="其他资料"; int top=0;
-        for(String row:List.of("测试报告 回归 测试用例 复测 缺陷 遗留问题 通过率 截断","会议纪要 周会 会议 参会 会议室 议程 会上 纪要",
-            "实验记录 实验 观察到 实验步骤 实验目的","需求分析 需求 用户希望 业务流程 用例图 用户故事",
-            "交付记录 交付 上线 迭代 发布 里程碑","设计文档 架构 接口设计 数据库设计 系统设计 模块设计",
-            "学习笔记 笔记 概念 课堂 知识点 指的是 是指 定义 复习")){
-            String[] parts=row.split(" ");
-            int n=0;
-            for(int i=1;i<parts.length;i++)if(s.contains(parts[i]))n++;
-            if(n>top){top=n;best=parts[0];}
+        String opening=s.strip().split("[\\r\\n。！？：:]",2)[0].strip();
+        if(opening.length()>40||opening.contains("，")||opening.contains("；"))opening="";
+        String best="其他资料";
+        int top=1;
+        for(var purpose:PURPOSES){
+            int score=purpose.score(s,opening);
+            if(score>top){top=score;best=purpose.label();}
         }
         return best;
     }

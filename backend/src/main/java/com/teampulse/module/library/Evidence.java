@@ -36,54 +36,111 @@ final class Evidence {
     }
 
     static List<Hit> retrieve(List<Row> rows,String query,double[] vector,boolean graph){
-        var words=terms(query);
+        String question=entityKey(query);
+        var words=terms(question);
         words.removeAll(FILLER);
         List<Hit> direct=new ArrayList<>();
+        List<Hit> partial=new ArrayList<>();
+        Set<Row> paraphrases=new HashSet<>();
         for(int i=0;i<rows.size();i++){
             var row=rows.get(i);
-            var common=terms(row.body());
+            var common=terms(entityKey(row.body()));
             common.retainAll(words);
             double sim=vector==null||!Double.isFinite(vector[i])?0:vector[i];
             boolean lexical=!common.isEmpty()&&(common.size()>=2||words.size()<=4||
-                row.entities().stream().anyMatch(query::contains));
-            if(!lexical&&sim<SemanticSearch.MIN_SIMILARITY)continue;
+                row.entities().stream().map(Evidence::entityKey).anyMatch(question::contains));
+            if(!lexical&&sim<SemanticSearch.MIN_SIMILARITY){
+                if(graph&&!common.isEmpty())partial.add(new Hit(row,"关键词匹配",common.size(),false));
+                continue;
+            }
             String reason=lexical?"关键词匹配":"";
             if(sim>=SemanticSearch.MIN_SIMILARITY)reason+=(lexical?" · ":"")+"语义相似度 "+Math.round(sim*100)+"%";
+            // 与 SemanticSearch.matches 保留近义候选的最高门槛一致。
+            if(graph&&sim>=0.52)paraphrases.add(row);
             direct.add(new Hit(row,reason,common.size()+Math.max(0,sim)*3,false));
         }
         direct.sort(Comparator.comparingDouble(Hit::score).reversed());
-        // 只对已经命中检索条件的候选重排，独立关联的片段仍只供查阅。
-        if(graph&&direct.size()>1){
-            var first=direct.get(0);
-            var normalizedQuestion=entityKey(query);
-            var connectors=first.row.entities().stream().map(Evidence::entityKey)
-                .filter(e->!e.isEmpty()&&!normalizedQuestion.contains(e)).collect(Collectors.toSet());
-            for(int i=1;i<direct.size();i++){
-                var h=direct.get(i);
-                if(first.row.id().equals(h.row.id()))continue;
-                var bridge=h.row.entities().stream().filter(e->connectors.contains(entityKey(e))).findFirst();
-                if(bridge.isPresent())direct.set(i,new Hit(h.row,h.reason+" · 与 [1] 共享「"+bridge.get()+"」",h.score+1.5,false));
-            }
-            direct.subList(1,direct.size()).sort(Comparator.comparingDouble(Hit::score).reversed());
-        }
+        if(direct.isEmpty())return direct;
+        var references=graph?expand(rows,direct,partial,paraphrases,question,words):List.<Hit>of();
         int limit=graph?6:8;
         List<Hit> result=diversify(direct,limit);
-        if(!result.isEmpty())addContinuation(result,rows,words,limit);
-        if(!graph||result.isEmpty())return result;
+        addContinuation(result,rows,words,limit);
         var used=result.stream().map(h->h.row.id()).collect(Collectors.toSet());
-        var seed=result.get(0).row.entities().stream().map(Evidence::entityKey)
-                .filter(s->!s.isEmpty()).collect(Collectors.toSet());
         int linked=0;
-        for(var row:rows){
-            if(used.contains(row.id()))continue;
-            var bridge=row.entities().stream().filter(e->seed.contains(entityKey(e))).findFirst();
-            if(bridge.isPresent()){
-                result.add(new Hit(row,"由 [1] 的「"+bridge.get()+"」关联，仅供参考",0,true));
-                used.add(row.id());
-                if(result.size()>=8||++linked>=2)break;
-            }
+        for(var hit:references){
+            if(!used.add(hit.row.id()))continue;
+            result.add(hit);
+            if(++linked>=2)break;
         }
         return result;
+    }
+
+    // 问题中已经出现的名称并非新线索。剥离名称和项目类型后，检查候选是否涉及所问内容。
+    private static List<Hit> expand(List<Row> rows,List<Hit> direct,List<Hit> partial,Set<Row> paraphrases,
+                                    String question,Set<String> words){
+        var lead=direct.get(0).row;
+        var entities=lead.entities().stream().map(Evidence::entityKey).filter(s->!s.isBlank())
+            .distinct().sorted(Comparator.comparingInt(String::length).reversed()).toList();
+        if(entities.isEmpty())return List.of();
+        String detail=question;
+        Map<String,Set<String>> connectors=new HashMap<>();
+        for(String e:entities){
+            if(question.contains(e))detail=detail.replace(e," ");
+            else connectors.put(e,new HashSet<>());
+        }
+        if(!detail.equals(question)){
+            var focus=terms(detail.replaceAll("项目|平台|系统"," "));
+            focus.retainAll(words);
+            if(!Collections.disjoint(focus,terms(entityKey(lead.body())))){
+                direct.subList(1,direct.size()).removeIf(h->!lead.id().equals(h.row.id())&&!paraphrases.contains(h.row)
+                    && Collections.disjoint(focus,terms(entityKey(h.row.body())))
+                    && h.row.entities().stream().map(Evidence::entityKey).anyMatch(e->entities.contains(e)&&question.contains(e)));
+            }
+        }
+        if(connectors.isEmpty())return List.of();
+        // 用不同文件数衡量区分度，避免同一文件中的多次提及冲淡专有编号。
+        for(var row:rows){
+            if(lead.id().equals(row.id()))continue;
+            for(String name:row.entities()){
+                var docs=connectors.get(entityKey(name));
+                if(docs!=null)docs.add(row.id());
+            }
+        }
+        var extra=new HashSet<>(words);
+        extra.removeAll(terms(entityKey(lead.body())));
+        extra.removeAll(Set.of("项目","系统","平台","文件","相关","情况","有关","资料","文档"));
+        for(int i=1;i<direct.size();i++){
+            var hit=direct.get(i);
+            if(lead.id().equals(hit.row.id()))continue;
+            String name=bridge(hit.row,connectors);
+            if(name!=null)direct.set(i,boost(hit,name,connectors.get(entityKey(name)).size()));
+        }
+        // 单个二字词须同时补充首段未命中的信息，且关联实体只指向这一份其他文件。
+        for(var hit:partial){
+            if(lead.id().equals(hit.row.id()))continue;
+            String name=bridge(hit.row,connectors);
+            if(name!=null&&connectors.get(entityKey(name)).size()==1
+                    &&!Collections.disjoint(extra,terms(entityKey(hit.row.body()))))
+                direct.add(boost(hit,name,1));
+        }
+        direct.subList(1,direct.size()).sort(Comparator.comparingDouble(Hit::score).reversed());
+        var references=new ArrayList<Hit>();
+        for(var row:rows){
+            if(lead.id().equals(row.id()))continue;
+            String bridge=bridge(row,connectors);
+            if(bridge!=null&&connectors.get(entityKey(bridge)).size()==1)
+                references.add(new Hit(row,"由 [1] 的「"+bridge+"」关联，仅供参考",0,true));
+        }
+        return references;
+    }
+
+    private static Hit boost(Hit hit,String name,int degree){
+        return new Hit(hit.row,hit.reason+" · 与 [1] 共享「"+name+"」",hit.score+1.5/degree,false);
+    }
+
+    private static String bridge(Row row,Map<String,Set<String>> connectors){
+        return row.entities().stream().filter(e->connectors.containsKey(entityKey(e)))
+            .min(Comparator.comparingInt(e->connectors.get(entityKey(e)).size())).orElse(null);
     }
 
     // Word 中引入主题的短段与观察结果常被拆开。仅补入同版、紧邻且有共同上下文的原文。

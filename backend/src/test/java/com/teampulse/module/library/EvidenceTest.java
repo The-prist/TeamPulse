@@ -5,6 +5,59 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EvidenceTest {
+    @Test void aGenericWordPlusABridgeIsStillReferenceOnly(){
+        var rows=List.of(
+            new Library.Row("a","A","资料",1,1,"1","石湾开工日期见红枫。",List.of("红枫")),
+            new Library.Row("b","B","资料",1,1,"1","红枫项目预算调减。",List.of("红枫")));
+        String q="石湾项目开工日期";
+        var hits=Evidence.retrieve(rows,q,null,true);
+        assertTrue(hits.get(1).linked());
+        assertFalse(Evidence.quote(hits,q,"").contains("预算"));
+    }
+    @Test void subjectFilterPreservesStrongParaphrases(){
+        var rows=List.of(
+            new Library.Row("a","A","资料",1,1,"1","西埠项目开放时间为中午。",List.of("西埠")),
+            new Library.Row("b","B","资料",1,1,"1","西埠项目周末九点就能入场。",List.of("西埠")),
+            new Library.Row("c","C","资料",1,1,"1","西埠项目预算三万元。",List.of("西埠")));
+        var hits=Evidence.retrieve(rows,"西埠项目开放时间",new double[]{.88,.74,.12},true);
+        assertEquals(List.of("a","b"),hits.stream().map(h->h.row().id()).toList());
+    }
+    @Test void aRareBridgeCanConfirmOneAdditionalKeywordButCannotSupplyAnAnswerByItself(){
+        var rows=List.of(
+            new Library.Row("a","A","记录",1,1,"1","南岸货单代号为黑松。",List.of("南岸","黑松")),
+            new Library.Row("b","B","记录",1,1,"1","南岸旧址迁入新园。",List.of("南岸")),
+            new Library.Row("c","C","记录",1,1,"1","黑松的运费已经结清。",List.of("黑松")));
+        String q="南岸货单代号和运费";
+        assertFalse(Evidence.quote(Evidence.retrieve(rows,q,null,false),q,"").contains("结清"));
+        var hits=Evidence.retrieve(rows,q,null,true);
+        assertEquals(List.of("a","c"),hits.stream().map(h->h.row().id()).toList());
+        assertTrue(hits.get(1).reason().contains("黑松"));
+        assertTrue(Evidence.quote(hits,q,"").contains("黑松的运费已经结清。 [2]"));
+        var related=Evidence.retrieve(rows,"南岸货单代号",null,true);
+        assertTrue(related.get(1).linked());
+        assertFalse(Evidence.quote(related,"南岸货单代号","运费已结清").contains("结清"));
+    }
+    @Test void aSharedTopicShouldNotCrowdOutADistinctiveReference(){
+        var rows=List.of(
+            new Library.Row("a","A","资料",1,1,"1","新港备份批次为夏至，归入数据库。",List.of("数据库","夏至")),
+            new Library.Row("b","B","资料",1,1,"1","数据库概述。",List.of("数据库")),
+            new Library.Row("c","C","资料",1,1,"1","数据库维护。",List.of("数据库")),
+            new Library.Row("d","D","资料",1,1,"1","夏至于昨日归档。",List.of("夏至")));
+        var hits=Evidence.retrieve(rows,"新港备份批次",null,true);
+        assertEquals(List.of("a","d"),hits.stream().map(h->h.row().id()).toList());
+        assertTrue(hits.get(1).linked());
+        assertFalse(Evidence.quote(hits,"新港备份批次","").contains("归档"));
+    }
+    @Test void graphCanRetainDifferentFactsAboutTheSameNamedSubject(){
+        var rows=List.of(
+            new Library.Row("a","A","资料",1,1,"1","西埠项目开放时间为中午。",List.of("西埠")),
+            new Library.Row("b","B","资料",1,1,"1","西埠项目预算三万元。",List.of("西埠")),
+            new Library.Row("c","C","资料",1,1,"1","西埠项目地址在市中心。",List.of("西埠")));
+        var hits=Evidence.retrieve(rows,"西埠项目开放时间和地址",null,true);
+        assertEquals(List.of("a","c"),hits.stream().map(h->h.row().id()).toList());
+        assertTrue(Evidence.quote(hits,"西埠项目开放时间和地址","").contains("市中心"));
+        assertEquals(3,Evidence.retrieve(rows,"西埠项目",null,true).size());
+    }
     final List<Library.Row> docs=List.of(
         new Library.Row("1","a","指南",1,1,"段落1","账户口令遗忘后可通过邮箱重新设置。",List.of("青岚")),
         new Library.Row("2","b","日志",1,1,"段落2","本次发布于周一完成。",List.of("青岚")));
