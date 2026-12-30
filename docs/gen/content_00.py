@@ -19,7 +19,7 @@ def build(d):
         "# 终端 2：后端（会自动执行 Flyway 建表 + 创建管理员 + 创建演示设备）\n"
         "cd backend\n"
         "mvn spring-boot:run\n"
-        "# 启动完成后，日志里会打印演示设备的序列号与密钥，复制下来备用\n"
+        "# 启动完成后，在设备管理页重置演示设备密钥，立即保存序列号与密钥\n"
         "\n"
         "# 终端 3：前端\n"
         "cd frontend\n"
@@ -31,7 +31,7 @@ def build(d):
         "没有 Mosquitto 也能跑",
         "本地没装 MQTT broker 时，后端启动日志会告警「MQTT 入站启动失败…30s 后自动重试」，"
         "这是**预期行为**（Web 接口不受影响）。此时用 HTTP 模拟器验证打卡链路：\n"
-        "node device/simulator/http-simulator.mjs --sn TP-ESP32-DEMO --secret <日志里的密钥> --employee E1000\n"
+        "node device/simulator/http-simulator.mjs --sn TP-ESP32-DEMO --secret <重置后显示的密钥> --employee E1000\n"
         "如果想验证完整 MQTT 链路，再启动一个 broker：docker run -d -p 1883:1883 eclipse-mosquitto:2",
         fill="E8F1FF",
     )
