@@ -1,6 +1,8 @@
 package com.teampulse.module.library;
 import com.fasterxml.jackson.databind.*;
 import com.teampulse.common.exception.BizException;
+import com.teampulse.common.exception.ErrorCode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.core.env.Environment;
 import java.io.ByteArrayOutputStream;
@@ -17,13 +19,19 @@ import static com.teampulse.module.library.TextIndex.invalid;
 @Service
 public class Synthesis {
     private final ObjectMapper json;
-    private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
+    private final HttpClient http;
     private final Library library;
     final String endpoint, model;
     private final String token;
     private final boolean deepSeek;
+    private final Synthesis local;
     private final SemanticSearch semantic;
+    @Autowired
     Synthesis(ObjectMapper json,Library library,Environment env,SemanticSearch semantic){
+        this(json,library,env,semantic,HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build());
+    }
+    Synthesis(ObjectMapper json,Library library,Environment env,SemanticSearch semantic,HttpClient http){
+        this.http=http;
         this.semantic=semantic;
         this.json=json;this.library=library;
         // The cloud credential must never be forwarded to a configurable or loopback URL.
@@ -33,6 +41,35 @@ public class Synthesis {
             throw new IllegalStateException("DeepSeek 模式需要有效的 DEEPSEEK_API_KEY");
         endpoint=deepSeek?"https://api.deepseek.com/chat/completions":env.getProperty("LIBRARY_LLM_URL","");
         model=deepSeek?"deepseek-flash":env.getProperty("LIBRARY_LLM_MODEL","qwen2.5");
+        var url=env.getProperty("LIBRARY_LLM_URL","").strip();
+        local=deepSeek && url.matches("http://127[.]0[.]0[.]1:[0-9]{1,5}/(v1/)?chat/completions")
+            ?new Synthesis(this,url,env.getProperty("LIBRARY_LLM_MODEL","qwen2.5-0.5b-instruct").strip()):null;
+    }
+    private Synthesis(Synthesis primary,String endpoint,String model){
+        this.json=primary.json; this.library=primary.library; this.semantic=primary.semantic;
+        this.http=primary.http;
+        this.endpoint=endpoint; this.model=model;
+        this.token=""; this.deepSeek=false; this.local=null;
+        if(model.isBlank()||model.equals(primary.model))throw new IllegalStateException("请配置独立的本地模型名称");
+    }
+
+    String localModel(){return local==null?"":local.model;}
+
+    static final class Unavailable extends BizException {
+        Unavailable(String message){super(ErrorCode.BAD_REQUEST,message);}
+    }
+
+    // Only the inference transport raises Unavailable. Calls perform their own permission
+    // and revision checks, and persist nothing until inference has succeeded.
+    <T> T route(String choice,java.util.function.Function<Synthesis,T> task){
+        if(local!=null && local.model.equals(choice))return task.apply(local);
+        checkProvider(choice);
+        try{return task.apply(this);}
+        catch(Unavailable failure){
+            if(local==null||Thread.currentThread().isInterrupted())throw failure;
+            try{return task.apply(local);}
+            catch(Unavailable offline){throw invalid("DeepSeek 和本地模型均不可用，请稍后重试或使用原文摘录");}
+        }
     }
     record Request(List<String> ids,String mode,String query,boolean graph,boolean useModel,boolean hybrid,
                    String layout,List<ReportPlan.Anchor> anchors,JsonNode expected){
@@ -108,7 +145,7 @@ public class Synthesis {
         return Map.of("text", clean(complete(system, chatPrompt(chat))), "engine", model);
     }
 
-    record Plan(String keyword,String mode,String title,boolean activity,boolean modelPlanned) {}
+    record Plan(String keyword,String mode,String title,boolean activity,boolean modelPlanned,String engine) {}
 
     Plan plan(Chat request){
         String q=request.question();
@@ -124,10 +161,12 @@ public class Synthesis {
                 JsonNode tree=json.readTree(raw.substring(raw.indexOf('{'),raw.lastIndexOf('}')+1));
                 String word=tree.path("keyword").asText("").strip(),task=tree.path("mode").asText("");
                 if(word.length()<=60&&q.contains(word)&&Set.of("report","ask","summary").contains(task))
-                    return new Plan(keyword.isEmpty()?word:keyword,mode.equals("ask")?task:mode,q,withActivity,true);
+                    return new Plan(keyword.isEmpty()?word:keyword,mode.equals("ask")?task:mode,q,withActivity,true,model);
+            }catch(Unavailable failure){
+                if(local!=null)throw failure;
             }catch(Exception ignored){ /* Keep the editable local preview available if the model is offline. */ }
         }
-        return new Plan(keyword,mode,q,withActivity,false);
+        return new Plan(keyword,mode,q,withActivity,false,"本地规则");
     }
 
     private String complete(String prompt){
@@ -141,7 +180,7 @@ public class Synthesis {
     HttpRequest request(String system,String prompt,boolean classify,int maxTokens) throws IOException {
         var messages=List.of(Map.of("role","system","content",system),Map.of("role","user","content",prompt));
         URI uri=URI.create(endpoint);
-        var b=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(75)).header("Content-Type","application/json");
+        var b=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(timeout())).header("Content-Type","application/json");
         // The bundled loopback adapter supports constrained classification.
         // Other providers keep their normal request and strict reply validation.
         if(classify && "127.0.0.1".equals(uri.getHost()))b.header("X-TeamPulse-Task","classify");
@@ -158,24 +197,34 @@ public class Synthesis {
 
     void checkStatus(int status){
         if(status==200)return;
-        if(deepSeek && status==401)throw invalid("DeepSeek 身份验证失败，请检查后端密钥");
-        if(deepSeek && status==402)throw invalid("DeepSeek 账户余额不足，可改用原文摘录");
-        if(status==503||status==429)throw invalid("模型服务繁忙，请稍后重试，或使用原文摘录");
-        throw invalid("模型服务请求失败，请稍后重试或使用原文摘录");
+        if(deepSeek && status==401)throw new Unavailable("DeepSeek 身份验证失败，请检查后端密钥");
+        if(deepSeek && status==402)throw new Unavailable("DeepSeek 账户余额不足，可改用原文摘录");
+        if(status==503||status==429)throw new Unavailable("模型服务繁忙，请稍后重试，或使用原文摘录");
+        throw new Unavailable("模型服务请求失败，请稍后重试或使用原文摘录");
     }
 
+    private int timeout(){return local!=null?20:75;}
+
     String suggestTags(String system,String prompt){
+        return infer(system,prompt,false,160);
+    }
+
+    private String complete(String system,String prompt,boolean classify){
+        return infer(system,prompt,classify,900);
+    }
+
+    private String infer(String system,String prompt,boolean classify,int budget){
         if(endpoint.isBlank()||model.isBlank())throw invalid("模型尚未配置，请改用本地提取");
         try{
             // 限制完整响应（含分块传输），避免模型忽略 max_tokens 或只发响应头后阻塞。
             var bytes=new ByteArrayOutputStream();
-            var pending=http.sendAsync(request(system,prompt,false,160),HttpResponse.BodyHandlers.ofByteArrayConsumer(
+            var pending=http.sendAsync(request(system,prompt,classify,budget),HttpResponse.BodyHandlers.ofByteArrayConsumer(
                 chunk->chunk.ifPresent(part->{
                     if(part.length>65536-bytes.size())throw new IllegalStateException();
                     bytes.writeBytes(part);
                 })));
             try{
-                checkStatus(pending.get(75,TimeUnit.SECONDS).statusCode());
+                checkStatus(pending.get(timeout(),TimeUnit.SECONDS).statusCode());
                 var content=json.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
                     .readTree(bytes.toByteArray()).at("/choices/0/message/content");
                 if(!content.isTextual()||content.textValue().isBlank())throw new IllegalStateException();
@@ -185,23 +234,7 @@ public class Synthesis {
             throw e;
         }catch(Exception ex){
             if(ex instanceof InterruptedException)Thread.currentThread().interrupt();
-            throw invalid("模型服务不可用或返回无效，请稍后重试或改用本地提取");
-        }
-    }
-
-    private String complete(String system, String prompt,boolean classify){
-        if(endpoint.isBlank())throw invalid("模型尚未配置，请关闭大模型选项或配置服务");
-        try{
-            var response=http.send(request(system,prompt,classify,900),HttpResponse.BodyHandlers.ofString());
-            checkStatus(response.statusCode());
-            String content=json.readTree(response.body()).at("/choices/0/message/content").asText("").strip();
-            if(content.isEmpty())throw new IllegalStateException();
-            return content;
-        }catch(BizException e){
-            throw e;
-        }catch(Exception ex){
-            if(ex instanceof InterruptedException)Thread.currentThread().interrupt();
-            throw invalid("模型服务超时或返回无效，请重试或切换为原文摘录");
+            throw new Unavailable("模型服务不可用或返回无效，请稍后重试或改用本地提取");
         }
     }
     // 小模型可能重复输出同一句。保留首次出现的句子和正常段落。

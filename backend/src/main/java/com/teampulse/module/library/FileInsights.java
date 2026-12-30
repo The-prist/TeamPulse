@@ -116,6 +116,10 @@ final class FileInsights {
     }
 
     Result generate(String key,String id,Request request){
+        return generate(key,id,request,model);
+    }
+
+    Result generate(String key,String id,Request request,Synthesis model){
         if(request.revision==null||request.revision<1||request.useModel==null)throw invalid("请选择文件版本和提取方式");
         var source=inTransaction(()->inspect(key,id,request.revision));
         // 模型调用、原文筛选和序列化都在两段短事务之间完成。

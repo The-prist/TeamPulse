@@ -1,5 +1,7 @@
 <script setup>
 import FileMark from '@/components/FileMark.vue'
+import ModelPicker from '@/components/library/ModelPicker.vue'
+import {useLibraryModel} from '@/stores/libraryModel'
 import SourceContext from '@/components/SourceContext.vue'
 import FileTags from '@/components/library/FileTags.vue'
 import TagFilter from '@/components/library/TagFilter.vue'
@@ -42,7 +44,8 @@ const spaces=ref([]), key=ref(''), files=ref([]), selected=ref([]), parent=ref('
 const listReady=ref(false), listIssue=ref('')
 const tagFilters=ref([]), tagFilterOpen=ref(false), tagReview=ref(), guided=ref(), metadataIssue=ref(false)
 const reviewDialog=ref(), uploadDialog=ref()
-const model=ref(''), modelPreference=ref(false), busy=ref(false), picker=ref(), replacement=ref()
+const models=useLibraryModel(),model=computed(()=>models.selected)
+const modelPreference=ref(false), busy=ref(false), picker=ref(), replacement=ref()
 const targets=ref([]), linked=ref([]), focus=ref(), pages=ref([]), panel=ref(''), destination=ref('')
 const query=ref(''), result=ref(), graph=ref(true), operation=ref('ask'), scope=ref([]), graphReady=ref(false)
 const url=computed(()=>'/library/'+key.value)
@@ -399,7 +402,7 @@ async function start(){
   return
  }
  if(!current())return
- spaces.value=data.spaces;model.value=data.model||''
+ spaces.value=data.spaces;models.configure(data)
  const desired=params.team?'t'+params.team:params.space
  const selectedSpace=desired?data.spaces.find(s=>s.key===desired):data.spaces[0]
  if(!selectedSpace){
@@ -532,6 +535,9 @@ const reviewFiles=computed(()=>documents.value.filter(file=>{
  return file.editable&&suggestion?.revision===file.revision&&suggestion.category===file.category
 }))
 watch(key,()=>{pendingLabels.value.clear();semantic.value=false;modelPreference.value=false})
+watch(model,()=>{semantic.value=false;modelPreference.value=false},{flush:'sync'})
+watch(()=>Boolean(busy.value||guided.value||tagReview.value||panel.value),locked=>{models.libraryBusy=locked},{flush:'sync'})
+onBeforeUnmount(()=>{models.libraryBusy=false})
 function reviewClassification(){
  moveBatch.value=false
  batchRows.value=reviewFiles.value.slice(0,60).map(f=>({...f,label:pendingLabels.value.get(f.id).label,suggestion:pendingLabels.value.get(f.id).label,take:false}))
@@ -951,6 +957,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  </el-table>
  <footer>
   <div class="setting" v-if="model">
+   <ModelPicker v-if="models.local"/>
    <el-checkbox v-model="semantic">上传时使用模型归类</el-checkbox>
    <small v-if="model==='deepseek-flash'">勾选后将发送文件片段至 DeepSeek 云端</small>
    <HelpTip label="自动归类" text="仅用于快速上传。开启后仅自动细分“其他资料”。若模型与已有分类意见不同，先核对建议，再决定是否更新。带标签上传会单独询问是否使用模型推荐标签。"/>
@@ -1052,7 +1059,7 @@ onBeforeUnmount(() => window.removeEventListener('tp:assistant-saved', assistant
  <el-button v-if="result" :disabled="staleResult||busy" @click="exportText">导出 Markdown</el-button>
  <el-button v-if="result&&operation==='classify'" :disabled="generationConflict" @click="run(applyLabel)">校正并应用分类</el-button></div>
  <el-alert v-if="staleResult&&!generationConflict" type="warning" :closable="false" :title="(operation==='report'?'报告设置':operation==='ask'?'问题或问答设置':'生成设置')+'已变更。请重新生成或还原设置后再导出，当前草稿仍保留。'"/>
- <template v-if="result"><small>{{result.retrieval}} {{result.engine}} · 内容可直接编辑</small>
+ <template v-if="result"><small>{{result.fallback?'已转本地 · ':''}}{{result.retrieval}} {{result.engine}} · 内容可直接编辑</small>
  <div v-if="operation==='report'" class="report-status">
   <span>{{new Set(result.sources.map(s=>s.id)).size}} 份来源文件</span>
   <span>{{result.sources.length}} 条原文依据</span>

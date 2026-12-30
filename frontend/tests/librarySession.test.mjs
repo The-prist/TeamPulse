@@ -1,15 +1,24 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { libraryClient, librarySession, LibrarySessionChanged } from '../src/utils/librarySession.js'
+import { annotateModelReply, libraryClient, librarySession, LibrarySessionChanged } from '../src/utils/librarySession.js'
 import { folderResolver, uploadGuidedFile, uploadPlan } from '../src/utils/libraryUpload.js'
 
 test('model requests identify the displayed cloud model without sending a credential', () => {
   let model = 'local'
   const client = libraryClient({ post: (url,data,opts) => opts.headers }, () => {}, () => model)
-  assert.deepEqual(client.post('/generate',{useModel:true}), {})
+  assert.deepEqual(client.post('/generate',{useModel:true}), {'X-TeamPulse-Model':'local'})
   model = 'deepseek-flash'
   assert.equal(client.post('/generate',{useModel:false}), undefined)
   assert.deepEqual(client.post('/insights',{useModel:true}), {'X-TeamPulse-Model':'deepseek-flash'})
+})
+
+test('only a completed cloud request served by the backup gets a fallback badge', () => {
+  const actual = { engine:'qwen2.5', text:'OK' }
+  assert.equal(annotateModelReply(actual,'deepseek-flash').fallback,true)
+  assert.equal(annotateModelReply(actual,'qwen2.5'),actual)
+  for (const engine of ['deepseek-flash','无匹配','原文摘录','本地规则']) {
+    assert.equal(annotateModelReply({engine},'deepseek-flash').fallback,undefined)
+  }
 })
 
 function fixture() {

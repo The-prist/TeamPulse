@@ -1,5 +1,7 @@
 <script setup>
 import SourceContext from './SourceContext.vue'
+import ModelPicker from './library/ModelPicker.vue'
+import {useLibraryModel} from '@/stores/libraryModel'
 import { computed, nextTick, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowUp, Document, Folder, Calendar, EditPen, RefreshLeft, Clock, Minus, Download, Check, Search, List, ArrowDown, ArrowRight, Edit, Aim } from '@element-plus/icons-vue'
@@ -91,7 +93,8 @@ function moveByKey(e){
   moveTo(left+by[0]*step,top+by[1]*step)
   rememberPosition()
 }
-const mode = ref(route.path==='/u/library'?'docs':'chat'), model = ref(''), useModel = ref(false)
+const models=useLibraryModel(), model=computed(()=>models.selected)
+const mode = ref(route.path==='/u/library'?'docs':'chat'), useModel = ref(false)
 const spaces = ref([]), key = ref(''), files = ref([]), focus = ref('')
 // Approval to send document excerpts applies only to the currently selected space and model.
 watch([key,model],()=>{useModel.value=false},{flush:'sync'})
@@ -233,7 +236,8 @@ watch([()=>plan.value?.keyword,()=>plan.value?.related],()=>{
   planError.value=mustPreview.value?'检索条件已变更，请重新预览命中资料。':''
 })
 watch([plan,pending],()=>{if(!busy.value)focusEditor()})
-const modelLabel=computed(()=>mode.value==='docs'&&!useModel.value?'原文检索':model.value||'未配置模型')
+watch(locked,value=>{models.assistantBusy=value},{flush:'sync'})
+onBeforeUnmount(()=>{models.assistantBusy=false})
 function taggedDocs(tags){
   return confirmedTagMatches(docs.value,tags)
 }
@@ -472,8 +476,7 @@ async function show(){
   if(!plan.value&&!pending.value&&!busy.value)await run('正在连接工作空间',async()=>{
     const data=await http.get('/library',config())
     spaces.value=data.spaces
-    if(model.value!==data.model)reset()
-    model.value=data.model
+    models.configure(data)
     if(route.path==='/u/library')mode.value='docs'
     await syncScope()
   })
@@ -590,7 +593,7 @@ function send(){
   const q=input.value.trim()
   if(!q||busy.value||pending.value||plan.value||scopeBlocked.value)return
   showScope.value=false
-  const history=messages.value.filter(m=>m.chat).slice(-4).map(m=>m.chat).join('\n').slice(-1600)
+  const history=messages.value.filter(m=>m.chat&&m.engine===model.value).slice(-4).map(m=>m.chat).join('\n').slice(-1600)
   const previous=messages.value.at(-1)
   input.value=''
   push({me:true,text:q})
@@ -711,10 +714,10 @@ function send(){
     </header>
     <nav aria-label="助手模式">
       <button v-for="item in [['chat','对话'],['docs','问文件']]" :key="item[0]" :aria-pressed="mode===item[0]" :disabled="locked" @click="setMode(item[0])">{{item[1]}}</button>
-      <small :title="modelLabel">{{modelLabel}}</small>
+      <ModelPicker/>
     </nav>
     <small v-if="model==='deepseek-flash' && (mode==='chat'||useModel)" class="cloud-note">
-      {{mode==='chat'?'普通对话会将问题和近期对话发给 DeepSeek 云端。':'模型请求会把问题及相关资料片段发给 DeepSeek 云端。'}}
+      {{mode==='chat'?'普通对话会将问题和近期对话发给 DeepSeek 云端。':'模型请求会把问题及相关资料片段发给 DeepSeek 云端。'}}{{models.local?'云端不可用时自动使用本地 Qwen。':''}}
     </small>
     <div v-if="mode==='docs'&&!plan&&!connecting" class="scope">
       <select v-model="key" aria-label="选择空间" :title="space?.name" :disabled="locked" @change="followingPage=false;run('正在更新文件列表',loadFiles)">
@@ -768,7 +771,7 @@ function send(){
           <template v-else>{{f.name}} · 不在当前范围，请重新查找</template>
         </button>
         <div v-if="m.engine||m.route||m.download" class="tools">
-          <small>{{m.retrieval}} {{m.engine}}</small>
+          <small>{{m.fallback?'云端不可用 · 已转本地':m.retrieval}} {{m.engine}}</small>
           <button v-if="m.route" @click="openResult(m.route)">前往查看</button>
           <button v-if="m.savable" :disabled="!!pending||!!plan||!!busy||m.space!==key" @click="saveResult(m)">存到文件空间</button>
           <button v-if="m.download" title="下载 Markdown" aria-label="下载回复" @click="download(m)"><el-icon><Download/></el-icon></button>
@@ -778,6 +781,7 @@ function send(){
     </div>
     <div v-if="plan" class="confirm steps">
       <div class="plan-heading"><b>{{plan.modelPlanned?'模型规划':'任务预览'}}</b>
+        <small v-if="plan.engine">{{plan.fallback?'已转本地 · ':''}}{{plan.engine}}</small>
         <HelpTip label="检索范围" text="只在下方范围内检索。留空使用全部所选文件，输入 #标签 精确筛选，多个标签用空格隔开。标签只限定范围，回复依据原文，不会自动保存。"/>
       </div>
       <div class="scope-name">{{space?.name}} / {{selected && folder?.path ? folder.path + ' / ' : ''}}{{scopeLabel}}（{{docs.length}} 份）</div>
@@ -880,6 +884,7 @@ nav{padding:0 14px;border-bottom:1px solid var(--line)}
 small,label{font-size:12px;color:var(--tp-muted)}
 nav small,.tools small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:1;min-width:0}
 nav small{text-align:right}
+nav :deep(.model-picker){margin-left:auto}
 .scope{display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:6px 8px;padding:12px 16px 6px;border-bottom:1px solid var(--line)}
 select,.confirm input:not([type=checkbox]){
   min-width:0;font:inherit;font-size:13px;background:var(--paper);color:var(--ink);

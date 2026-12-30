@@ -27,7 +27,15 @@ export function librarySession(auth, storage, onChange) {
 
 // Only a function is attached to Axios config. No session data in params or bodies.
 export function cloudHeaders(model) {
-  return model === 'deepseek-flash' ? { 'X-TeamPulse-Model': model } : {}
+  return model ? { 'X-TeamPulse-Model': model } : {}
+}
+
+export function annotateModelReply(data, requested) {
+  if (requested === 'deepseek-flash' && data?.engine && data.engine !== requested &&
+      !['无匹配','原文摘录','本地规则'].includes(data.engine)) {
+    return { ...data, fallback: true }
+  }
+  return data
 }
 
 export function libraryClient(client, guardSession, displayedModel = () => '') {
@@ -43,6 +51,7 @@ export function libraryClient(client, guardSession, displayedModel = () => '') {
     post: (url, data, config) => {
       const opts = options(config)
       if (data?.useModel) opts.headers = { ...opts.headers, ...cloudHeaders(displayedModel()) }
+      if (data?.useModel && displayedModel() === 'deepseek-flash') opts.timeout = Math.max(opts.timeout || 0, 125000)
       return client.post(url, data, opts)
     }
   }

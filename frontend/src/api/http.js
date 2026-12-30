@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { clearRecovered, reportNetError } from '@/utils/netErrors'
-import { LibrarySessionChanged } from '@/utils/librarySession'
+import { annotateModelReply, LibrarySessionChanged } from '@/utils/librarySession'
 
 /**
  * 统一 HTTP 层。
@@ -102,6 +102,11 @@ http.interceptors.response.use(
     }
     if (body.code === 0) {
       clearRecovered(response.config)
+      if (/\/library\/.*(?:chat|plan|generate|insights)$/.test(response.config.url) && response.config.method==='post') {
+        const result = annotateModelReply(body.data, response.config.headers.get('X-TeamPulse-Model'))
+        if (result?.fallback) ElMessage.warning({message:'DeepSeek 暂不可用，本次已使用本地模型',grouping:true})
+        return result
+      }
       return body.data
     }
     const message = body.message || '请求失败'

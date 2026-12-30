@@ -30,12 +30,11 @@ public class LibraryController {
     public ApiResponse<?> semantic(@PathVariable String key,@RequestBody SemanticSearch.Query query){
         return ok(semantic.search(key,query));
     }
-    @GetMapping public ApiResponse<?> spaces(){return ok(Map.of("spaces",lib.spaces(),"model",ai.endpoint.isBlank()?"":ai.model));}
+    @GetMapping public ApiResponse<?> spaces(){return ok(Map.of("spaces",lib.spaces(),"model",ai.endpoint.isBlank()?"":ai.model,"localModel",ai.localModel()));}
     @PostMapping("/chat")
     public ApiResponse<?> chat(@RequestBody Synthesis.Chat request,
             @RequestHeader(value="X-TeamPulse-Model",required=false) String displayedModel) {
-        ai.checkProvider(displayedModel);
-        return ok(ai.chat(request));
+        return ok(ai.route(displayedModel,m->m.chat(request)));
     }
 
     @GetMapping("/{key}") public ApiResponse<?> items(@PathVariable String key){return ok(lib.list(key));}
@@ -50,7 +49,7 @@ public class LibraryController {
     public ApiResponse<FileInsights.Result> generateInsights(@PathVariable String key,@PathVariable String id,
             @Valid @RequestBody FileInsights.Request request,
             @RequestHeader(value="X-TeamPulse-Model",required=false) String displayedModel){
-        if(Boolean.TRUE.equals(request.useModel()))ai.checkProvider(displayedModel);
+        if(Boolean.TRUE.equals(request.useModel()))return ok(ai.route(displayedModel,m->insights.generate(key,id,request,m)));
         return ok(insights.generate(key,id,request));
     }
     @GetMapping("/{key}/duplicates")
@@ -169,8 +168,7 @@ public class LibraryController {
     @PostMapping("/plan")
     public ApiResponse<?> plan(@RequestBody Synthesis.Chat request,
             @RequestHeader(value="X-TeamPulse-Model",required=false) String displayedModel){
-        ai.checkProvider(displayedModel);
-        return ok(ai.plan(request));
+        return ok(ai.route(displayedModel,m->m.plan(request)));
     }
 
     @PostMapping("/{key}/passages")
@@ -178,7 +176,7 @@ public class LibraryController {
     @PostMapping("/{key}/generate")
     public ApiResponse<?> generate(@PathVariable String key,@RequestBody Synthesis.Request request,
             @RequestHeader(value="X-TeamPulse-Model",required=false) String displayedModel){
-        if(request.useModel())ai.checkProvider(displayedModel);
+        if(request.useModel())return ok(ai.route(displayedModel,m->m.answer(key,request)));
         return ok(ai.answer(key,request));
     }
 }
