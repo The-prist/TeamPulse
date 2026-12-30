@@ -42,6 +42,14 @@ async function intercept(page, errors) {
           : weather
         break
       case '/api/v1/public/regions':
+        if (process.env.TP_REGION_SLOW === '1') {
+          if (!page.__triedRegions) {
+            page.__triedRegions = true
+            data = []
+            break
+          }
+          await new Promise(resolve => setTimeout(resolve, 450))
+        }
         data = regions
         break
       case '/api/v1/public/login-guard':
@@ -258,6 +266,14 @@ async function verifyMobile(page) {
   await btn('收起天空预览').tap()
   await btn('更换城市').tap()
   const region = page.locator('.region-dialog .el-cascader input')
+  if (process.env.TP_REGION_SLOW === '1') {
+    await page.getByRole('button', { name:'重新加载', exact:true }).waitFor()
+    assert.equal(await region.count(), 0)
+    assert(await page.locator('.region-dialog').getByRole('button', {name:'确定', exact:true}).isDisabled())
+    await btn('重新加载').tap()
+    await page.getByText('正在加载地区列表…', {exact:true}).waitFor()
+    assert.equal(await region.count(), 0)
+  }
   await region.fill('雁塔区')
   const choice = page.locator('.sky-regions .el-cascader__suggestion-item').filter({ hasText: '雁塔区' }).first()
   await choice.waitFor()

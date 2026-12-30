@@ -145,13 +145,18 @@
 
     <el-dialog v-model="regionOpen" title="选择城市" width="min(420px, 92vw)" align-center append-to-body class="region-dialog">
       <p class="captcha-tip">{{ weatherInfo }}<br />城市偏好只保存在当前浏览器。</p>
-      <el-cascader v-model="regionPath" popper-class="sky-regions" :options="regionOptions" :props="{ expandTrigger: 'click' }"
+      <p v-if="regionLoading" role="status" class="captcha-tip">正在加载地区列表…</p>
+      <div v-else-if="!regionOptions.length" class="region-error" role="alert">
+        地区列表加载失败。
+        <el-button link type="primary" @click="openRegion">重新加载</el-button>
+      </div>
+      <el-cascader v-else v-model="regionPath" popper-class="sky-regions" :options="regionOptions" :props="{ expandTrigger: 'click' }"
         filterable clearable separator=" / " placeholder="省 / 市 / 区" style="width: 100%" />
       <p v-if="sky.error" class="region-error">{{ sky.error }}</p>
       <template #footer>
         <el-button v-if="sky.isManual" link class="sky-reset" :loading="sky.loading" @click="resetRegion">恢复自动定位</el-button>
         <el-button @click="regionOpen = false">取消</el-button>
-        <el-button type="primary" :loading="sky.loading" :disabled="!regionPath?.[1]" @click="applyRegion">确定</el-button>
+        <el-button type="primary" :loading="sky.loading" :disabled="regionLoading || !regionOptions.length || !regionPath?.[1]" @click="applyRegion">确定</el-button>
       </template>
     </el-dialog>
   </main>
@@ -206,6 +211,7 @@ function syncCaps(event) {
 const LoginSky = defineAsyncComponent(() => import('@/components/LoginSky.vue'))
 const sky = useSkyStore()
 const regionOpen = ref(false)
+const regionLoading = ref(false)
 const regionPath = ref([])
 const regionOptions = ref([])
 
@@ -230,10 +236,17 @@ const weatherInfo = computed(() => {
 
 async function openRegion() {
   regionOpen.value = true
-  regionOptions.value = await sky.loadRegions()
-  regionPath.value = sky.manual
-    ? [sky.manual.province, sky.manual.city, sky.manual.district].filter(Boolean)
-    : [sky.province, sky.city, sky.district].filter(Boolean)
+  if (regionLoading.value) return
+  regionLoading.value = true
+  try {
+    // Mount the searchable input only once both options and the initial path
+    // are ready. A late path update would replace text typed on slow networks.
+    regionOptions.value = await sky.loadRegions()
+    const initial = sky.manual || sky
+    regionPath.value = [initial.province, initial.city, initial.district].filter(Boolean)
+  } finally {
+    regionLoading.value = false
+  }
 }
 
 async function applyRegion() {
