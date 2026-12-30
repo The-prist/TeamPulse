@@ -10,6 +10,7 @@ import { generationScope, isVersionConflict, LibraryScopeChanged, librarySnapsho
 import { confirmedTagMatches, currentLibraryMatch, exactTagQuery, queryTags, tagIntent } from '@/utils/libraryTags'
 import { libraryClient, libraryClientKey, librarySession } from '@/utils/librarySession'
 import {command} from './assistantActions'
+import {asksForEvidence, meetingSubject, meetingCandidates, locationEvidence} from '@/utils/assistantEvidence'
 
 const auth = useAuthStore(), router = useRouter(), route = useRoute()
 const open = ref(false), busy = ref(''), input = ref(''), messages = ref([])
@@ -148,11 +149,12 @@ const intentWithTags = value => tagIntent(value, docs.value.flatMap(file=>file.t
 function usableMatch(spaceKey,match){
   return key.value===spaceKey&&currentLibraryMatch(match,currentDocs.value.get(match.id))
 }
-function selectMatch(spaceKey,match){
+function selectMatch(spaceKey,match,question){
   if(locked.value||scopeBlocked.value||!usableMatch(spaceKey,match))return
   mode.value='docs'
   followingPage.value=false
   focus.value=match.id
+  if(question&&!input.value)input.value=question
   field.value?.focus()
 }
 
@@ -188,7 +190,7 @@ const tips = computed(()=>mode.value==='docs' ? [
 ])
 const draftTip = text => text.endsWith(' ') || text.startsWith('新建日程')
 const guidance=computed(()=>{
-  if(mode.value==='chat')return '可以查工作安排，也可以起草日程或日志。写入前会请你确认。'
+  if(mode.value==='chat')return '可以查工作安排、起草日程或日志。询问会议地点会切换到本地原文检索。'
   if(!docs.value.length)return '当前范围没有可读文件，请换一个目录或在文件空间上传资料。'
   if(docs.value.length>60)return '一次可分析 1 至 60 份文件。请切换目录，或用「查找文件」缩小范围。'
   return '输入问题，回答会标出原文出处。试试“查找文件 #星桥”或“总结 #星桥 的资料”。'
@@ -211,6 +213,7 @@ function scroll(){nextTick(()=>{if(feed.value) feed.value.scrollTop=feed.value.s
 function push(message){
   // 引用记录生成时的路径，确保不同目录的同名文件在导出和归档后仍可区分。
   if(message.sources?.length&&message.space===key.value){
+    message.sourceSnapshot=librarySnapshot(files.value,message.sources.map(s=>s.id))
     message.sources=message.sources.map(s=>({...s,name:pathById.value.get(s.id)||s.name}))
   }
   messages.value.push(message)
@@ -563,15 +566,36 @@ function onEnter(e){
   e.preventDefault()
   send()
 }
+async function showEvidence(previous){
+  if(!previous?.sources?.length){
+    push({text:'上一条回复没有引用文件，无法提供原文依据。请在「问文件」中选好资料，再提出具体问题。'})
+    return
+  }
+  if(mode.value!=='docs'||previous.space!==key.value){
+    push({text:'请切回「问文件」并选择原来的文件空间后再核对。'})
+    return
+  }
+  await checkScope()
+  const ids=previous.sources.map(s=>s.id)
+  if(ids.some(id=>!currentDocs.value.has(id)))throw Error('原引用已不在当前资料范围内，请重新提问。')
+  requireSameFiles(previous.sourceSnapshot,files.value,ids)
+  const cited=new Set(Array.from(previous.text.matchAll(/\[(\d+)\]/g),m=>Number(m[1])))
+  const sources=previous.sources.filter((s,i)=>!cited.size||cited.has(i+1))
+  if(!sources.length)throw Error('未找到可核对的引用，请重新提问。')
+  push({space:key.value,sources,engine:'引用核对',text:sources.map((s,i)=>
+    '['+(i+1)+'] '+s.name+' · '+s.locator+' · v'+s.revision+'\n'+s.body).join('\n\n')})
+}
 function send(){
   const q=input.value.trim()
   if(!q||busy.value||pending.value||plan.value||scopeBlocked.value)return
   showScope.value=false
   const history=messages.value.filter(m=>m.chat).slice(-4).map(m=>m.chat).join('\n').slice(-1600)
+  const previous=messages.value.at(-1)
   input.value=''
   push({me:true,text:q})
   run('正在处理',async()=>{
     if(mode.value==='docs')requireCurrentScope()
+    if(asksForEvidence(q))return showEvidence(previous)
     const targetSpace=mode.value==='docs'?space.value:spaces.value[0]
     if(!targetSpace&&/文件夹/.test(q))throw Error('请重新连接文件空间。')
     const response=await command(q,auth,targetSpace,mode.value==='docs'?folder.value:null,config())
@@ -584,6 +608,12 @@ function send(){
     const {tags,query}=intentWithTags(intent)
     const search=intent.match(/^(?:语义搜索|语义检索|查找|搜索|找一下|找(?!回))(?:文件)?[：:\s]*(.*)$/)
     const lookup=search||tags.length&&!query
+    const meeting=lookup?null:meetingSubject(query)
+    if(meeting!==null&&mode.value==='chat'){
+      mode.value='docs'
+      useModel.value=false
+      await syncScope()
+    }
     const fileIntent=tags.length||/^(?:总结|概括|生成.*报告|分类建议|给出分类|归类|文件摘要)/.test(intent)
     if(mode.value==='chat'&&fileIntent&&!lookup){
       mode.value='docs'
@@ -596,7 +626,7 @@ function send(){
       if(!model.value)throw Error('未配置对话模型，可使用业务指令或切换到问文件。')
       busy.value='正在思考'
       const r=await http.post('/library/chat',{question:q,context:history},config())
-      push({...r,chat:'用户：'+q+'\n助手：'+r.text,download:true})
+      push({...r,location:'普通对话 · 未检索文件',chat:'用户：'+q+'\n助手：'+r.text,download:true})
       return
     }
     if(!space.value)throw Error('未连接文件空间，请收起后重新打开。')
@@ -607,7 +637,7 @@ function send(){
     await checkScope()
     requireCurrentScope()
     if(focus.value&&!selected.value&&!target.value){focus.value='selection';picked.value=[];throw Error('所选资料已变更，请重新选择。')}
-    const location=space.value.name+' / '+scopeLabel.value+(tags.length?' · '+tags.map(t=>'#'+t).join(' '):'')
+    let location=space.value.name+' / '+scopeLabel.value+(tags.length?' · '+tags.map(t=>'#'+t).join(' '):'')
     if(lookup){
       const matches=tags.length?taggedDocs(tags):await findDocs(search[1],/^语义/.test(intent))
       requireCurrentScope()
@@ -618,13 +648,38 @@ function send(){
     }
     const op=/^(?:分类建议|给出分类|归类)/.test(query)?'classify':/生成.*报告/.test(query)?'report':/^(总结|概括|文件摘要)/.test(query)?'summary':'ask'
     if(selected.value&&docs.value.length!==picked.value.length)throw Error('选中的文件有变动，请重新选择。')
-    const chosen=tags.length?taggedDocs(tags):docs.value
+    let chosen=tags.length?taggedDocs(tags):docs.value
     if(!chosen.length&&tags.length)throw Error(noTagMatches)
+    if(meeting!==null){
+      chosen=meetingCandidates(chosen,meeting)
+      if(!chosen.length){
+        push({text:'当前范围没有匹配的会议资料。请核对项目名称、文件范围或使用 #标签。'})
+        return
+      }
+      if(chosen.length>1){
+        push({space:key.value,text:'有 '+chosen.length+' 份候选资料，无法确定是哪场会议。请选择一份再发送，或补充项目名和 #标签。'+(chosen.length>10?' 仅显示前 10 份。':''),
+          matches:chosen.slice(0,10).map(f=>({...f,hit:{locator:'标签',excerpt:(f.tags||[]).join(' · ')||'无标签'}})),
+          question:'会议地点在哪里？'})
+        return
+      }
+    }
     if(!chosen.length||chosen.length>60)throw Error('请在「问文件」中选择含 1 至 60 份文档的范围。')
     if(op==='classify'&&(chosen.length!==1||!useModel.value))throw Error('请在「问文件」中选择一份文件并启用模型，再发送「分类建议」。')
     busy.value='正在阅读 '+chosen.length+' 份文件'
     const req={...generationScope(chosen),mode:op,query:(tags.length?query:q).slice(0,300),graph:true,hybrid:true,useModel:useModel.value}
-    const r=await http.post('/library/'+key.value+'/generate',req,config())
+    if(meeting!==null){
+      location=space.value.name+' / '+chosen[0].name+' · 本地原文'
+      Object.assign(req,{query:'会议地点在哪里开会，会场地址是哪里',useModel:false,hybrid:false,graph:false})
+    }
+    let r=await http.post('/library/'+key.value+'/generate',req,config())
+    requireCurrentScope()
+    if(meeting!==null){
+      r=locationEvidence(r)
+      if(!r.sources.length){
+        push({text:'没有找到可以核实会议地点的原文。请核对选择的文件或查看日程。'})
+        return
+      }
+    }
     push({...r,location,...resultTarget(),download:true,report:op==='report',
       savable:op==='summary'||op==='report'})
     if(op==='classify'&&chosen[0].editable&&r.text.length<=24){
@@ -703,7 +758,7 @@ function send(){
           <SourceContext :source="s" :space="m.space"/></p>
         </details>
         <button v-for="f in m.matches" :key="f.id" class="link" :disabled="locked||scopeBlocked||!usableMatch(m.space,f)"
-          @click="selectMatch(m.space,f)">
+          @click="selectMatch(m.space,f,m.question)">
           <template v-if="usableMatch(m.space,f)">{{pathById.get(f.id)||f.name}} · {{f.hit?.locator||f.category}}{{f.hit?.locator==='标签'?' '+f.hit.excerpt:''}} · 选用</template>
           <template v-else-if="key===m.space&&filesById.has(f.id)">{{f.name}} · 文件或标签已变化，请重新查找</template>
           <template v-else>{{f.name}} · 不在当前范围，请重新查找</template>
