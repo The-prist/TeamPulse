@@ -53,6 +53,14 @@ class EvidenceTest {
         var p=doc.passages().get(0);
         return new Library.Row(id,id+".txt",doc.category(),1,1,p.locator(),p.body(),p.entities());
     }
+    @Test void projectBrowsingCanShowAConceptLinkWithoutQuotingItAsFact(){
+        var rows=List.of(parsed("a","青岚项目使用知识图谱。"),parsed("b","知识图谱发布于周一。"));
+        var hits=Evidence.retrieve(rows,"青岚项目",null,true);
+        assertEquals(List.of("a","b"),hits.stream().map(h->h.row().id()).toList());
+        assertTrue(hits.get(1).linked());
+        assertFalse(Evidence.quote(hits,"青岚项目","").contains("周一"));
+        assertEquals(1,Evidence.retrieve(rows,"青岚项目使用什么",null,true).size());
+    }
     @Test void broadConceptOrProjectMembershipAloneDoesNotCreateAReference(){
         var rows=List.of(parsed("a","松柏项目采用机器学习预测降雨量。"),
             parsed("b","机器学习可用于辨认图像。"),parsed("c","松柏项目安排人员培训。"));

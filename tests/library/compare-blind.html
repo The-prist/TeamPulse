@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none'; form-action 'none'">
+<title>跨文档问答独立评阅</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f8;color:#163247;font:16px/1.7 "Microsoft YaHei",sans-serif}main{max-width:1120px;margin:auto;padding:24px 4%}
+h1{font-size:clamp(23px,4vw,32px);margin:0}small,summary{color:#076358}summary{cursor:pointer}header,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}article,details.source{padding:18px;background:white;border-radius:12px;border:1px solid #d3dfe3}section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}h2{font-size:21px}h3{margin:0;color:#096d61}p,details{overflow-wrap:anywhere;white-space:pre-wrap}label{display:flex;align-items:center;gap:8px;justify-content:space-between;margin:10px 0}select,button,textarea{font:inherit;border:1px solid #7398a4;border-radius:7px;padding:6px;background:white;color:inherit}textarea{width:100%;resize:vertical}button{cursor:pointer;padding:7px 14px}button:disabled{cursor:default;opacity:.5}#save{background:#0a635e;color:white}footer{margin:12px 0}#msg{font-weight:bold;color:#953811}@media(max-width:720px){section{grid-template-columns:1fr}article{padding:13px}}
+</style>
+<main><header><div><small>TeamPulse　/　人工评阅</small><h1>跨文档问答独立评阅</h1></div><b id="progress"></b></header>
+<p>请先读问题，再查原始材料。分别判断两份回答，允许同分。每项 0 分表示错误或缺失，1 分表示部分符合，2 分表示完全符合。材料不足时，明确说明无法回答也可得满分。没有主张且拒答恰当时，依据项可给满分。</p>
+<details class="source"><summary>查阅全部原始材料</summary><div id="docs"></div></details>
+<h2 id="question"></h2><section id="cards"></section>
+<label for="note">判断理由（任一项未满分时必填）</label><textarea id="note" rows="2" maxlength="600"></textarea>
+<div id="msg" role="alert"></div>
+<footer><button id="prev">上一题</button><button id="next">下一题</button><button id="save">导出全部评分</button></footer>
+<small>本页离线运行。关闭前请完成并导出，未导出的结果只保留在当前页面。两位评阅者请分别填写同一份表。</small></main>
+<script>
+const {list,docs,ref}=__PACKET__
+const $=id=>document.getElementById(id)
+function tag(parent,t,text){const el=document.createElement(t);el.textContent=text;parent.append(el);return el}
+function source(el,name,text){const d=tag(el,'details','');tag(d,'summary',name);tag(d,'p',text)}
+docs.forEach((text,i)=>source($('docs'),'材料 '+(i+1),text))
+const axes=['事实正确','要点完整','引文支持']
+const rows=list.map(item=>({id:item.id,ratings:[[null,null,null],[null,null,null]],note:''}))
+let n=0
+function complete(r){return r.ratings.flat().every(x=>x!==null)&&(r.ratings.flat().every(x=>x===2)||r.note.trim())}
+function show(){
+  const item=list[n],row=rows[n]
+  $('msg').textContent=''
+  $('progress').textContent='第 '+(n+1)+' / '+list.length+' 题'
+  $('question').textContent=item.q
+  $('cards').replaceChildren()
+  item.options.forEach(({text,sources},k)=>{
+    const a=tag($('cards'),'article','')
+    tag(a,'h3',k?'回答 B':'回答 A')
+    tag(a,'p',text)
+    sources.forEach((s,j)=>source(a,'['+(j+1)+'] 材料 '+s.doc+' · '+s.locator,s.body))
+    axes.forEach((name,j)=>{
+      const l=tag(a,'label',name),s=tag(l,'select','')
+      tag(s,'option','请选择').value=''
+      for(const score of [0,1,2])tag(s,'option',score+' 分').value=score
+      s.value=row.ratings[k][j]??''
+      s.onchange=()=>row.ratings[k][j]=s.value===''?null:Number(s.value)
+    })
+  })
+  $('note').value=row.note
+  $('prev').disabled=n===0
+  $('next').disabled=n===list.length-1
+}
+$('note').oninput=()=>rows[n].note=$('note').value
+$('prev').onclick=()=>{n--;show()}
+$('next').onclick=()=>{n++;show()}
+$('save').onclick=()=>{
+  const missing=rows.findIndex(r=>!complete(r))
+  if(missing>=0){n=missing;show();$('msg').textContent='第 '+(n+1)+' 题尚需补全评分或理由。';return}
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({ref,submission:crypto.randomUUID(),rows},null,2)],{type:'application/json'}))
+  a.download='问答评分-'+Date.now()+'.json'
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),1500)
+}
+show()
+</script></html>

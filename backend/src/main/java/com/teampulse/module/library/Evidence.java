@@ -123,10 +123,13 @@ final class Evidence {
                     &&!Collections.disjoint(extra,matchTerms(hit.row.body())))
                 confirmed.add(boost(hit,name,1));
         }
-        // 主题词可辅助找到新信息，但不能为无关段落加分或单独生成参考。
+        // 只输入项目名时保留探索性关联。只作参考，不能进入回答引文。
+        boolean browse=entities.stream().anyMatch(e->!CONCEPTS.contains(e)
+            && (question.equals(e+"项目")||question.equals(e+"平台")||question.equals(e+"系统")));
+        var referenceLinks=browse?new HashMap<>(connectors):connectors;
         connectors.keySet().removeAll(topics);
         filterWeakMatches(direct,asked,leadTerms,connectors);
-        if(connectors.isEmpty()&&confirmed.isEmpty())return List.of();
+        if(referenceLinks.isEmpty()&&confirmed.isEmpty())return List.of();
         for(int i=1;i<direct.size();i++){
             var hit=direct.get(i);
             if(lead.id().equals(hit.row.id()))continue;
@@ -135,12 +138,12 @@ final class Evidence {
         }
         direct.addAll(confirmed);
         direct.subList(1,direct.size()).sort(Comparator.comparingDouble(Hit::score).reversed());
-        if(connectors.isEmpty())return List.of();
+        if(referenceLinks.isEmpty())return List.of();
         var references=new ArrayList<Hit>();
         for(var row:rows){
             if(lead.id().equals(row.id()))continue;
-            String bridge=bridge(row,connectors);
-            if(bridge!=null&&connectors.get(entityKey(bridge)).size()==1)
+            String bridge=bridge(row,referenceLinks);
+            if(bridge!=null&&referenceLinks.get(entityKey(bridge)).size()==1)
                 references.add(new Hit(row,"由 [1] 的「"+bridge+"」关联，仅供参考",0,true));
         }
         return references;
