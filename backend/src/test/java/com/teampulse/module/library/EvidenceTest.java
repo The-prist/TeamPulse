@@ -22,7 +22,7 @@ class EvidenceTest {
         String q="枫浦项目公开汇报会地点";
         assertTrue(Evidence.quote(Evidence.retrieve(List.of(r),q,null,true),q,"").contains("地点在东厅。 [1]"));
     }
-    @Test void unrelatedBudgetsAndHeadingsRemainInspectableWithoutReplacingTheVenue(){
+    @Test void graphFiltersUnrelatedBudgetsAndHeadingsEvenWithoutExtractedEntities(){
         var rows=List.of(
             new Library.Row("a","A","记录",1,1,"第1页","周会记录\n清河下周举办项目宣讲。\n地点在北楼三层，宣讲时间待定。",List.of()),
             new Library.Row("b","B","记录",1,1,"第1页","另一部门的项目纪要\n清河同名活动的经费为四百元。",List.of()),
@@ -30,7 +30,7 @@ class EvidenceTest {
         String q="清河的项目宣讲地点在哪里";
         for(boolean graph:new boolean[]{true,false}){
             var hits=Evidence.retrieve(rows,q,new double[]{.82,.64,.79,.58},graph);
-            assertEquals(4,hits.size());
+            assertEquals(graph?List.of("a"):List.of("a","b","c","d"),hits.stream().map(h->h.row().id()).sorted().toList());
             var answer=Evidence.quote(hits,q,"清河同名活动的经费为四百元。");
             assertTrue(answer.contains("地点在北楼三层，宣讲时间待定。 [1]"));
             assertFalse(answer.contains("经费")||answer.contains("讨论")||answer.contains("交付")||answer.contains("纪要"));
@@ -42,7 +42,8 @@ class EvidenceTest {
             parsed("c","风荷项目架构使用分层服务，独立执行写入。"));
         String q="风荷项目中库管员如何查找借阅单及由谁核实";
         var hits=Evidence.retrieve(rows,q,new double[]{.84,.80,.61},true);
-        assertEquals(3,hits.size());
+        assertEquals(List.of("a","b"),hits.stream().map(h->h.row().id()).toList());
+        assertEquals(3,Evidence.retrieve(rows,q,new double[]{.84,.80,.61},false).size());
         var answer=Evidence.quote(hits,q,"分层服务");
         assertTrue(answer.contains("月份")&&answer.contains("值班员"));
         assertFalse(answer.contains("架构"));
@@ -51,6 +52,39 @@ class EvidenceTest {
         var doc=TextIndex.parse("txt",text.getBytes(StandardCharsets.UTF_8));
         var p=doc.passages().get(0);
         return new Library.Row(id,id+".txt",doc.category(),1,1,p.locator(),p.body(),p.entities());
+    }
+    @Test void broadConceptOrProjectMembershipAloneDoesNotCreateAReference(){
+        var rows=List.of(parsed("a","松柏项目采用机器学习预测降雨量。"),
+            parsed("b","机器学习可用于辨认图像。"),parsed("c","松柏项目安排人员培训。"));
+        assertTrue(rows.get(0).entities().containsAll(List.of("松柏","机器学习")));
+        var hits=Evidence.retrieve(rows,"预测降雨量",null,true);
+        assertEquals(List.of("a"),hits.stream().map(h->h.row().id()).toList());
+    }
+    @Test void weakSimilarityCanContributeNewFactsButNotJustRepeatPartOfTheTopic(){
+        var rows=List.of(parsed("a","候鸟迁徙观测的起始日期为四月。"),
+            parsed("b","候鸟迁徙的历史研究。"),parsed("c","观测地点位于东湖。"),
+            parsed("d","设备型号需要登记。"),parsed("e","四月初开始跟踪鸟群。"));
+        String q="候鸟迁徙观测的起始日期和地点";
+        double[] scores={.87,.60,.48,.46,.76};
+        assertEquals(5,Evidence.retrieve(rows,q,scores,false).size());
+        var hits=Evidence.retrieve(rows,q,scores,true);
+        assertEquals(List.of("a","c","e"),hits.stream().map(h->h.row().id()).toList());
+        scores[1]=.22;
+        assertEquals(hits,Evidence.retrieve(rows,q,scores,true));
+    }
+    @Test void aSharedConceptCanStillConfirmAnAdditionalQuestionTerm(){
+        var rows=List.of(parsed("a","采用机器学习预测降雨量。"),
+            parsed("b","机器学习的误差小于一毫米。"),parsed("c","温度计的误差约为两度。"));
+        String q="预测降雨量和误差";
+        assertEquals(1,Evidence.retrieve(rows,q,null,false).size());
+        var hits=Evidence.retrieve(rows,q,null,true);
+        assertEquals(List.of("a","b"),hits.stream().map(h->h.row().id()).toList());
+        assertTrue(Evidence.quote(hits,q,"").contains("一毫米"));
+    }
+    @Test void semanticOnlyQueryWithNoClearLeaderKeepsCloseParaphrases(){
+        var rows=List.of(parsed("a","借阅证丢失后去大厅登记。"),parsed("b","遗失读者卡可网上申报。"));
+        var hits=Evidence.retrieve(rows,"图书馆如何挂失",new double[]{.53,.49},true);
+        assertEquals(2,hits.size());
     }
     @Test void aBigramAcrossAGenericWordBoundaryIsNotAnAdditionalFact(){
         var rows=List.of(parsed("a","石湾开工日期见“红枫”。"),parsed("b","“红枫”活动目的是筹款。"));

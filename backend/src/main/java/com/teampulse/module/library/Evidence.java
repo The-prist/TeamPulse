@@ -12,6 +12,7 @@ final class Evidence {
         }
     }
     private static final Set<String> FILLER=Set.of("什么","如何","怎么","哪些","请问","是否","可以","是什","的是","一下","在哪","时候","多少","为何");
+    private static final Set<String> CONCEPTS=Set.of(TextIndex.TERMS.split(" "));
 
     // 与图谱的 canonical 保持一致。仅用于匹配，显示名和引用原文不变。
     static String entityKey(String name){
@@ -44,7 +45,6 @@ final class Evidence {
         words.removeAll(FILLER);
         List<Hit> direct=new ArrayList<>();
         List<Hit> partial=new ArrayList<>();
-        Set<Row> paraphrases=new HashSet<>();
         for(int i=0;i<rows.size();i++){
             var row=rows.get(i);
             var common=matchTerms(row.body());
@@ -58,13 +58,11 @@ final class Evidence {
             }
             String reason=lexical?"关键词匹配":"";
             if(sim>=SemanticSearch.MIN_SIMILARITY)reason+=(lexical?" · ":"")+"语义相似度 "+Math.round(sim*100)+"%";
-            // 与 SemanticSearch.matches 保留近义候选的最高门槛一致。
-            if(graph&&sim>=0.52)paraphrases.add(row);
             direct.add(new Hit(row,reason,common.size()+Math.max(0,sim)*3,false,false,sim));
         }
         direct.sort(Comparator.comparingDouble(Hit::score).reversed());
         if(direct.isEmpty())return direct;
-        var references=graph?expand(rows,direct,partial,paraphrases,question,words):List.<Hit>of();
+        var references=graph?expand(rows,direct,partial,question,words):List.<Hit>of();
         int limit=graph?6:8;
         List<Hit> result=diversify(direct,limit);
         addContinuation(result,rows,words,limit);
@@ -79,17 +77,24 @@ final class Evidence {
     }
 
     // 问题中已经出现的名称并非新线索。剥离名称和项目类型后，检查候选是否涉及所问内容。
-    private static List<Hit> expand(List<Row> rows,List<Hit> direct,List<Hit> partial,Set<Row> paraphrases,
+    private static List<Hit> expand(List<Row> rows,List<Hit> direct,List<Hit> partial,
                                     String question,Set<String> words){
         var lead=direct.get(0).row;
         var entities=lead.entities().stream().map(Evidence::entityKey).filter(s->!s.isBlank())
             .distinct().sorted(Comparator.comparingInt(String::length).reversed()).toList();
-        if(entities.isEmpty())return List.of();
         String detail=question;
         Map<String,Set<String>> connectors=new HashMap<>();
+        var topics=new HashSet<String>();
+        String body=entityKey(lead.body());
         for(String e:entities){
-            if(question.contains(e))detail=detail.replace(e," ");
-            else connectors.put(e,new HashSet<>());
+            if(question.contains(e)){
+                if(!CONCEPTS.contains(e))detail=detail.replace(e," ");
+                continue;
+            }
+            connectors.put(e,new HashSet<>());
+            // 即使只出现于两篇资料，学科概念和项目归属也不能单独证明跨文档引用。
+            if(CONCEPTS.contains(e)||body.contains(e+"项目")||body.contains(e+"系统")||body.contains(e+"平台"))
+                topics.add(e);
         }
         // 先分段再取词，避免把“项目的”末尾两字误作“目的”，也不跨已删除的名称组词。
         var focus=new HashSet<String>();
@@ -97,14 +102,8 @@ final class Evidence {
             focus.addAll(matchTerms(part));
         focus.retainAll(words);
         var leadTerms=matchTerms(lead.body());
-        if(!detail.equals(question)&&!Collections.disjoint(focus,leadTerms)){
-            direct.subList(1,direct.size()).removeIf(h->!lead.id().equals(h.row.id())&&!paraphrases.contains(h.row)
-                && Collections.disjoint(focus,matchTerms(h.row.body()))
-                && h.row.entities().stream().map(Evidence::entityKey).anyMatch(e->entities.contains(e)&&question.contains(e)));
-        }
-        if(connectors.isEmpty())return List.of();
         // 用不同文件数衡量区分度，避免同一文件中的多次提及冲淡专有编号。
-        for(var row:rows){
+        if(!connectors.isEmpty())for(var row:rows){
             if(lead.id().equals(row.id()))continue;
             for(String name:row.entities()){
                 var docs=connectors.get(entityKey(name));
@@ -113,21 +112,30 @@ final class Evidence {
         }
         var extra=new HashSet<>(focus);
         extra.removeAll(leadTerms);
+        var asked=answerFocus(direct,question);
+        if(asked.isEmpty())asked=!detail.equals(question)&&!Collections.disjoint(focus,leadTerms)?focus:words;
+        // 单个二字词须同时补充首段未命中的信息，且关联实体只指向这一份其他文件。
+        var confirmed=new ArrayList<Hit>();
+        for(var hit:partial){
+            if(lead.id().equals(hit.row.id()))continue;
+            String name=bridge(hit.row,connectors);
+            if(name!=null&&connectors.get(entityKey(name)).size()==1
+                    &&!Collections.disjoint(extra,matchTerms(hit.row.body())))
+                confirmed.add(boost(hit,name,1));
+        }
+        // 主题词可辅助找到新信息，但不能为无关段落加分或单独生成参考。
+        connectors.keySet().removeAll(topics);
+        filterWeakMatches(direct,asked,leadTerms,connectors);
+        if(connectors.isEmpty()&&confirmed.isEmpty())return List.of();
         for(int i=1;i<direct.size();i++){
             var hit=direct.get(i);
             if(lead.id().equals(hit.row.id()))continue;
             String name=bridge(hit.row,connectors);
             if(name!=null)direct.set(i,boost(hit,name,connectors.get(entityKey(name)).size()));
         }
-        // 单个二字词须同时补充首段未命中的信息，且关联实体只指向这一份其他文件。
-        for(var hit:partial){
-            if(lead.id().equals(hit.row.id()))continue;
-            String name=bridge(hit.row,connectors);
-            if(name!=null&&connectors.get(entityKey(name)).size()==1
-                    &&!Collections.disjoint(extra,matchTerms(hit.row.body())))
-                direct.add(boost(hit,name,1));
-        }
+        direct.addAll(confirmed);
         direct.subList(1,direct.size()).sort(Comparator.comparingDouble(Hit::score).reversed());
+        if(connectors.isEmpty())return List.of();
         var references=new ArrayList<Hit>();
         for(var row:rows){
             if(lead.id().equals(row.id()))continue;
@@ -136,6 +144,26 @@ final class Evidence {
                 references.add(new Hit(row,"由 [1] 的「"+bridge+"」关联，仅供参考",0,true));
         }
         return references;
+    }
+
+    private static void filterWeakMatches(List<Hit> direct,Set<String> asked,Set<String> leadTerms,
+                                          Map<String,Set<String>> connectors){
+        var first=direct.get(0);
+        var covered=new HashSet<>(asked);
+        covered.retainAll(leadTerms);
+        // 沿用语义检索的相对容差。强改述仍可独立成证，弱语义首条也不抬高门槛。
+        double threshold=Math.max(SemanticSearch.MIN_SIMILARITY,Math.min(0.70,first.similarity-0.08));
+        direct.subList(1,direct.size()).removeIf(hit->{
+            if(first.row.id().equals(hit.row.id()))return false;
+            String name=bridge(hit.row,connectors);
+            if(name!=null&&connectors.get(entityKey(name)).size()==1)return false;
+            var shared=matchTerms(hit.row.body());
+            shared.retainAll(asked);
+            if(shared.isEmpty())return hit.similarity<threshold||heading(hit.row.body());
+            // 仅复述首条少量关键词，且向量也明显较弱。保留补充新问题的片段。
+            return threshold>SemanticSearch.MIN_SIMILARITY&&hit.similarity<threshold
+                && shared.size()*2<=covered.size()&&covered.containsAll(shared);
+        });
     }
 
     private static Hit boost(Hit hit,String name,int degree){
@@ -173,9 +201,8 @@ final class Evidence {
         String q=entityKey(query);
         String detail=q.replaceFirst("^[\\p{IsHan}]{2,6}?的?(?:项目|系统|平台)","");
         if(detail.equals(q)){
-            var concepts=List.of(TextIndex.TERMS.split(" "));
             String subject=hits.stream().filter(h->!h.linked).flatMap(h->h.row.entities().stream())
-                .map(Evidence::entityKey).filter(e->e.matches("[\\p{IsHan}]{2,8}")&&!concepts.contains(e)&&q.startsWith(e))
+                .map(Evidence::entityKey).filter(e->e.matches("[\\p{IsHan}]{2,8}")&&!CONCEPTS.contains(e)&&q.startsWith(e))
                 .max(Comparator.comparingInt(String::length)).orElse("");
             if(subject.isEmpty())return Set.of();
             detail=q.substring(subject.length());
