@@ -89,8 +89,7 @@ final class TextIndex {
                             else if(LocalOcr.supported()&&pdf.getPage(i-1).getResources()!=null
                                 &&pdf.getPage(i-1).getResources().getXObjectNames().iterator().hasNext()){
                                 if(++scans>5)throw invalid("单份 PDF 最多识别 5 个扫描页，请拆分上传");
-                                var box=pdf.getPage(i-1).getCropBox();
-                                float scale=Math.min(2.5f,2200f/Math.max(box.getWidth(),box.getHeight()));
+                                float scale=LocalOcr.renderScale(pdf.getPage(i-1));
                                 var image=renderer.renderImage(i-1,scale);
                                 var buffer=new ByteArrayOutputStream();
                                 javax.imageio.ImageIO.write(image,"png",buffer);

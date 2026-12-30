@@ -1,0 +1,116 @@
+name: teampulse-graduation
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 8m
+    max-file: "2"
+
+services:
+  mysql:
+    image: mysql:8.0
+    pull_policy: never
+    environment:
+      MYSQL_ROOT_PASSWORD: ${STAGE_MYSQL_ROOT:?run init.sh first}
+      MYSQL_DATABASE: tp_qa_graduation
+      MYSQL_USER: tp_ai
+      MYSQL_PASSWORD: ${STAGE_DB_PASSWORD:?run init.sh first}
+      TZ: Asia/Shanghai
+    command: ["--character-set-server=utf8mb4","--collation-server=utf8mb4_unicode_ci","--default-time-zone=+08:00","--innodb-buffer-pool-size=128M","--max-connections=48","--max-allowed-packet=64M"]
+    volumes:
+      - qa_mysql:/var/lib/mysql
+    cpuset: '0-3'
+    mem_limit: 768m
+    memswap_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysql -h 127.0.0.1 -u tp_ai -D tp_qa_graduation -Nse 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging: *logging
+  redis:
+    image: redis:7-alpine
+    pull_policy: never
+    environment:
+      REDISCLI_AUTH: ${STAGE_REDIS_PASSWORD:?run init.sh first}
+    command: ["/bin/sh","-c","printf 'requirepass %s\\n' \"$$REDISCLI_AUTH\" | exec redis-server - --appendonly no --maxmemory 64mb --maxmemory-policy allkeys-lru"]
+    cpuset: '0-3'
+    mem_limit: 96m
+    memswap_limit: 96m
+    healthcheck:
+      test: ["CMD-SHELL","redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+  backend:
+    image: teampulse-graduation/ocr:17
+    pull_policy: never
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    entrypoint: ["java","-Xms96m","-Xmx384m","-XX:ActiveProcessorCount=2","-Duser.timezone=Asia/Shanghai","-Dfile.encoding=UTF-8","-jar","/app/app.jar"]
+    volumes:
+      - type: bind
+        source: ./app.jar
+        target: /app/app.jar
+        read_only: true
+        bind: {create_host_path: false}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_NAME: tp_qa_graduation
+      DB_USERNAME: tp_ai
+      DB_PASSWORD: ${STAGE_DB_PASSWORD:?run init.sh first}
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "6"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${STAGE_REDIS_PASSWORD:?run init.sh first}
+      MQTT_ENABLED: "false"
+      TPP_ATTENDANCE_SIGN_ENABLED: "true"
+      TPP_JWT_SECRET: ${STAGE_JWT:?run init.sh first}
+      TPP_BOOTSTRAP_ENABLED: "true"
+      TPP_ADMIN_USERNAME: stageadmin
+      TPP_ADMIN_PASSWORD: ${STAGE_ADMIN_PASSWORD:?run init.sh first}
+      TPP_OPENAPI_ENABLED: "false"
+      LIBRARY_EMBEDDING_PREWARM: "false"
+      LIBRARY_LLM_PROVIDER: ""
+      DEEPSEEK_API_KEY: ""
+      LIBRARY_LLM_URL: ""
+      LIBRARY_LLM_MODEL: qwen2.5-0.5b-instruct
+      TZ: Asia/Shanghai
+    cpuset: '0-3'
+    mem_limit: 768m
+    memswap_limit: 768m
+    healthcheck:
+      test: ["CMD-SHELL","curl -fsS http://127.0.0.1:8080/actuator/health | grep -q UP"]
+      interval: 6s
+      timeout: 5s
+      retries: 35
+    logging: *logging
+  frontend:
+    networks: [default, loopback]
+    image: nginx:1.27-alpine
+    pull_policy: never
+    depends_on:
+      backend: {condition: service_healthy}
+    volumes:
+      - ./dist:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:18086:80"
+    cpuset: '0-3'
+    mem_limit: 64m
+    memswap_limit: 64m
+    healthcheck:
+      test: ["CMD-SHELL","wget -q -O /dev/null http://127.0.0.1/healthz"]
+      interval: 6s
+      timeout: 4s
+      retries: 10
+    logging: *logging
+volumes:
+  qa_mysql: {}
+networks:
+  default:
+    internal: true
+  loopback: {}

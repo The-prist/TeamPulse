@@ -1,0 +1,7 @@
+# Isolated fallback exercise only. No real credential, no egress.
+services:
+  backend:
+    environment:
+      LIBRARY_LLM_PROVIDER: deepseek
+      DEEPSEEK_API_KEY: offline-simulation-only
+      JAVA_TOOL_OPTIONS: "-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=1"

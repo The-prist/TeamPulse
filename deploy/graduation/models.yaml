@@ -1,0 +1,51 @@
+# Optional. Use with compose.yaml only after capacity checks.
+services:
+  backend:
+    environment:
+      LIBRARY_LLM_URL: http://127.0.0.1:18992/v1/chat/completions
+      LIBRARY_LLM_MODEL: qwen2.5-0.5b-instruct
+      LIBRARY_SEMANTIC_PORT: "18994"
+  qwen:
+    image: teampulse-ai-stage/inference:3.22.5
+    build: ./inference
+    network_mode: service:backend
+    depends_on:
+      backend: {condition: service_healthy}
+    command: ["node","server.mjs","/weights/qwen.gguf"]
+    volumes:
+      - type: bind
+        source: ./weights/qwen.gguf
+        target: /weights/qwen.gguf
+        read_only: true
+        bind: {create_host_path: false}
+    cpuset: '0-3'
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(18992,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+    mem_limit: 816m
+    memswap_limit: 816m
+    cpus: 2.0
+  semantic:
+    image: teampulse-ai-stage/inference:3.22.5
+    pull_policy: never
+    network_mode: service:backend
+    depends_on:
+      backend: {condition: service_healthy}
+    command: ["node","rank.mjs","/weights/bge.gguf"]
+    volumes:
+      - type: bind
+        source: ./weights/bge.gguf
+        target: /weights/bge.gguf
+        read_only: true
+        bind: {create_host_path: false}
+    cpuset: '0-3'
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(18994,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+    mem_limit: 272m
+    memswap_limit: 272m
+    cpus: 1.0

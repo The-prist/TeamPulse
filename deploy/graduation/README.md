@@ -1,0 +1,47 @@
+# TeamPulse 毕业设计本机验证
+
+仅使用本机专用数据库 tp_qa_graduation。端口 18086 绑定 IPv4 回环地址。后端、模型、MySQL 和 Redis 在内部网络，只有 Nginx 同时连接本机入口网络。应用禁用外部模型。模拟降级模式使用无效占位值和容器内拒绝连接的代理，绝不填写真实密钥。不需要云主机或 SSH。
+
+## 首次启动
+
+建议使用 x86-64 Linux 或 Docker Desktop Linux 容器，至少 4 个逻辑 CPU，Docker 可用内存建议超过 4 GiB。使用 Compose V2、Bash、OpenSSL、sha256sum。Windows 可用 Git Bash。检查脚本另需 Node.js 22.12 及以上。操作前进入本目录。
+
+1. 若使用编译包，确认 app.jar 与 dist/index.html 存在。使用源码时先装 JDK 17、Maven 以及 Node.js，在 Docker 正常运行时执行 `bash prepare.sh`，脚本会运行后端测试并构建前端。
+2. 本机已使用以下镜像时无需再下载或生成。在新机器首次准备镜像需要联网，运行以下命令。
+
+```bash
+docker pull mysql:8.0
+docker pull redis:7-alpine
+docker pull nginx:1.27-alpine
+docker build -t teampulse-graduation/ocr:17 ./ocr
+docker build -t teampulse-ai-stage/inference:3.22.5 ./inference
+```
+
+3. 本地模型版需要把 Qwen2.5-0.5B-Instruct Q4_K_M 和 bge-small-zh-v1.5 F16 的 GGUF 文件放在 weights/qwen.gguf、weights/bge.gguf。校验值见 weights.sha256。权重仅用于本地验证，不进 Git。纯文件模式可跳过模型镜像和权重。
+4. 运行 `bash start.sh local`。访问 [本机入口](http://127.0.0.1:18086/u/library)。首次启动自动生成 .env。初始用户为 stageadmin，初始密码仅在本机 .env 的 STAGE_ADMIN_PASSWORD 行，首次手动改密后验证脚本也应使用更新的值。不要把配置打包分享。旧数据卷必须保留与之配套的 .env。缺少模型时用 `bash start.sh base`，可使用目录、文本、OCR、规则分类、图谱和原文摘录。
+
+## 三轮复测
+
+只允许在可丢弃的独立测试栈操作。下面的测试会写入合成台账与文件。每次切换模式前先停止该项目以免模型进程继续共享旧网络命名空间。停止命令不删除卷。不要附加 -v。
+
+```bash
+docker compose -p teampulse-graduation -f compose.yaml -f models.yaml down
+bash start.sh fallback
+node --env-file=.env check.mjs
+docker compose -p teampulse-graduation -f compose.yaml -f models.yaml -f offline.yaml stop
+bash start.sh fallback
+node --env-file=.env check.mjs
+node --env-file=.env check.mjs
+node --env-file=.env check-fallback.mjs
+node check-limits.mjs
+docker compose -p teampulse-graduation -f compose.yaml -f models.yaml -f offline.yaml down
+bash start.sh local
+```
+
+check.mjs 校验单页路由、匿名拒绝、二级目录、上传、标签、下载、报告、PNG/JPEG 和扫描 PDF 的章节定位及异常图片。样本由 LocalOcrTest 生成。check-fallback.mjs 交错验证三次离线回退和三次直接选择本机模型。check-limits.mjs 核对容器健康、内存上限、独立峰值、CPU 亲和性、重启与 cgroup v2 的 OOM 计数。独立峰值之和不代表某一时刻的总用量。
+
+在源码树的 tests/ui 安装测试依赖并准备 Edge。保持本机模型模式，在源码树的 deploy/graduation 中执行 `node verify-local.mjs /path/to/new-results`，三轮分别生成配对问答、16 份文件归类、32 次替换版本分类、匿名人工评审页以及浏览器回归结果。输出路径必须尚不存在。脚本只向本机 18086 发送合成业务请求。人工评审导出需要真实评阅者，不把脚本的操作模拟计入人工结论。完整的角色权限矩阵另按 tests/ui/README.md 在有六角色及对应账号的独立环境运行。
+
+## 资源假设和限制
+
+所有进程绑定同一组逻辑 CPU 0–3，Qwen 配额 2 核，语义服务 1 核。MySQL、Redis、Java、Nginx、Qwen、BGE 各限 768、96、768、64、816、272 MiB，合计 2784 MiB，容器不额外使用交换区。相对 3716 MiB 参考主机保留 932 MiB 给系统及其他进程。Docker Desktop 在另一台主机内核上运行，不能模拟云盘、带宽、历史数据量和其他租户负载。该配置只验证小样本串行演示，不能推出生产并发能力。

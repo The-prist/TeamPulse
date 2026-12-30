@@ -1,0 +1,9 @@
+.env
+.env.*
+app.jar
+dist/
+weights/
+*local-qa*
+*.log
+*.tar
+*.tgz
