@@ -2,6 +2,7 @@ package com.teampulse.module.library;
 
 import java.text.Normalizer;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import static com.teampulse.module.library.Library.Row;
 
@@ -23,6 +24,37 @@ final class Evidence {
         return Synthesis.terms(entityKey(text));
     }
 
+    private static final Pattern COMPARISON=Pattern.compile(
+        "对比|比较|差异|分别|共同|跨项目|其他项目|关联|涉及|以及|和|与|、");
+
+    // 单一具名对象的提问中，同一类型的其他项目不能仅靠用词相似进入候选。
+    // 只排除开头明确标注另一对象的片段。无标题的关联材料、涉及两者的片段及比较问题照常检索。
+    static List<Row> forQuestion(List<Row> rows,String query){
+        String q=entityKey(query);
+        if(COMPARISON.matcher(q).find())return rows;
+        for(String kind:List.of("项目","系统","平台")){
+            if(!q.contains(kind))continue;
+            var titled=new HashSet<Row>();
+            Set<String> requested=new HashSet<>();
+            for(Row r:rows){
+                String text=entityKey(r.body());
+                for(String name:r.entities()){
+                    String entity=entityKey(name);
+                    if(entity.length()<2||!TextIndex.meaningfulEntity(entity)||CONCEPTS.contains(entity))continue;
+                    String title=entity+kind;
+                    if(!text.startsWith(title))continue;
+                    titled.add(r);
+                    if(q.contains(title))requested.add(title);
+                }
+            }
+            if(requested.size()>1)return rows;
+            if(requested.isEmpty())continue;
+            String title=requested.iterator().next();
+            return rows.stream().filter(r->!titled.contains(r)||entityKey(r.body()).contains(title)).toList();
+        }
+        return rows;
+    }
+
     // 先保留各文件的最高分片段，再按原排序补足。不同文件共享原句时仍保留出处。
     private static List<Hit> diversify(List<Hit> ranked,int limit){
         var result=new ArrayList<Hit>();
@@ -40,6 +72,10 @@ final class Evidence {
     }
 
     static List<Hit> retrieve(List<Row> rows,String query,double[] vector,boolean graph){
+        return retrieve(rows,query,vector,graph,false);
+    }
+
+    static List<Hit> retrieve(List<Row> rows,String query,double[] vector,boolean graph,boolean verifiedFields){
         String question=entityKey(query);
         var words=matchTerms(question);
         words.removeAll(FILLER);
@@ -52,12 +88,14 @@ final class Evidence {
             double sim=vector==null||!Double.isFinite(vector[i])?0:vector[i];
             boolean lexical=!common.isEmpty()&&(common.size()>=2||words.size()<=4||
                 row.entities().stream().map(Evidence::entityKey).anyMatch(question::contains));
-            if(!lexical&&sim<SemanticSearch.MIN_SIMILARITY){
+            // 已核实对象、字段和值的短句可能只写“地址”，与问句中的“地点”没有公共二元词。
+            // 它依然参与关键词、向量和图谱排序，不能因向量离线或使用同义字段而丢失。
+            if(!verifiedFields&&!lexical&&sim<SemanticSearch.MIN_SIMILARITY){
                 if(graph&&!common.isEmpty())partial.add(new Hit(row,"关键词匹配",common.size(),false));
                 continue;
             }
-            String reason=lexical?"关键词匹配":"";
-            if(sim>=SemanticSearch.MIN_SIMILARITY)reason+=(lexical?" · ":"")+"语义相似度 "+Math.round(sim*100)+"%";
+            String reason=lexical?"关键词匹配":verifiedFields?"字段匹配":"";
+            if(sim>=SemanticSearch.MIN_SIMILARITY)reason+=(reason.isEmpty()?"":" · ")+"语义相似度 "+Math.round(sim*100)+"%";
             direct.add(new Hit(row,reason,common.size()+Math.max(0,sim)*3,false,false,sim));
         }
         direct.sort(Comparator.comparingDouble(Hit::score).reversed());

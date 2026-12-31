@@ -44,6 +44,8 @@ final class DirectFact {
         +"另行(?:通知|发布|安排|指定)|何时|何人|无(?:法|记录|资料|信息|数据)|待(?:定|确认|补|审核|通知|指定|安排)|"
         +"暂不|未知|不详|暂无|不确定|没有|未定|不明|已作废|已撤销|哪里|什么|哪个|谁)|^(?:无|待|n/?a|tbd|null|unknown)$");
     private static final Pattern AFTER_TOPIC = Pattern.compile("^(?:$|[：:]|的|已|由|正在|现已|完成|开始|通过|共有|于|在|包含|召开|进入|采用|使用)");
+    private static final String EVENT_LINK = "(?:的|:|(?:今天|明天|本周|下周|本月|下月)?(?:计划|定于|预计|将|已|正在)?"
+        +"(?:安排|举办|举行|召开|筹备|开展|组织))?";
     private static final String LINK = "(?:为|是|[:=])[:=]?";
     private static final String COUNT = "(?:[0-9]{1,12}|[0-9]{1,3}(?:,[0-9]{3}){1,3}|[零〇一二两三四五六七八九十百千万亿]{1,18})";
     private static final String CODE = "(?:[\\p{L}\\p{N}][\\p{L}\\p{N}._/\\-]{0,58}|[\\p{IsHan}]{1,8}〔[0-9]{4}〕[0-9]+号)";
@@ -120,6 +122,11 @@ final class DirectFact {
             // 带限定词的编号要与原字段完全相同，不能用验收编号回答复核编号。
             String requested=stem.substring(split+1);
             if (MULTIPLE.matcher(requested).find()) return null;
+            if (PLACES.contains(label) && requested.length()>label.length()) {
+                // 场地问题可能同时限定项目和活动。忽略其中任何一个都会把其他项目或其他活动的地点混进来。
+                String activity=requested.substring(0,requested.length()-label.length());
+                return Rule.venue(stem.substring(0,split),activity,placePredicate(label));
+            }
             if (money || requested.endsWith("编号") || requested.endsWith("单号") || PEOPLE.contains(label)) {
                 subject=stem.substring(0,split);
                 label=requested;
@@ -132,11 +139,13 @@ final class DirectFact {
         if (PEOPLE.contains(field.group(2))) {
             return new Rule(subject,Pattern.quote(label)+LINK+"([\\p{IsHan}a-z·]{2,30})");
         }
-        if (PLACES.contains(label)) {
-            String where=label.equals("会场")?"会场":"(?:会议)?(?:地点|地址)";
-            return new Rule(subject,where+"(?:在|位于|"+LINK+")([^?。!]{1,72})");
-        }
+        if (PLACES.contains(label)) return new Rule(subject,placePredicate(label));
         return new Rule(subject,Pattern.quote(label)+LINK+"("+CODE+")");
+    }
+
+    private static String placePredicate(String label) {
+        String where=label.equals("会场")?"会场":"(?:会议)?(?:地点|地址)";
+        return where+"(?:在|位于|"+LINK+")([^?。!]{1,72})";
     }
 
     private static Rule headcount(String subject) {
@@ -145,9 +154,17 @@ final class DirectFact {
     }
 
     /** 上一句已说明对象时，允许后一句只写字段和值。另一具名对象必须重新核对。 */
-    private record Rule(String topic,Pattern full,Pattern bare) {
+    private record Rule(String topic,Pattern full,Pattern bare,Pattern introduction,Pattern detail) {
         Rule(String subject,String predicate) {
-            this(subject,Pattern.compile(subjectPattern(subject)+"的?"+predicate),Pattern.compile(predicate));
+            this(subject,Pattern.compile(subjectPattern(subject)+"的?"+predicate),Pattern.compile(predicate),null,null);
+        }
+
+        static Rule venue(String subject,String activity,String place) {
+            String title=subjectPattern(subject)+EVENT_LINK+Pattern.quote(activity);
+            String suffix="的?"+place;
+            // 同一句给出会场，或紧接着上一句的明确活动名称。不能让时间词充当主体通配符。
+            return new Rule(subject,Pattern.compile(title+suffix),Pattern.compile(Pattern.quote(activity)+suffix),
+                Pattern.compile(title),Pattern.compile(place));
         }
 
         private static String subjectPattern(String subject) {
@@ -176,6 +193,10 @@ final class DirectFact {
                 boolean contextual=!found && first;
                 if (!found && refersToTopic(previous)) {
                     claim=bare.matcher(line);
+                    found=claim.matches();
+                }
+                if (!found && introduction!=null && introduction.matcher(previous).matches()) {
+                    claim=detail.matcher(line);
                     found=claim.matches();
                 }
                 previous=line;

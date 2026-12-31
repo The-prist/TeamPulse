@@ -103,12 +103,16 @@ public class Synthesis {
         return words;
     }
     static List<Row> rank(List<Row> rows,String query,boolean graph){
+        return rank(rows,query,graph,false);
+    }
+    private static List<Row> rank(List<Row> rows,String query,boolean graph,boolean verifiedFields){
         var words=terms(query);
         Map<Row,Double> scores=new LinkedHashMap<>();
         for(var row:rows){
             var common=terms(row.body());
             common.retainAll(words);
-            scores.put(row,(double)common.size());
+            // 旧客户端同样保留经字段核验的同义词命中。统一的基础分不改变它们之间的排序。
+            scores.put(row,common.size()+(verifiedFields?1.0:0.0));
         }
         if(graph){
             var best=scores.entrySet().stream().filter(e->e.getValue()>0).max(Map.Entry.comparingByValue());
@@ -354,7 +358,7 @@ public class Synthesis {
         if(ask){
             // 先核对字段再排序，避免大量同主题段落把真正的答案挤出候选列表。
             // 原有权限与版本核验始终使用整个请求范围，图谱和语义搜索只接收可作证的片段。
-            var candidates=fact==null?rows:fact.candidates();
+            var candidates=fact==null?Evidence.forQuestion(rows,query):fact.candidates();
             if(request.hybrid()){
                 double[] vector=null;
                 retrieval="关键词与语义联合检索";
@@ -362,9 +366,10 @@ public class Synthesis {
                 else if(!candidates.isEmpty())try{vector=semantic.score(query,candidates);}
                 catch(SemanticSearch.CacheFailure e){retrieval="向量缓存读写失败，已按关键词检索";}
                 catch(com.teampulse.common.exception.BizException e){retrieval="向量服务不可用，已按关键词检索";}
-                hits=Evidence.retrieve(candidates,query,vector,request.graph());
+                hits=Evidence.retrieve(candidates,query,vector,request.graph(),fact!=null);
             }else{
-                hits=rank(candidates,query,request.graph()).stream().map(r->new Evidence.Hit(r,"",0,false)).toList();
+                hits=rank(candidates,query,request.graph(),fact!=null).stream()
+                    .map(r->new Evidence.Hit(r,fact==null?"":"字段匹配",0,false)).toList();
                 retrieval="关键词检索";
             }
             if(fact!=null)hits=fact.direct(hits);

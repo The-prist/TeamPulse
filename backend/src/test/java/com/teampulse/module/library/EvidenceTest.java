@@ -6,6 +6,27 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EvidenceTest {
+    @Test void oneNamedSubjectKeepsNeutralCluesAndSharedEvidence(){
+        var focus=parsed("p","流云项目已锁定交付版本。");
+        var rival=parsed("q","流光项目由第二组负责。");
+        var both=parsed("pq","流光项目和流云项目共享签到台。");
+        var bridge=parsed("ref","交付批次「明镜」在档案目录中。");
+        var rows=List.of(focus,rival,both,bridge);
+        assertEquals(List.of(focus,both,bridge),Evidence.forQuestion(rows,"流云项目交付版本是哪一个"));
+        for(var q:List.of("列出两个项目的负责人","流云项目和流光项目的交付情况","星光项目由谁负责",
+                "流云项目关联哪些其他项目","流云项目流光项目交付差异")){
+            assertEquals(rows,Evidence.forQuestion(rows,q));
+        }
+    }
+    @Test void titlesUseExtractedBodyNamesAndPreserveKind(){
+        var target=parsed("p","星河平台账户说明。");
+        var other=parsed("q","星火平台给出密码重置方法。");
+        var anotherType=parsed("s","星火系统对接星河平台。");
+        var unlabelled=parsed("f","整个系统共用验证码。");
+        var rows=List.of(target,other,anotherType,unlabelled);
+        assertEquals(List.of(target,anotherType,unlabelled),Evidence.forQuestion(rows,"星河平台如何申请账户"));
+        assertEquals(rows,Evidence.forQuestion(rows,"星河如何申请账户"));
+    }
     @Test void headingLikeInstructionsKeepTheMatchingSourceLineWhenNoOtherQuoteSurvives(){
         String q="请提交测试报告";
         for(String body:List.of(q+"\n附上验收记录","附上验收记录\n"+q)){

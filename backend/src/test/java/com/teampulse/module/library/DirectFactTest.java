@@ -248,6 +248,71 @@ class DirectFactTest {
         }
     }
 
+    @ParameterizedTest @ValueSource(booleans={true,false})
+    void aQualifiedVenueMustBelongToTheNamedEvent(boolean hybrid) {
+        var right=row("现场",1,"晨星计划的技术交流地点在锦绣楼一层，签到时间为八点。");
+        var other=row("易混",1,"晨光计划的技术交流地点在图书馆。");
+        var different=row("闭幕",1,"晨星计划的闭幕地点为学术厅。");
+        var result=ask("晨星计划的技术交流地点在哪里？",hybrid,other,right,different);
+        assertEquals(List.of(right),result.sources());
+        assertEquals("晨星计划的技术交流地点在锦绣楼一层 [1]",result.text());
+        assertTrue(ask("晨星计划的技术交流地点在哪里？",hybrid,different,other).sources().isEmpty());
+        assertTrue(ask("晨星计划的技术交流会场在哪里？",hybrid,different,other).sources().isEmpty());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"晨星下周将安排成果发布。","晨星的成果发布。","晨星安排成果发布。"})
+    void aVenueCanFollowTheSpecificEventInTheSameVersion(String intro) {
+        var venue=row("纪要",2,"会场位于海棠厅，时间待定。");
+        var result=ask("晨星的成果发布会场在哪里？",true,row("纪要",1,intro),venue);
+        assertEquals(List.of(venue),result.sources());
+        assertEquals("会场位于海棠厅 [1]",result.text());
+    }
+
+    @ParameterizedTest @ValueSource(strings={"晨星二期安排成果发布。","晨光的成果发布。","晨星安排结业典礼。","晨星与月华筹备成果发布。"})
+    void competingSubjectsCannotLendAVenueToAnEvent(String intro) {
+        var venue=row("纪要",2,"会场位于松林厅。");
+        assertTrue(ask("晨星的成果发布会场在哪里？",true,row("纪要",1,intro),venue).sources().isEmpty());
+    }
+
+    @Test void preciseLocationsAndCompoundQuestionsUseDifferentPaths() {
+        var record=row("项目",1,"芦笛计划的寄送地址为滨江路 50 号。");
+        assertEquals(List.of(record),ask("芦笛计划的寄送地址在哪里？",true,record).sources());
+        assertTrue(ask("芦笛计划的注册地址在哪里？",true,record).sources().isEmpty());
+        assertNull(DirectFact.find("芦笛计划的负责人和开幕地点在哪里？",List.of(record)));
+    }
+
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void exactEventEvidenceSurvivesAShortClauseAndUnavailableVectorService(boolean hybrid) {
+        String q="北辰的模型讲座地点在哪里？";
+        var intro=row("本周",1,"北辰明天将举办模型讲座。");
+        var detail=row("本周",2,"地址为阶梯教室。");
+        var wrong=row("下周",1,"北辰的嘉宾交流地点为信息楼。");
+        var docs=List.of(intro,detail,wrong);
+        var ids=List.of("本周","下周");
+        var library=mock(Library.class);
+        when(library.rows("p1",ids)).thenReturn(docs);
+        var semantic=mock(SemanticSearch.class);
+        when(semantic.score(eq(q),anyList())).thenThrow(TextIndex.invalid("无法连接"));
+        var service=new Synthesis(new ObjectMapper(),library,new MockEnvironment(),semantic);
+        var result=service.answer("p1",new Synthesis.Request(ids,"ask",q,true,false,hybrid,"",null));
+        assertEquals(List.of(detail),result.sources());
+        assertEquals("地址为阶梯教室。 [1]",result.text());
+        assertTrue(result.reasons().get(0).contains("对象见同版前一段"));
+        if(hybrid)verify(semantic).score(q,List.of(detail));
+    }
+
+    @Test void comparableProjectNamesMustNotDetermineEachOthersSignInInstructions() {
+        var good=new Library.Row("a","通知.txt","其他资料",1,1,"第 1 段",
+            "霁月项目集中报到，入口在南门。",List.of("霁月"));
+        var wrong=new Library.Row("b","须知.txt","其他资料",1,1,"第 1 段",
+            "霁云项目集中报到，入口在北门。",List.of("霁云"));
+        for(boolean hybrid:List.of(true,false)){
+            assertEquals(List.of(good),ask("哪个入口可以在霁月项目报到",hybrid,wrong,good).sources());
+            var both=ask("对比霁云项目和霁月项目报到入口的差异",hybrid,good,wrong);
+            assertEquals(2,both.sources().size());
+        }
+    }
+
     @ParameterizedTest @ValueSource(booleans={false,true})
     void adjacentSubjectMustHaveTheSameFileRevisionAndSequence(boolean hybrid) {
         var title=row("甲",1,"冰河系统已交接。");
