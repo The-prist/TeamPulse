@@ -46,7 +46,7 @@ const fullTests=[
   'workspace','assistant','classification-review','related-scope','nested-library',
   'library-tag-api','library-tag-ui',
   'graph-report','grounded-qa','shared-history','scan-search','library','lifecycle','library-login',
-  'persistent-ux','login-weather','library/verify-evaluation','library/category-check',
+  'persistent-ux','login-weather','library/verify-evaluation','library/category-check','library/direct-facts',
 ]
 const tasks=full ? fullTests.map(s=>'tests/'+(s.includes('/')?s:'ui/'+s)+'.mjs') : requested
 assert(tasks?.length && outputPath && distPath, 'Usage: node tests/ui/verify-build.mjs <dist> <results> <test.mjs> [...]')

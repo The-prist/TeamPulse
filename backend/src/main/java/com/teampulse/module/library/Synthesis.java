@@ -350,21 +350,25 @@ public class Synthesis {
         List<Row> selected;
         List<Evidence.Hit> hits=List.of();
         String retrieval="";
+        var fact=ask?DirectFact.find(query,rows):null;
         if(ask){
+            // 先核对字段再排序，避免大量同主题段落把真正的答案挤出候选列表。
+            // 原有权限与版本核验始终使用整个请求范围，图谱和语义搜索只接收可作证的片段。
+            var candidates=fact==null?rows:fact.candidates();
             if(request.hybrid()){
                 double[] vector=null;
                 retrieval="关键词与语义联合检索";
                 if(query.length()>120||rows.size()>512)retrieval="超出向量范围，已按关键词检索";
-                else try{vector=semantic.score(query,rows);}
+                else if(!candidates.isEmpty())try{vector=semantic.score(query,candidates);}
                 catch(SemanticSearch.CacheFailure e){retrieval="向量缓存读写失败，已按关键词检索";}
                 catch(com.teampulse.common.exception.BizException e){retrieval="向量服务不可用，已按关键词检索";}
-                hits=Evidence.retrieve(rows,query,vector,request.graph());
-                selected=hits.stream().map(Evidence.Hit::row).toList();
+                hits=Evidence.retrieve(candidates,query,vector,request.graph());
             }else{
-                selected=rank(rows,query,request.graph());
-                hits=selected.stream().map(r->new Evidence.Hit(r,"",0,false)).toList();
+                hits=rank(candidates,query,request.graph()).stream().map(r->new Evidence.Hit(r,"",0,false)).toList();
                 retrieval="关键词检索";
             }
+            if(fact!=null)hits=fact.direct(hits);
+            selected=hits.stream().map(Evidence.Hit::row).toList();
         }
         else{
             selected=new ArrayList<>();
@@ -401,7 +405,10 @@ public class Synthesis {
         recheck(key,request,expected,rows);
         if(request.useModel()&&classify)answer=classification(answer);
         if(request.useModel()&&(report||"summary".equals(request.mode())))answer=supported(answer,selected);
-        if(ask)answer=Evidence.quote(hits,query,request.useModel()?answer:"");
+        if(ask){
+            String draft=request.useModel()?answer:"";
+            answer=fact==null?Evidence.quote(hits,query,draft):fact.quote(selected,draft);
+        }
         if("report".equals(request.mode())){
             String heading=query.isBlank()?"专题报告":query;
             answer="# "+heading+"\n\n"+(request.useModel()?"## 综合概述（模型选摘）\n"+answer:"")+ReportPlan.sections(selected,request.layout())+outline(selected);

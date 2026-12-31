@@ -1,5 +1,6 @@
 .env
 .env.*
+.showcase/
 app.jar
 dist/
 weights/

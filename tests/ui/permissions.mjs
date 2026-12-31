@@ -33,8 +33,23 @@ function saveVisit(role,path,actual,expected,errors=[]){
 }
 const contextOptions={viewport,reducedMotion:'reduce',locale:'zh-CN',hasTouch:round!==1}
 
-const db=sql=>execFileSync('mysql.exe',['--no-defaults','-h127.0.0.1','-P13397','-uroot','-D'+verificationDatabase(),'-BN'],
- {input:sql,encoding:'utf8',env:{...process.env,MYSQL_PWD:process.env.TEST_DB_PASS}}).trim()
+// Docker 用户无需将 MySQL 映射到宿主机。仅允许测试栈内与声明库名一致的专用实例。
+const container=process.env.TP_TEST_DB_CONTAINER
+if(container){
+ assert(/^tp_(qa|accept)_[a-z0-9_]+-mysql-1$/.test(container),'Use a dedicated local QA MySQL container')
+ const project=container.slice(0,-'-mysql-1'.length)
+ const label=execFileSync('docker',['inspect','--type','container','--format',
+   '{{index .Config.Labels "com.docker.compose.project"}}',container],{encoding:'utf8',windowsHide:true})
+ assert.equal(label.trim(),project)
+ const database=execFileSync('docker',['exec',container,'printenv','MYSQL_DATABASE'],{encoding:'utf8',windowsHide:true})
+ assert.equal(database.trim(),verificationDatabase())
+}
+function db(sql){
+ const client=['--no-defaults','-h127.0.0.1',container?'-P3306':'-P13397','-uroot','-D'+verificationDatabase(),'-BN']
+ const args=container?['exec','-i','--env','MYSQL_PWD',container,'mysql',...client]:client
+ return execFileSync(container?'docker':'mysql.exe',args,
+   {input:sql,encoding:'utf8',windowsHide:true,env:{...process.env,MYSQL_PWD:process.env.TEST_DB_PASS}}).trim()
+}
 async function post(path,body,token){
  const res=await fetch(apiBase+'/'+path,{method:'POST',
  headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body)})
