@@ -45,13 +45,16 @@ final class TextIndex {
     static String classify(String s) {
         String opening=s.strip().split("[\\r\\n。！？：:]",2)[0].strip();
         if(opening.length()>40||opening.contains("，")||opening.contains("；"))opening="";
-        String best="其他资料";
+        String best=null;
         int top=1;
         for(var purpose:PURPOSES){
             int score=purpose.score(s,opening);
             if(score>top){top=score;best=purpose.label();}
         }
-        return best;
+        // A heading or several independent markers take priority. A single
+        // incidental marker can be corrected only by stronger body evidence.
+        if (top >= 4) return best;
+        return PurposeProfiles.classify(s, best == null ? PurposeProfiles.OTHER : best);
     }
     // “以上为系统演示材料”一类句子的前缀不代表系统名，不能作为跨文档连线。
     private static final Set<String> GENERIC_PREFIXES=Set.of(

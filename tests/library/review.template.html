@@ -86,15 +86,15 @@ summary{cursor:pointer}
  <div class="row"><h2 tabindex="-1" id="finished"></h2><button class="primary" id="download">导出人工标注 JSON</button></div>
  <div class="panel">
   <h2>分类结果对比</h2>
-  <p>以本次人工选择为参照。补充分支仅在规则判为“其他资料”时采用模型建议，其余保留规则结果。无效建议计为未命中。</p>
+  <p>以本次人工选择为参照。默认归类综合文体规则和固定样本。模拟补充只在默认结果为“其他资料”且模型建议有效时采用建议。无效建议在模型单评中计为未命中，在模拟补充中保留原类别。</p>
   <div class="table"><table><thead><tr><th>方法</th><th>命中数</th><th>准确率</th><th>宏 F1</th></tr></thead><tbody id="summary"></tbody></table></div>
   <small>准确率为命中份数除以全部份数。宏 F1 取八类 F1 的算术平均值。某类没有人工样本且没有预测结果时，该类 F1 计 0。</small>
-  <details><summary>查看每类样本量与 F1</summary><div class="table"><table><thead><tr><th>类别</th><th>人工标注份数</th><th>规则</th><th>模型</th><th>补充分支</th></tr></thead><tbody id="classes"></tbody></table></div></details>
+  <details><summary>查看每类样本量与 F1</summary><div class="table"><table><thead><tr><th>类别</th><th>人工标注份数</th><th>默认归类</th><th>模型</th><th>模拟补充</th></tr></thead><tbody id="classes"></tbody></table></div></details>
  </div>
  <div class="panel">
   <h2>逐份复核</h2>
   <p>浅橙色表示与人工标注不同。点击资料编号查看原文。导出的 JSON 包含匿名编号、正文指纹、人工标注及三种方法的评测结果。</p>
-  <div class="table"><table><thead><tr><th>编号</th><th>人工标注</th><th>规则</th><th>模型</th><th>补充分支</th></tr></thead><tbody id="comparison"></tbody></table></div>
+  <div class="table"><table><thead><tr><th>编号</th><th>人工标注</th><th>默认归类</th><th>模型</th><th>模拟补充</th></tr></thead><tbody id="comparison"></tbody></table></div>
   <article id="reviewBody" hidden tabindex="-1"></article>
  </div>
 </section>
@@ -200,7 +200,7 @@ el('finish').onclick=()=>{
  el('confirm').close()
  el('study').hidden=true;el('report').hidden=false
  el('finished').textContent='已提交 '+samples.length+' 份人工标注'
- const methodNames=['规则分类','模型分类','规则 + 模型补充']
+ const methodNames=['默认归类','模型单独建议','模拟补充']
  scores.forEach((s,i)=>row('summary',[methodNames[i],s.hits+' / '+samples.length,pct(s.accuracy),pct(s.macroF1)]))
  labels.forEach((label,i)=>row('classes',[label,scores[0].perClass[i].actual,...scores.map(s=>pct(s.perClass[i].f1))]))
  samples.forEach((sample,i)=>{

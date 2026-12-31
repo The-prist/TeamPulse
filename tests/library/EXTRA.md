@@ -11,6 +11,10 @@ python tests/library/complex-fixtures.py fixtures
 node tests/library/parallel-read.mjs fixtures load.json
 ```
 
+## 默认归类与模型建议
+
+使用 `python tests/library/profiles.py` 可在离线状态复算三组参考材料的留组验证。旧字段 `rule` 和 `ruleMatched` 表示上传后的默认归类及命中数。当前版本包含文体线索和按正文特征计算的样本分类器。模型建议和模拟补充策略分别计分，参见[正文归类](../../docs/正文归类.md)。
+
 ## 补充语料
 
 运行 `node tests/library/transfer.mjs transfer-results.json`。transfer.json 是独立于主验收集的合成样本，含 14 份材料、10 道有答案问题与 2 道无答案问题。按题计算前三份不同来源精确率与召回率，再做宏平均。空来源正题计零，无答案问题单独报告空来源数。只测检索，关闭生成，不能据此评价语言模型。若修改算法时查看过该组材料，后续应当将其列为回归集。

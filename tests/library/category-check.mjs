@@ -52,4 +52,4 @@ const assistedMatched=rows.filter(r=>r.expected===(r.rule==='其他资料'&&Obje
 if(process.env.TP_EVIDENCE)writeFileSync(join(process.env.TP_EVIDENCE,'category-check.json'),
   JSON.stringify({matched,ruleMatched,assistedMatched,n:rows.length,rows},null,2))
 console.log('PASS',rows.length,'revisions with original passages,',matched,'synthetic label matches')
-console.log('Rule hits',ruleMatched,'assisted policy hits',assistedMatched)
+console.log('Default category hits',ruleMatched,'simulated fallback hits',assistedMatched)

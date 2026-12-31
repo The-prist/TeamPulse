@@ -310,7 +310,7 @@ public class Synthesis {
         }
         return out.toString();
     }
-    static final List<String> LABELS=List.of("需求分析","设计文档","交付记录","测试报告","会议纪要","学习笔记","实验记录","其他资料");
+    static final List<String> LABELS=PurposeProfiles.LABELS;
 
     static String classifyBody(List<Row> rows){
         // 模型只能看到正文，不能从文件名或已有分类中直接复制预测结果。
