@@ -51,10 +51,12 @@ const btn = (page, name) => page.getByRole('button', { name, exact: true })
 const go = page => page.goto(new URL('/login', base).href, { waitUntil: 'domcontentloaded' })
 const see = (page, text) => page.locator('.sky-card').filter({ hasText: text }).waitFor()
 const response = page => page.waitForResponse(r => new URL(r.url()).pathname === endpoint)
-async function choose(page, district) {
+async function choose(page, city, district) {
   await btn(page, '更换城市').click()
   await page.locator('.region-dialog .el-cascader input').fill(district)
-  await page.locator('.sky-regions .el-cascader__suggestion-item').filter({ hasText: district }).first().click()
+  // More than one city has a 南山区. A strict locator must match the complete choice.
+  await page.locator('.sky-regions .el-cascader__suggestion-item')
+    .filter({ hasText: city }).filter({ hasText: district }).click()
   await page.locator('.region-dialog .el-button--primary').click()
 }
 async function reset(page) {
@@ -113,7 +115,7 @@ async function overlap() {
   })
   await go(page)
   await see(page, '定位中')
-  await choose(page, '临平区')
+  await choose(page, '杭州市', '临平区')
   await see(page, '全市天气')
   await see(page, '16°C')
   const done = response(page)
@@ -141,7 +143,7 @@ async function overlap() {
 
 async function liveSite() {
   const page = await openPage(null, Number(process.env.SKY_WIDTH || 1280))
-  async function check(action, source) {
+  async function check(action, source, city) {
     const [r] = await Promise.all([response(page), action()])
     assert.equal(r.status(), 200)
     assert.match(r.headers()['cache-control'] || '', /no-store/)
@@ -152,7 +154,8 @@ async function liveSite() {
     assert(Boolean(data.city && data.observedAt))
     assert(!('ip' in data) && !('clientIp' in data))
     if (source === 'manual') {
-      assert(!data.ipCity && data.city === '深圳市' && data.district === '南山区')
+      assert(!data.ipCity && data.city === city && data.district === '南山区')
+      assert.equal(new URL(r.url()).searchParams.get('city'), city)
     }
     await page.waitForFunction(d => {
       const card = document.querySelector('.sky-card')
@@ -165,11 +168,12 @@ async function liveSite() {
     assert.equal(await page.locator('.sky-retry').count(), 0)
   }
   await check(() => go(page), 'ip')
-  await check(() => choose(page, '南山区'), 'manual')
-  await check(() => page.reload(), 'manual')
+  await check(() => choose(page, '鹤岗市', '南山区'), 'manual', '鹤岗市')
+  await check(() => choose(page, '深圳市', '南山区'), 'manual', '深圳市')
+  await check(() => page.reload(), 'manual', '深圳市')
   await check(() => reset(page), 'ip')
   await page.close()
-  console.log('PASS live IP estimate, Shenzhen district, reload, automatic reset, time, temperature and weather code')
+  console.log('PASS live IP estimate, Hegang and Shenzhen same-name districts, reload, reset, time, temperature and weather code')
 }
 
 try {
