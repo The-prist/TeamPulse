@@ -5,10 +5,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { readFileSync } from 'node:fs'
 import { createModelServer, categories } from '../../tools/local-model/server.mjs'
 
-const java=readFileSync(new URL('../../backend/src/main/java/com/teampulse/module/library/Synthesis.java',import.meta.url),'utf8')
-const labels=java.match(/LABELS\s*=\s*List\.of\(([^)]+)\)/)
-assert(labels)
-assert.deepEqual(categories,JSON.parse('['+labels[1]+']'))
+// Check the shared Java vocabulary as well as the binding used to build model prompts.
+const library=new URL('../../backend/src/main/java/com/teampulse/module/library/',import.meta.url)
+const synthesis=readFileSync(new URL('Synthesis.java',library),'utf8')
+assert.match(synthesis,/\bLABELS\s*=\s*PurposeProfiles\.LABELS\s*;/)
+const profiles=readFileSync(new URL('PurposeProfiles.java',library),'utf8')
+const labels=profiles.match(/\bLABELS\s*=\s*List\.of\(([^)]+)\)/)
+const other=profiles.match(/\bString\s+OTHER\s*=\s*("[^"]+")\s*;/)
+assert(labels && other,'Expected the shared document categories and fallback label')
+const javaCategories=JSON.parse('['+labels[1].replace(/\bOTHER\b/g,()=>other[1])+']')
+assert.deepEqual(categories,javaCategories)
 
 async function verify(server, run) {
   server.listen(0, '127.0.0.1')
