@@ -71,7 +71,8 @@ async function states() {
       case 1: return { source: 'fallback', city: '北京市', weatherCode: 3, cloudCover: 50, temperature: null }
       case 2: return { ...original, weatherStatus: 'stale', temperature: -3.4 }
       case 3: return original
-      default: return { ...original, weatherCode: 61, temperature: 7 }
+      case 4: return { ...original, weatherCode: 61, temperature: 7 }
+      default: return { ...original, weatherCode: 0, temperature: count, isDay: count === 5 ? 1 : 0 }
     }
   }, 320)
   await go(page)
@@ -94,8 +95,15 @@ async function states() {
   assert.equal(await page.evaluate(() => window.__tpLoginSky.weather.bucket), 'rain')
   assert.equal(count, 4)
   assert.equal(await page.locator('.sky-sources a').count(), 2)
+  await page.clock.fastForward(600000)
+  await see(page, '5°C')
+  const icon = page.locator('.weather-report svg')
+  const sun = await icon.innerHTML()
+  await page.clock.fastForward(600000)
+  await see(page, '6°C')
+  assert.notEqual(await icon.innerHTML(), sun)
   await page.close()
-  console.log('PASS unknown city, stale time, zero temperature, WMO 2, retry, 10-minute refresh and rain')
+  console.log('PASS unknown city, stale time, zero temperature, WMO 2, retry, 10-minute refresh, rain and night icon')
 }
 
 async function overlap() {
@@ -143,6 +151,7 @@ async function overlap() {
 
 async function liveSite() {
   const page = await openPage(null, Number(process.env.SKY_WIDTH || 1280))
+  await page.setViewportSize({ width: page.viewportSize().width, height: Number(process.env.SKY_HEIGHT || 780) })
   async function check(action, source, city) {
     const [r] = await Promise.all([response(page), action()])
     assert.equal(r.status(), 200)
@@ -166,6 +175,11 @@ async function liveSite() {
         card.textContent.includes(d.source === 'ip' ? 'IP 估算' : '手动选择')
     }, data)
     assert.equal(await page.locator('.sky-retry').count(), 0)
+    if (source === 'manual') {
+      const labels = page.locator('#sky-place, .sky-meta > span, .weather-report')
+      assert(await labels.evaluateAll(nodes => nodes.length === 4 &&
+        nodes.every(el => el.clientWidth >= el.scrollWidth && el.clientHeight >= el.scrollHeight)))
+    }
   }
   await check(() => go(page), 'ip')
   await check(() => choose(page, '鹤岗市', '南山区'), 'manual', '鹤岗市')

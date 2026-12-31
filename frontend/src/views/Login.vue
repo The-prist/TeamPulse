@@ -177,7 +177,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Location, Lock, User } from '@element-plus/icons-vue'
-import { Cloudy, Lightning, Moon, MostlyCloudy, PartlyCloudy, Pouring, Sunny } from '@element-plus/icons-vue'
+import { Cloudy, Lightning, Moon, MoonNight, MostlyCloudy, PartlyCloudy, Pouring, Sunny } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { loginGuardApi } from '@/api'
 import { useSkyStore } from '@/stores/sky'
@@ -234,7 +234,13 @@ const WEATHER_ICON = {
   fog: Cloudy,
   thunder: Lightning,
 }
-const weatherIcon = computed(() => WEATHER_ICON[sky.bucket] || MostlyCloudy)
+const weatherIcon = computed(() => {
+  if (sky.override === 'auto' && sky.context?.isDay === 0) {
+    if (sky.bucket === 'clear') return Moon
+    if (sky.bucket === 'mostly-clear') return MoonNight
+  }
+  return WEATHER_ICON[sky.bucket] || MostlyCloudy
+})
 const place = computed(() => sky.city ? sky.placeLabel : sky.loading ? (sky.isManual ? '切换中' : '定位中') : '选择城市')
 const showWeather = computed(() => sky.override !== 'auto' || (sky.temperature !== null && !sky.error))
 const weatherSource = computed(() => {
@@ -581,10 +587,12 @@ async function login() {
 .sky-meta, .sky-sources { display: flex; align-items: center; gap: 5px; }
 .sky-meta {
   flex: 1 0 100%; min-width: 0; justify-content: space-between; white-space: nowrap;
+  flex-wrap: wrap; row-gap: 0;
   color: #b6dbd2; font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums;
 }
 .sky-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .sky-meta .is-stale { color: #ffdb9f; }
+.sky-sources { margin-inline-start: auto; }
 .sky-sources a { color: inherit; text-decoration: none; }
 .sky-sources a:hover, .sky-sources a:focus-visible { color: white; text-decoration: underline; }
 .sky-change:hover, .sky-retry:hover { color: #9df4d8; }
@@ -716,11 +724,6 @@ async function login() {
   .brand { flex-direction: row; align-items: center; gap: 12px; padding: 7px 14px; }
   .brand-lockup { font-size: 16px; gap: 6px; }
   .sky-card { flex: 1; min-width: 0; padding-top: 0; }
-  .sky-change .el-icon:first-child { display: none; }
-  .sky-meta { font-size: 10px; line-height: 14px; }
-  .sky-sources { gap: 3px; }
-  .weather-report { gap: 3px; }
-  .weather-report strong { font-size: 14px; }
 }
 @container login (max-width: 410px) and (max-height: 540px) {
   .brand-lockup span { display: none; }
@@ -734,6 +737,19 @@ async function login() {
   .sky-card { display: flex; flex-wrap: wrap; gap: 0 8px; padding-top: 4px; border-top: 1px solid #b1fbe035; }
   .sky-change { min-height: 28px; }
   .weather-report { min-height: 24px; }
+}
+@container login (max-width: 710px) and (max-height: 540px) {
+  .sky-card { column-gap: 5px; font-size: 12px; }
+  .sky-change { gap: 3px; }
+  .sky-change .el-icon:first-child { display: none; }
+  .sky-change span {
+    text-align: left; white-space: normal; overflow-wrap: anywhere; line-height: 1.3;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .sky-meta { font-size: 10px; line-height: 14px; }
+  .sky-sources, .weather-report { gap: 3px; }
+  .weather-report svg, .weather-report .el-icon { font-size: 17px; }
+  .weather-report strong { font-size: 14px; }
 }
 @container login (max-height: 340px) {
   .login-scroll { padding-bottom: 18px; }
