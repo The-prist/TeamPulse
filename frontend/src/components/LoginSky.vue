@@ -1375,6 +1375,11 @@ function onWeatherChange(e) {
 const intensityApplies = computed(() => bucketHasIntensity(skyStore.bucket))
 
 const localBucket = computed(() => weatherBucket(skyStore.weatherCode, skyStore.cloudCover))
+const automaticWeather = computed(() => {
+  if (skyStore.error) return '暂无天气'
+  if (skyStore.temperature === null) return '获取中'
+  return (skyStore.stale ? '缓存 · ' : '') + BUCKET_LABEL[localBucket.value]
+})
 const localIntensity = computed(() => weatherIntensity(skyStore.weatherCode, skyStore.context?.precipitation))
 
 /** 当前堆积百分比 */
@@ -1559,7 +1564,7 @@ onBeforeUnmount(() => {
     <div v-show="!collapsed" class="dc-row dc-weather">
       <span class="dc-weather-label">天气</span>
       <select class="dc-select" aria-label="模拟天气" :value="skyStore.override" @change="onWeatherChange">
-        <option value="auto">自动（{{ BUCKET_LABEL[localBucket] }}）</option>
+        <option value="auto">自动（{{ automaticWeather }}）</option>
         <option v-for="b in BUCKETS" :key="b" :value="b">{{ BUCKET_LABEL[b] }}</option>
       </select>
     </div>
@@ -1575,7 +1580,7 @@ onBeforeUnmount(() => {
         @change="onIntensityChange"
       >
         <option v-if="intensityApplies" value="auto">自动（{{ INTENSITY_LABEL[localIntensity] }}）</option>
-        <option v-else value="auto">不适用（{{ skyStore.bucketLabel }}）</option>
+        <option v-else value="auto">不适用</option>
         <option v-if="intensityApplies" value="1">小</option>
         <option v-if="intensityApplies" value="2">中</option>
         <option v-if="intensityApplies" value="3">大</option>
@@ -1605,7 +1610,10 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <p v-show="!collapsed" v-if="isPreview" class="dc-hint">点「恢复实时」回到北京时间和当地天气</p>
+    <p v-show="!collapsed" v-if="isPreview" class="dc-hint">点「恢复实时」退出模拟预览</p>
+    <p v-show="!collapsed" v-else-if="skyStore.error" class="dc-hint">天气不可用，显示默认天空</p>
+    <p v-show="!collapsed" v-else-if="skyStore.stale" class="dc-hint">正在显示缓存天气</p>
+    <p v-show="!collapsed" v-else-if="skyStore.temperature === null" class="dc-hint">正在获取天气</p>
     <p v-show="!collapsed" v-else class="dc-hint">跟随北京时间和当地天气</p>
     <p v-if="!collapsed && reduced" class="dc-hint">系统已开启减少动态效果</p>
   </section>

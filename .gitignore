@@ -28,6 +28,8 @@ frontend/vite-dev.log
 .dsh-acl-recovery/
 
 # ---- 敏感配置 ----
+*.mmdb
+*.mmdb.gz
 .env
 .env.local
 .env.*.local

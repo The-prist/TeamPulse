@@ -9,11 +9,10 @@ const REGION_KEY = 'tp_sky_region'
  * 登录页「我所在的城市 + 现在什么天气」。
  *
  * 数据来源两条：
- *   1. 默认：后端按访客真实 IP 定位（/api/v1/public/sky-context）
+ *   1. 默认：服务器离线估算网络出口城市，天气请求只带坐标。
  *   2. 手动：访客在登录卡上改选省/市/区，选择结果存 localStorage，下次进来沿用
  *
- * 任何一个环节失败（后端不可达 / 第三方超时）都只是拿不到天气，
- * 画面回落到「多云」——登录页不能因为查天气失败而白屏。
+ * 缺数据时只绘制中性天空，卡片明确提示状态，不能当成真实预报。
  */
 export const useSkyStore = defineStore('sky', () => {
   /** 后端返回的天空上下文 */
@@ -28,9 +27,12 @@ export const useSkyStore = defineStore('sky', () => {
   const intensityOverride = ref('auto')
   const loading = ref(false)
   const error = ref('')
+  const locationFailed = ref(false)
   /** 上次成功取到天气的时间戳，用于「是否过期」判断 */
   const lastLoadedAt = ref(0)
   let refreshTimer = null
+  let retryTimer = null
+  let sequence = 0
 
   const city = computed(() => context.value?.city || '')
   const province = computed(() => context.value?.province || '')
@@ -41,9 +43,13 @@ export const useSkyStore = defineStore('sky', () => {
     return typeof t === 'number' ? Math.round(t) : null
   })
   const cloudCover = computed(() => context.value?.cloudCover ?? 50)
-  const weatherCode = computed(() => context.value?.weatherCode ?? 3)
+  const weatherCode = computed(() => context.value?.weatherCode ?? null)
   const source = computed(() => context.value?.source || 'fallback')
   const isManual = computed(() => Boolean(manual.value?.city || manual.value?.district))
+  const stale = computed(() => context.value?.weatherStatus === 'stale')
+  const observation = computed(() => context.value?.observedAt?.slice(11, 16) || '')
+  const cityOnly = computed(() => Boolean(isManual.value && manual.value?.district &&
+    context.value?.scope === 'city' && city.value && city.value !== manual.value.district))
 
   /** 真正生效的天气档位：调试覆盖 > 真实天气 */
   const bucket = computed(() => {
@@ -71,7 +77,8 @@ export const useSkyStore = defineStore('sky', () => {
       const raw = localStorage.getItem(REGION_KEY)
       if (!raw) return null
       const v = JSON.parse(raw)
-      return v && (v.city || v.district) ? v : null
+      return typeof v?.city === 'string' && v.city && typeof v?.province === 'string' &&
+        (!v.district || typeof v.district === 'string') ? v : null
     } catch {
       return null
     }
@@ -89,35 +96,68 @@ export const useSkyStore = defineStore('sky', () => {
     }
   }
 
-  async function load() {
+  async function load(allowRetry = true) {
+    const current = ++sequence
+    clearTimeout(retryTimer)
+    let retryable = false
     loading.value = true
     error.value = ''
+    locationFailed.value = false
     try {
       const params = {}
       if (manual.value?.province) params.province = manual.value.province
       if (manual.value?.city) params.city = manual.value.city
       if (manual.value?.district) params.district = manual.value.district
-      context.value = await skyApi.context(params)
-      lastLoadedAt.value = Date.now()
-      if (context.value?.source === 'fallback' && isManual.value) {
-        error.value = '所选地点查不到天气，已回落到默认城市'
+      const result = await skyApi.context(params)
+      if (current !== sequence) return
+      if (!result?.city || result.source === 'fallback' || (isManual.value && result.source !== 'manual')) {
+        context.value = null
+        locationFailed.value = !isManual.value
+        error.value = isManual.value ? '该地区暂时无法匹配，请重新选城' : '无法定位网络出口，请手动选择城市'
+      } else if (!Number.isFinite(result.temperature) || !Number.isFinite(result.weatherCode) ||
+        result.weatherStatus === 'unavailable') {
+        context.value = { province: result.province, city: result.city, district: result.district,
+          scope: result.scope, source: result.source, weatherStatus: 'unavailable' }
+        error.value = '暂时无法获取天气，请稍后重试'
+        retryable = true
+      } else {
+        context.value = result
+        lastLoadedAt.value = Date.now()
+        retryable = result.weatherStatus === 'stale'
       }
-    } catch (e) {
-      error.value = '天气获取失败，按多云展示'
+    } catch {
+      if (current !== sequence) return
+      context.value = null
+      error.value = '天气服务暂时不可用，请重试'
+      retryable = true
     } finally {
-      loading.value = false
+      if (current === sequence) {
+        if (error.value) lastLoadedAt.value = 0
+        loading.value = false
+        // Once per refresh, after the backend's five-second failure cooldown.
+        if (allowRetry && retryable) {
+          retryTimer = setTimeout(() => {
+            if (!document.hidden && sequence === current) load(false)
+          }, 10_000)
+        }
+      }
     }
+    // Ignore notifications for an earlier choice, or after leaving the login page.
+    return current === sequence
   }
 
   /** 定时刷新天气：默认 10 分钟（与后端缓存 TTL 对齐） */
   function startAutoRefresh(intervalMs = 10 * 60 * 1000) {
     stopAutoRefresh()
     refreshTimer = setInterval(() => {
-      load()
+      if (!document.hidden && !loading.value) load()
     }, intervalMs)
   }
 
   function stopAutoRefresh() {
+    sequence++
+    clearTimeout(retryTimer)
+    loading.value = false
     if (refreshTimer) {
       clearInterval(refreshTimer)
       refreshTimer = null
@@ -126,7 +166,7 @@ export const useSkyStore = defineStore('sky', () => {
 
   /** 页面重新回到前台时用：数据超过 maxAgeMs 才重新取，避免频繁请求 */
   function refreshIfStale(maxAgeMs = 5 * 60 * 1000) {
-    if (!lastLoadedAt.value || Date.now() - lastLoadedAt.value > maxAgeMs) {
+    if (!loading.value && (stale.value || !lastLoadedAt.value || Date.now() - lastLoadedAt.value > maxAgeMs)) {
       return load()
     }
     return Promise.resolve()
@@ -156,15 +196,15 @@ export const useSkyStore = defineStore('sky', () => {
   }
 
   async function setManual(next) {
+    context.value = null
+    lastLoadedAt.value = 0
     manual.value = next && (next.city || next.district) ? next : null
     persistManual()
-    await load()
+    return load()
   }
 
   async function resetManual() {
-    manual.value = null
-    persistManual()
-    await load()
+    return setManual(null)
   }
 
   return {
@@ -176,6 +216,7 @@ export const useSkyStore = defineStore('sky', () => {
     intensity,
     loading,
     error,
+    locationFailed,
     city,
     province,
     district,
@@ -185,6 +226,9 @@ export const useSkyStore = defineStore('sky', () => {
     weatherCode,
     source,
     isManual,
+    cityOnly,
+    stale,
+    observation,
     bucket,
     bucketLabel,
     placeLabel,

@@ -39,7 +39,7 @@ export const INTENSITY_LABEL = { 1: '小', 2: '中', 3: '大' }
 const CODE_BUCKET = {
   0: 'clear',
   1: 'mostly-clear',
-  2: 'mostly-clear',
+  2: 'partly',
   3: 'overcast',
   45: 'fog',
   48: 'fog',
@@ -84,7 +84,7 @@ const CODE_INTENSITY = {
 export function weatherBucket(code, cloudCover) {
   const byCode = CODE_BUCKET[code]
   const cover = Number.isFinite(cloudCover) ? cloudCover : 50
-  if (byCode && byCode !== 'clear' && byCode !== 'mostly-clear') {
+  if (byCode) {
     return byCode
   }
   if (cover < 25) return 'clear'

@@ -153,12 +153,6 @@ export const auditApi = {
   options: () => http.get('/audit/options'),
 }
 
-/**
- * 登录页天空相关接口（公开，无需登录）。
- *
- * sky-context 不传参数时由后端按访客真实 IP 定位；
- * 传 province/city/district 时按手动选择的地点取天气。
- */
 export const loginGuardApi = {
   /** 查询当前访客的失败计数 / 是否被拉黑（只返回自己的状态） */
   status: (username) => http.get('/public/login-guard', { params: { username }, silent: true }),
@@ -173,8 +167,9 @@ export const captchaApi = {
   verify: (token, offset) => http.post('/public/captcha/verify', { token, offset }, { silent: true }),
 }
 
+/** 自动模式按网络出口离线估算城市，手动模式只使用选中的省市区。 */
 export const skyApi = {
   // 天气是登录卡的可选信息，失败与重试只在卡内提示。
-  context: (params) => http.get('/public/sky-context', { params, silent: true }),
-  regions: () => http.get('/public/regions'),
+  context: (params) => http.get('/public/sky-context', { params, silent: true, timeout: 9000 }),
+  regions: () => http.get('/public/regions', { silent: true, timeout: 9000 }),
 }

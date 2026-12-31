@@ -18,8 +18,8 @@ public final class SkyDtos {
     /**
      * 访客所在地＋当前天气。
      *
-     * @param source      ip=按访客 IP 定位；manual=访客手动选择；fallback=兜底默认城市
-     * @param ipCity      IP 定位到的城市（用于界面上「定位：xxx」的展示；手动选择时也会返回，便于对照）
+     * @param source      ip=离线 IP 城市定位，manual=手动选择，fallback=地点未确定
+     * @param ipCity      自动定位时的城市名。手动选城不读取访客 IP。
      * @param province    生效省份
      * @param city        生效城市
      * @param district    生效区县（可能为空）
@@ -30,7 +30,11 @@ public final class SkyDtos {
      * @param precipitation 当前降水量 mm
      * @param temperature 当前气温 ℃
      * @param isDay       是否白天（1/0）
-     * @param updatedAt   数据取得时间（ISO-8601，东八区）
+     * @param updatedAt   服务器取得天气的时间（北京时间），缓存命中保留原值
+     * @param weatherStatus current=已获取，stale=最近一次缓存，unavailable=无可用数据
+     * @param observedAt  气象数据对应时间（北京时间）
+     * @param scope       预报范围 city 或 district
+     * @param reason      无法获得地区或天气的原因代码
      */
     @Schema(name = "SkyContext", description = "访客位置与当前天气")
     public record SkyContext(
@@ -39,14 +43,18 @@ public final class SkyDtos {
             String province,
             String city,
             String district,
-            double lat,
-            double lon,
+            Double lat,
+            Double lon,
             Integer cloudCover,
             Integer weatherCode,
             Double precipitation,
             Double temperature,
             Integer isDay,
-            String updatedAt
+            String updatedAt,
+            String weatherStatus,
+            String observedAt,
+            String scope,
+            String reason
     ) {
     }
 

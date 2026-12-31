@@ -66,20 +66,28 @@
               <span id="sky-place">{{ place }}</span>
               <el-icon aria-hidden="true"><ArrowDown /></el-icon>
             </button>
-            <div class="weather-report" :title="sky.error || weatherInfo">
-              <svg v-if="sky.bucket === 'snow'" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            <div class="weather-report" role="status" aria-live="polite" :title="weatherInfo">
+              <svg v-if="showWeather && sky.bucket === 'snow'" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path v-for="i in 6" :key="i" :transform="'rotate(' + (i * 60) + ' 12 12)'" d="M12 12V2m-3 2 3 3 3-3"/>
               </svg>
-              <el-icon v-else aria-hidden="true"><component :is="weatherIcon" /></el-icon>
+              <el-icon v-else-if="showWeather" aria-hidden="true"><component :is="weatherIcon" /></el-icon>
               <span v-if="sky.override !== 'auto'">{{ sky.bucketLabel }} · 预览</span>
               <button v-else-if="sky.error && !sky.loading" type="button" class="sky-retry"
-                aria-label="重新获取天气" @click="sky.load()">暂无天气 · 重试</button>
-              <span v-else-if="!sky.context">获取中</span>
+                aria-label="重新获取天气" @click="sky.load()">{{ sky.locationFailed ? '定位失败' : '暂无天气' }} · 重试</button>
+              <span v-else-if="!showWeather">获取中</span>
               <template v-else>
                 <span>{{ sky.bucketLabel }}</span>
                 <strong v-if="sky.temperature !== null">{{ sky.temperature }}°C</strong>
               </template>
+            </div>
+            <div class="sky-meta">
+              <span :class="{ 'is-stale': sky.stale }" :title="weatherInfo">{{ weatherSource }}</span>
+              <span class="sky-sources">
+                <a href="https://db-ip.com/" target="_blank" rel="noopener noreferrer" aria-label="IP 定位数据来自 DB-IP">DB-IP</a>
+                <span aria-hidden="true">·</span>
+                <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" aria-label="天气数据来自 Open-Meteo">Open-Meteo</a>
+              </span>
             </div>
           </div>
         </section>
@@ -144,7 +152,8 @@
     </el-dialog>
 
     <el-dialog v-model="regionOpen" title="选择城市" width="min(420px, 92vw)" align-center append-to-body class="region-dialog">
-      <p class="captcha-tip">{{ weatherInfo }}<br />城市偏好只保存在当前浏览器。</p>
+      <p v-if="!sky.error" class="captcha-tip">{{ weatherInfo }}</p>
+      <p class="captcha-tip">自动定位按网络出口估算城市，可能有偏差。IP 在服务器本地查询，天气服务只接收地区坐标。手动选择只记在此浏览器。</p>
       <p v-if="regionLoading" role="status" class="captcha-tip">正在加载地区列表…</p>
       <div v-else-if="!regionOptions.length" class="region-error" role="alert">
         地区列表加载失败。
@@ -154,9 +163,9 @@
         filterable clearable separator=" / " placeholder="省 / 市 / 区" style="width: 100%" />
       <p v-if="sky.error" class="region-error">{{ sky.error }}</p>
       <template #footer>
-        <el-button v-if="sky.isManual" link class="sky-reset" :loading="sky.loading" @click="resetRegion">恢复自动定位</el-button>
+        <el-button v-if="sky.isManual" link class="sky-reset" @click="resetRegion">恢复自动定位</el-button>
         <el-button @click="regionOpen = false">取消</el-button>
-        <el-button type="primary" :loading="sky.loading" :disabled="regionLoading || !regionOptions.length || !regionPath?.[1]" @click="applyRegion">确定</el-button>
+        <el-button type="primary" :disabled="regionLoading || !regionOptions.length || !regionPath?.[1]" @click="applyRegion">确定</el-button>
       </template>
     </el-dialog>
   </main>
@@ -226,12 +235,23 @@ const WEATHER_ICON = {
   thunder: Lightning,
 }
 const weatherIcon = computed(() => WEATHER_ICON[sky.bucket] || MostlyCloudy)
-const place = computed(() => sky.city ? sky.placeLabel : sky.loading ? '定位中' : '选择城市')
+const place = computed(() => sky.city ? sky.placeLabel : sky.loading ? (sky.isManual ? '切换中' : '定位中') : '选择城市')
+const showWeather = computed(() => sky.override !== 'auto' || (sky.temperature !== null && !sky.error))
+const weatherSource = computed(() => {
+  if (sky.override !== 'auto') return '模拟天气'
+  if (sky.error) return sky.city ? '天气暂不可用' : '可手动选城'
+  if (!sky.city) return '正在获取天气'
+  const label = sky.cityOnly ? '全市天气' : sky.isManual ? '手动选择' : 'IP 估算'
+  const parts = [sky.stale ? '缓存' : '', label, sky.observation]
+  return parts.filter(Boolean).join(' · ')
+})
 const weatherInfo = computed(() => {
+  if (sky.override !== 'auto') return '正在预览模拟天气，点击天空预览中的“恢复实时”退出。'
+  if (sky.error) return sky.error
   if (!sky.context) return sky.loading ? '正在获取天气…' : '可手动选择城市获取天气'
-  const source = sky.isManual ? '手动选择' : sky.ipCity ? '自动定位' : '默认城市'
-  const cover = sky.context.cloudCover != null ? '，云量 ' + sky.cloudCover + '%' : ''
-  return source + ' · ' + place.value + cover
+  const source = sky.cityOnly ? '该区暂无单独数据，显示全市天气' : sky.isManual ? '手动选择' : '按 IP 估算'
+  const time = sky.context.observedAt ? '，北京时间 ' + sky.context.observedAt.slice(5, 16) : ''
+  return (sky.stale ? '更新失败，显示缓存。' : '') + source + ' · ' + place.value + time + '，云量 ' + sky.cloudCover + '%'
 })
 
 async function openRegion() {
@@ -242,8 +262,8 @@ async function openRegion() {
     // Mount the searchable input only once both options and the initial path
     // are ready. A late path update would replace text typed on slow networks.
     regionOptions.value = await sky.loadRegions()
-    const initial = sky.manual || sky
-    regionPath.value = [initial.province, initial.city, initial.district].filter(Boolean)
+    const initial = sky.manual
+    regionPath.value = initial ? [initial.province, initial.city, initial.district].filter(Boolean) : []
   } finally {
     regionLoading.value = false
   }
@@ -251,20 +271,17 @@ async function openRegion() {
 
 async function applyRegion() {
   const [province, city, district] = regionPath.value || []
-  if (!city && !district) {
-    regionOpen.value = false
-    return
-  }
-  await sky.setManual({ province, city, district })
   regionOpen.value = false
+  if (!city || !await sky.setManual({ province, city, district })) return
   if (sky.error) return ElMessage.warning(sky.error)
-  ElMessage.success(`已切换到 ${district || city}`)
+  if (sky.cityOnly) return ElMessage.info(`该区暂无单独数据，已显示${sky.city}全市天气`)
+  ElMessage.success(`已切换到 ${sky.placeLabel}`)
 }
 
 async function resetRegion() {
-  await sky.resetManual()
   regionPath.value = []
   regionOpen.value = false
+  if (!await sky.resetManual()) return
   if (sky.error) return ElMessage.warning(sky.error)
   ElMessage.success('已恢复自动定位')
 }
@@ -554,11 +571,22 @@ async function login() {
 .sky-card {
   border-top: 1px solid #b1fbe035;
   padding-top: 12px;
-  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 0 10px;
   justify-content: space-between;
   font-size: 13px;
 }
-.sky-change { gap: 6px; min-height: 36px; border-radius: 5px; min-width: 0; }
+.sky-change { flex: 1 1 0; gap: 6px; min-height: 36px; border-radius: 5px; min-width: 0; }
+.sky-meta, .sky-sources { display: flex; align-items: center; gap: 5px; }
+.sky-meta {
+  flex: 1 0 100%; min-width: 0; justify-content: space-between; white-space: nowrap;
+  color: #b6dbd2; font-size: 11px; line-height: 18px; font-variant-numeric: tabular-nums;
+}
+.sky-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.sky-meta .is-stale { color: #ffdb9f; }
+.sky-sources a { color: inherit; text-decoration: none; }
+.sky-sources a:hover, .sky-sources a:focus-visible { color: white; text-decoration: underline; }
 .sky-change:hover, .sky-retry:hover { color: #9df4d8; }
 .sky-retry { min-height: 32px; }
 .sky-change span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -633,7 +661,7 @@ async function login() {
 @media (max-width: 380px) {
   .login-scroll { padding-inline: 12px; }
   .brand, .form-side { padding-inline: 20px; }
-  .sky-card { gap: 6px; }
+  .sky-card { gap: 0 6px; }
   .sky-change { gap: 4px; }
   :global(.region-dialog .el-dialog__footer) { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
   :global(.region-dialog .el-dialog__footer .el-button) { margin-left: 0; }
@@ -689,6 +717,10 @@ async function login() {
   .brand-lockup { font-size: 16px; gap: 6px; }
   .sky-card { flex: 1; min-width: 0; padding-top: 0; }
   .sky-change .el-icon:first-child { display: none; }
+  .sky-meta { font-size: 10px; line-height: 14px; }
+  .sky-sources { gap: 3px; }
+  .weather-report { gap: 3px; }
+  .weather-report strong { font-size: 14px; }
 }
 @container login (max-width: 410px) and (max-height: 540px) {
   .brand-lockup span { display: none; }

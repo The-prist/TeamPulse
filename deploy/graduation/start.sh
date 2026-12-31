@@ -17,6 +17,13 @@ case "$mode" in
     ;;
   *) echo '用法 bash start.sh [base|local|fallback]' >&2; exit 2 ;;
 esac
+if [[ ${TP_GRAD_WEATHER:-0} == 1 ]]; then
+  [[ -f weather/city.mmdb && -s weather/city.mmdb ]] || {
+    echo '缺少 weather/city.mmdb，请根据 docs/weather.md 安装离线城市库。' >&2
+    exit 1
+  }
+  files+=(-f weather.yaml)
+fi
 docker compose "${files[@]}" config --quiet
 # Reusing stopped sidecars can leave them in the old backend network namespace.
 # Recreate the containers together, preserving the named MySQL data volume.
@@ -31,4 +38,7 @@ if [[ "$mode" != base ]]; then
     done'
   echo '已从后端确认本地生成和语义服务网络可达。'
 fi
-echo '请在本机打开 http://127.0.0.1:18086 。仅供离线验证。'
+echo '请在本机打开 http://127.0.0.1:18086 。'
+if [[ ${TP_GRAD_WEATHER:-0} == 1 ]]; then
+  echo '天气网关已启用。本机回环地址无法估算城市，请手动选城。'
+fi

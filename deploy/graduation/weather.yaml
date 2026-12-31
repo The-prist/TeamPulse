@@ -1,0 +1,52 @@
+# Optional overlay. Use after compose.yaml, alongside a local DB-IP City Lite MMDB.
+services:
+  backend:
+    networks: [default, weather-in]
+    environment:
+      TPP_SKY_CITY_DB: /opt/sky/city.mmdb
+      TPP_SKY_TRUST_PROXY: "true"
+      TPP_SKY_GATEWAY: "true"
+    volumes:
+      - type: bind
+        source: ./weather/city.mmdb
+        target: /opt/sky/city.mmdb
+        read_only: true
+        bind: {create_host_path: false}
+  weather-egress:
+    image: nginx:1.27-alpine
+    pull_policy: never
+    entrypoint: ["nginx","-c","/etc/nginx/weather.conf","-g","daemon off;"]
+    user: "101:101"
+    networks: [weather-in, weather-wan]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=4194304,mode=1777,noexec,nosuid,nodev
+    volumes:
+      - type: bind
+        source: ./weather/nginx.conf
+        target: /etc/nginx/weather.conf
+        read_only: true
+        bind: {create_host_path: false}
+    restart: unless-stopped
+    mem_limit: 32m
+    memswap_limit: 32m
+    pids_limit: 20
+    cpus: "0.35"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/healthz | grep -qx ok"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 4s
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
+networks:
+  weather-in:
+    internal: true
+  weather-wan: {}

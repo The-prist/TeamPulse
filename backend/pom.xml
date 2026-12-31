@@ -31,6 +31,12 @@
   </properties>
 
   <dependencies>
+    <!-- Memory-mapped offline IP-to-city data for the login screen. -->
+    <dependency>
+      <groupId>com.maxmind.db</groupId>
+      <artifactId>maxmind-db</artifactId>
+      <version>4.2.0</version>
+    </dependency>
     <dependency><groupId>org.apache.pdfbox</groupId><artifactId>pdfbox</artifactId><version>3.0.6</version></dependency>
     <dependency><groupId>org.apache.poi</groupId><artifactId>poi-ooxml</artifactId><version>5.4.1</version></dependency>
     <!-- ========== Web / 校验 ========== -->
